@@ -1,0 +1,136 @@
+package org.dlog.webapp.controllers;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.dlog.webapp.db.ExceptionOccurrenceReportItem;
+import org.dlog.webapp.db.dao.AffectedString;
+import org.dlog.webapp.db.dao.ExceptionCount;
+import org.dlog.webapp.db.dao.ExceptionHashRowService;
+import org.dlog.webapp.db.dao.ExceptionInstanceRowService;
+import org.dlog.webapp.db.rows.ExceptionHashRow;
+import org.dlog.webapp.db.rows.ExceptionInstanceRow;
+import org.springframework.security.access.annotation.Secured;
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.summerb.security.api.Roles;
+import org.summerb.utils.easycrud.api.dto.Top;
+
+@Controller
+@Secured({Roles.ROLE_ADMIN})
+public class ExceptionsController {
+  private final ExceptionHashRowService exceptionHashRowService;
+  private final ExceptionInstanceRowService exceptionInstanceRowService;
+
+  public ExceptionsController(
+      ExceptionHashRowService exceptionHashRowService,
+      ExceptionInstanceRowService exceptionInstanceRowService) {
+    this.exceptionHashRowService = exceptionHashRowService;
+    this.exceptionInstanceRowService = exceptionInstanceRowService;
+  }
+
+  @GetMapping("/exceptions")
+  public String exceptionsPage(
+      Model model, @RequestParam(name = "tf", required = false) String timeframeCode) {
+    Timeframe tf = Timeframe.fromCode(timeframeCode);
+    long since = calculateSince(System.currentTimeMillis(), tf);
+
+    // Loading
+    List<ExceptionCount> exceptionIdsCounts = exceptionInstanceRowService.getExceptionCounts(since);
+    List<AffectedString> affectedUsers = exceptionInstanceRowService.getAffectedUsers(since);
+    List<AffectedString> affectedServices = exceptionInstanceRowService.getAffectedServices(since);
+    List<ExceptionHashRow> exceptions =
+        exceptionHashRowService.getByIds(exceptionIdsCounts, ExceptionCount::getExceptionId);
+
+    // Fulfilling response
+    Map<Long, ExceptionOccurrenceReportItem> ret = new HashMap<>();
+
+    // Init rows map
+    exceptions.stream()
+        .map(
+            r -> {
+              ExceptionOccurrenceReportItem ri = new ExceptionOccurrenceReportItem();
+              ri.setRow(r);
+              return ri;
+            })
+        .forEach(ri -> ret.put(ri.getRow().getId(), ri));
+
+    // Set counts
+    exceptionIdsCounts.forEach(r -> ret.get(r.getExceptionId()).setCount(r.getCount()));
+
+    // Set affected users
+    affectedUsers.forEach(r -> ret.get(r.getExceptionId()).getAffectedUsers().add(r.getStr()));
+
+    // Set affected services
+    affectedServices.forEach(
+        r -> ret.get(r.getExceptionId()).getAffectedServices().add(r.getStr()));
+
+    model.addAttribute(
+        "items",
+        ret.values().stream()
+            .sorted(Comparator.comparing(x -> x.getRow().getLastSeenAt()))
+            .toList());
+    model.addAttribute("tf", tf.getCode());
+
+    return "exceptions";
+  }
+
+  @GetMapping("/exception/{id}")
+  public String exceptionInfo(
+      Model model,
+      @PathVariable("id") long id,
+      @RequestParam(name = "tf", required = false) String timeframeCode) {
+    Timeframe tf = Timeframe.fromCode(timeframeCode);
+    long since = calculateSince(System.currentTimeMillis(), tf);
+
+    ExceptionHashRow row = exceptionHashRowService.findById(id);
+    if (row == null) {
+      model.addAttribute("error", "Exception hash not found: " + id);
+      return "exception-info";
+    }
+
+    // Load related instances (filtered by timeframe for practicality)
+    List<ExceptionInstanceRow> instances =
+        exceptionInstanceRowService
+            .query()
+            .eq(ExceptionInstanceRow::getExceptionId, row.getId())
+            .ge(ExceptionInstanceRow::getSeenAt, since)
+            .find(
+                new Top(100),
+                exceptionInstanceRowService.orderBy(ExceptionInstanceRow::getSeenAt).desc())
+            .getItems();
+
+    model.addAttribute("row", row);
+    model.addAttribute("instances", instances);
+    model.addAttribute("tf", tf.getCode());
+
+    return "exception-info";
+  }
+
+  private long calculateSince(long nowMillis, Timeframe tf) {
+    return switch (tf) {
+      case LAST_HOUR -> nowMillis - 60L * 60_000L;
+      case TODAY -> {
+        LocalDate today =
+            Instant.ofEpochMilli(nowMillis).atZone(ZoneId.of("Europe/Moscow")).toLocalDate();
+        yield today
+            .atStartOfDay()
+            .atZone(ZoneId.of("Europe/Moscow"))
+            .withZoneSameInstant(ZoneOffset.UTC)
+            .toInstant()
+            .toEpochMilli();
+      }
+      case LAST_7_DAYS -> nowMillis - 7L * 24L * 60L * 60_000L;
+      case LAST_30_DAYS -> nowMillis - 30L * 24L * 60L * 60_000L;
+      default -> nowMillis - 30L * 60_000L;
+    };
+  }
+}

@@ -1,0 +1,126 @@
+<!DOCTYPE HTML>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <title>Exceptions</title>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #F2F2F2;
+        }
+
+        .menu {
+            background: #4A4E69;
+            color: #E0E5DF;
+            padding: 8px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .menu a {
+            color: #E0E5DF;
+            margin-right: 12px;
+            text-decoration: none;
+        }
+
+        .menu a.active {
+            font-weight: bold;
+            text-decoration: underline;
+        }
+
+        .sub-menu {
+            background: #22223B;
+            color: #F2E9E4;
+            padding: 6px 8px;
+        }
+
+        .sub-menu a {
+            color: #F2E9E4;
+            margin-right: 12px;
+            text-decoration: none;
+        }
+
+        .sub-menu a.active {
+            font-weight: bold;
+        }
+
+        table {
+            font-size: 0.9em;
+            width: 100%;
+            margin: 6px 3px;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            padding: 3px;
+            text-align: left;
+            border: 1px solid #ddd;
+        }
+
+        th {
+            background-color: #4A4E69;
+            color: #E0E5DF;
+        }
+
+        .min-width {
+            width: 1%;
+            white-space: nowrap;
+        }
+
+        .ellipsis {
+            max-width: 1000px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            display: block;
+        }
+    </style>
+</head>
+<body>
+<div class="menu">
+    <div>
+        <a th:href="@{/}">Traces</a>
+        <a th:href="@{/exceptions}" class="active">Exceptions</a>
+    </div>
+    <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
+</div>
+<div class="sub-menu">
+    <a th:classappend="${tf}=='30m' ? ' active'" th:href="@{/exceptions(tf='30m')}">Last 30 minutes</a>
+    <a th:classappend="${tf}=='1h' ? ' active'" th:href="@{/exceptions(tf='1h')}">Last hour</a>
+    <a th:classappend="${tf}=='today' ? ' active'" th:href="@{/exceptions(tf='today')}">Today</a>
+    <a th:classappend="${tf}=='7d' ? ' active'" th:href="@{/exceptions(tf='7d')}">Last 7 days</a>
+    <a th:classappend="${tf}=='30d' ? ' active'" th:href="@{/exceptions(tf='30d')}">Last 30 days</a>
+</div>
+
+<table>
+    <tr>
+        <th class="min-width">ID</th>
+        <th>Message chain example</th>
+        <th class="min-width">Count</th>
+        <th>Users</th>
+        <th>Services</th>
+        <th class="min-width">Last seen at</th>
+    </tr>
+    <tr th:each="item : ${items}">
+        <td class="min-width">
+            <a th:href="@{/exception/{id}(id=${item.row.id}, tf=${tf})}" th:text="${item.row.id}">ID</a>
+        </td>
+        <td>
+            <span th:text="${#strings.length(item.row.messageChainExample) > 512} ? ${#strings.substring(item.row.messageChainExample, 0, 512)} + '…' : ${item.row.messageChainExample}"
+                  class="ellipsis"></span>
+        </td>
+        <td class="min-width" th:text="${item.count}">0</td>
+        <td th:text="${#strings.setJoin(item.affectedUsers, ', ')}"></td>
+        <td th:text="${#strings.setJoin(item.affectedServices, ', ')}"></td>
+        <td class="min-width"
+            th:text="${T(java.time.Instant).ofEpochMilli(item.row.lastSeenAt)
+                        .atZone(T(org.dlog.webapp.controllers.IndexController).TZ)
+                        .format(T(org.dlog.webapp.controllers.IndexController).DATE_TIME_W_SECONDS_FORMAT)}">0
+        </td>
+    </tr>
+</table>
+
+</body>
+</html>

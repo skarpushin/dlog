@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Configuration status="WARN">
+    <Appenders>
+        <Console name="Console" target="SYSTEM_OUT">
+            <PatternLayout
+                    pattern="%d{dd.MM.YYYY HH:mm:ss.SSS}\t[%t]\t%-5level\t%C{1.}\t%msg%n"/>
+        </Console>
+    </Appenders>
+    <Loggers>
+        <Logger name="com.zaxxer.hikari.pool.PoolBase" level="error" additivity="false">
+            <AppenderRef ref="Console" />
+        </Logger>
+        <Root level="info">
+            <AppenderRef ref="Console" level="info"/>
+        </Root>
+    </Loggers>
+</Configuration>

@@ -1,0 +1,212 @@
+<!DOCTYPE HTML>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <title>Log Spans</title>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #F2F2F2;
+        }
+
+        .totals {
+            background-color: #d1d9ff;
+            color: #000e2d;
+            padding: 6px;
+            font-size: 0.8em;
+        }
+
+        table {
+            font-size: 0.9em;
+            width: 100%;
+            margin: 6px 3px;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            padding: 3px;
+            text-align: left;
+            border: 1px solid #ddd;
+        }
+
+        th {
+            background-color: #4A4E69;
+            color: #E0E5DF;
+        }
+
+        .chars_16 {
+            width: 16ch;
+        }
+
+        .min-width {
+            width: 1%;
+            white-space: nowrap;
+        }
+
+        #filter {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-around;
+            padding: 0;
+            background-color: #22223B;
+            color: #F2E9E4;
+            margin-bottom: 3px;
+        }
+
+        #filter label,
+        #filter input[type="number"],
+        #filter input[type="text"] {
+            margin-top: 5px;
+            margin-bottom: 5px;
+        }
+
+        #filter input + label {
+            margin-left: 10px;
+        }
+
+        #filter input[type="submit"] {
+            padding: 5px 15px;
+            border: none;
+            color: #fff;
+            background-color: #4A4E69;
+            cursor: pointer;
+        }
+
+        .active {
+            font-weight: bolder;
+        }
+
+    </style>
+</head>
+<body>
+
+<div class="menu" style="background:#4A4E69;color:#E0E5DF;padding:8px;display:flex;justify-content:space-between;align-items:center;">
+    <div>
+        <a th:href="@{/}" style="color:#E0E5DF;margin-right:12px;text-decoration:none;font-weight:bold;text-decoration:underline;">Traces</a>
+        <a th:href="@{/exceptions}" style="color:#E0E5DF;margin-right:12px;text-decoration:none;">Exceptions</a>
+    </div>
+    <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
+</div>
+
+<div id="filter">
+    <form action="#" th:action="@{/}" method="get">
+        <label for="from-datetime">From:</label>
+        <input class="chars_16" type="text" th:value="${fromDateTime}" id="from-datetime" name="from-datetime">
+
+        <label for="till-datetime">Till:</label>
+        <input class="chars_16" type="text" th:value="${tillDateTime}" id="till-datetime" name="till-datetime">
+
+        <label for="user">User:</label>
+        <input class="chars_16" type="text" th:value="${filterByUser}" id="user" name="user">
+
+        <label for="service">Service:</label>
+        <input class="chars_16" type="text" th:value="${filterByService}" id="service" name="service">
+
+        <label for="action">Action:</label>
+        <input class="chars_16" type="text" th:value="${filterByAction}" id="action" name="action">
+
+        <label for="show-non-root-spans">Show spans:</label>
+        <input type="checkbox" th:checked="${showNonRootSpans}" id="show-non-root-spans"
+               name="show-non-root-spans">
+
+        <label for="only-exceptions">Exceptions only:</label>
+        <input type="checkbox" th:checked="${onlyExceptions}" id="only-exceptions"
+               name="only-exceptions">
+
+        <label for="log-contains">Log contains:</label>
+        <input class="chars_16" type="text" th:value="${filterByLogContains}" id="log-contains" name="log-contains" placeholder="min 4 chars">
+
+        <input type="submit" value="Apply Filter">
+    </form>
+</div>
+
+<div class="totals">
+    <span>Total items: </span><span th:text="${result.totalResults}"></span>
+    <span>Offset: </span><span th:text="${result.pagerParams.offset}"></span>
+    <span>Max: </span><span th:text="${result.pagerParams.max}"></span>
+
+    <span th:unless="${#lists.isEmpty(pager)}">
+        Pages:
+        <span th:each="page : ${pager}">
+            <a th:unless="${page.current}"
+               th:href="@{|/?offset=${page.offset}&max=${page.max}${querySuffix}|}"
+               th:text="${page.idx}">
+            </a>
+            <span th:if="${page.current}"
+                  th:class="active"
+                  th:text="${page.idx}">
+            </span>
+        </span>
+    </span>
+</div>
+
+<table>
+    <tr>
+        <th class="min-width">Timestamp</th>
+        <th class="min-width">TraceId</th>
+        <th class="min-width">ParentId</th>
+        <th class="min-width">SpanId</th>
+        <th class="min-width">User</th>
+        <th class="min-width">Service</th>
+        <th class="min-width">Exc</th>
+        <th>Action</th>
+        <th class="min-width">User IP</th>
+        <th class="min-width">Node IP</th>
+        <th class="min-width">Node</th>
+        <th class="min-width">Service Version</th>
+    </tr>
+    <tr th:each="dto : ${result.items}">
+        <td class="min-width" th:text="${dto.timestamp}">
+            2023-01-01 13:13:13
+        </td>
+        <td class="min-width">
+            <a th:href="@{/trace/{traceId}(traceId=${dto.row.traceId})}" th:text="${dto.row.traceId}">
+                1231231
+            </a>
+        </td>
+        <td class="min-width">
+            <a th:unless="${dto.row.parentSpanId == null}" th:href="@{/span/{spanId}(spanId=${dto.row.parentSpanId},recursive=true)}"
+               th:text="${dto.row.parentSpanId}">
+                1231231
+            </a>
+        </td>
+        <td class="min-width">
+            <a th:href="@{/span/{spanId}(spanId=${dto.row.id})}" th:text="${dto.row.id}">
+                1231231
+            </a>
+        </td>
+        <td class="min-width" th:text="${dto.row.userId}">user.user@domain.com</td>
+        <td class="min-width" th:text="${dto.row.serviceName}">Some App</td>
+        <td class="min-width" th:text="${dto.row.hasException} ? 'Yes' : ''">Yes</td>
+        <td th:text="${dto.row.action}">bo:Presales import#117498</td>
+        <td class="min-width" th:text="${dto.row.ip}">123.123.123.123</td>
+        <td class="min-width" th:text="${dto.row.nodeIp}">123.123.123.123</td>
+        <td class="min-width" th:text="${dto.row.nodeName}">user.user@domain.com</td>
+        <td class="min-width" th:text="${dto.row.serviceVersion}">asdasd-12312312</td>
+    </tr>
+</table>
+
+<div class="totals">
+    <span>Total items: </span><span th:text="${result.totalResults}"></span>
+    <span>Offset: </span><span th:text="${result.pagerParams.offset}"></span>
+    <span>Max: </span><span th:text="${result.pagerParams.max}"></span>
+
+    <span th:unless="${#lists.isEmpty(pager)}">
+        Pages:
+        <span th:each="page : ${pager}">
+            <a th:unless="${page.current}"
+               th:href="@{|/?offset=${page.offset}&max=${page.max}${querySuffix}|}"
+               th:text="${page.idx}">
+            </a>
+            <span th:if="${page.current}"
+                  th:class="active"
+                  th:text="${page.idx}">
+            </span>
+        </span>
+    </span>
+</div>
+
+</body>
+</html>

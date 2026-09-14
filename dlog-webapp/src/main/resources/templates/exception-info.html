@@ -1,0 +1,86 @@
+<!DOCTYPE HTML>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <title>Exception Info</title>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>
+    <style>
+        body { font-family: Arial, sans-serif; margin:0; padding:0; background-color:#F2F2F2; }
+        .menu { background:#4A4E69; color:#E0E5DF; padding:8px; display:flex; justify-content:space-between; align-items:center; }
+        .menu a { color:#E0E5DF; margin-right:12px; text-decoration:none; }
+        .menu a.active { font-weight:bold; text-decoration:underline; }
+        .sub-menu { background:#22223B; color:#F2E9E4; padding:6px 8px; }
+        .sub-menu a { color:#F2E9E4; margin-right:12px; text-decoration:none; }
+        .sub-menu a.active { font-weight:bold; }
+        table { font-size:0.9em; width:100%; margin:6px 3px; border-collapse:collapse; }
+        th, td { padding:3px; text-align:left; border:1px solid #ddd; }
+        th { background-color:#4A4E69; color:#E0E5DF; }
+        .min-width { width:1%; white-space:nowrap; }
+        .block { background:#ffffff; margin:6px; padding:8px; border-radius:4px; }
+        .mono { font-family: Consolas, monospace; white-space: pre-wrap; }
+    </style>
+</head>
+<body>
+<div class="menu">
+    <div>
+        <a th:href="@{/}">Traces</a>
+        <a th:href="@{/exceptions}" class="active">Exceptions</a>
+    </div>
+    <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
+</div>
+<div class="sub-menu">
+    <a th:classappend="${tf}=='30m' ? ' active'" th:href="@{|/exception/${row != null ? row.id : ''}?tf=30m|}">Last 30 minutes</a>
+    <a th:classappend="${tf}=='1h' ? ' active'" th:href="@{|/exception/${row != null ? row.id : ''}?tf=1h|}">Last hour</a>
+    <a th:classappend="${tf}=='today' ? ' active'" th:href="@{|/exception/${row != null ? row.id : ''}?tf=today|}">Today</a>
+    <a th:classappend="${tf}=='7d' ? ' active'" th:href="@{|/exception/${row != null ? row.id : ''}?tf=7d|}">Last 7 days</a>
+    <a th:classappend="${tf}=='30d' ? ' active'" th:href="@{|/exception/${row != null ? row.id : ''}?tf=30d|}">Last 30 days</a>
+</div>
+
+<div class="block" th:if="${error}">
+    <strong th:text="${error}">Not found</strong>
+</div>
+
+<div class="block" th:if="${row}">
+    <h3>Last seen at</h3>
+    <div th:text="${T(java.time.Instant).ofEpochMilli(row.lastSeenAt)
+    .atZone(T(org.dlog.webapp.controllers.IndexController).TZ)
+    .format(T(org.dlog.webapp.controllers.IndexController).DATE_TIME_W_SECONDS_FORMAT)}">0
+    </div>
+
+    <h3>Snooze alerts</h3>
+    <div th:text="${row.snoozeAlerts} ? 'Yes' : 'No'">No</div>
+
+    <h3>Message chain example</h3>
+    <div class="mono" th:text="${row.messageChainExample}">message</div>
+
+    <h3>Stack trace example</h3>
+    <div class="mono" th:text="${row.stackTraceExample}">stack</div>
+</div>
+
+<div class="block" th:if="${instances}">
+    <h3>Occurrences</h3>
+    <table>
+        <tr>
+            <th class="min-width">Seen at</th>
+            <th class="min-width">TraceId</th>
+            <th class="min-width">SpanId</th>
+            <th class="min-width">User</th>
+            <th class="min-width">Service</th>
+            <th class="min-width">Version</th>
+            <th class="min-width">Action</th>
+        </tr>
+        <tr th:each="r : ${instances}">
+            <td class="min-width" th:text="${T(java.time.Instant).ofEpochMilli(r.seenAt)
+            .atZone(T(org.dlog.webapp.controllers.IndexController).TZ)
+            .format(T(org.dlog.webapp.controllers.IndexController).DATE_TIME_W_SECONDS_FORMAT)}">0</td>
+            <td class="min-width"><a th:href="@{/trace/{traceId}(traceId=${r.traceId})}" th:text="${r.traceId}">trace</a></td>
+            <td class="min-width"><a th:href="@{/span/{spanId}(spanId=${r.spanId})}" th:text="${r.spanId}">span</a></td>
+            <td class="min-width" th:text="${r.userId}">user</td>
+            <td class="min-width" th:text="${r.serviceName}">service</td>
+            <td class="min-width" th:text="${r.serviceVersion}">ver</td>
+            <td class="min-width" th:text="${r.action}">action</td>
+        </tr>
+    </table>
+</div>
+
+</body>
+</html>

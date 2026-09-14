@@ -1,0 +1,297 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-create-schema
+      author: dlog
+      changes:
+        - createTable:
+            tableName: spans
+            columns:
+              - column:
+                  name: id
+                  type: varchar(10)
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+                    primaryKeyName: pk_spans
+              - column:
+                  name: parent_span_id
+                  type: varchar(10)
+                  defaultValue: ''
+                  constraints:
+                    nullable: false
+              - column:
+                  name: trace_id
+                  type: varchar(10)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: started_at
+                  type: bigint
+                  constraints:
+                    nullable: false
+              - column:
+                  name: finished_at
+                  type: bigint
+                  constraints:
+                    nullable: false
+              - column:
+                  name: service_name
+                  type: varchar(39)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: service_version
+                  type: varchar(30)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: node_ip
+                  type: varchar(39)
+              - column:
+                  name: node_name
+                  type: varchar(39)
+              - column:
+                  name: action
+                  type: varchar(128)
+              - column:
+                  name: user_id
+                  type: varchar(50)
+              - column:
+                  name: ip
+                  type: varchar(39)
+              - column:
+                  name: has_exception
+                  type: boolean
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: spans
+            indexName: id_UNIQUE
+            unique: true
+            columns:
+              - column:
+                  name: id
+        - createIndex:
+            tableName: spans
+            indexName: idx_parent_span_id
+            columns:
+              - column:
+                  name: parent_span_id
+        - createIndex:
+            tableName: spans
+            indexName: idx_trace_id
+            columns:
+              - column:
+                  name: trace_id
+        - createIndex:
+            tableName: spans
+            indexName: idx_started_at
+            columns:
+              - column:
+                  name: started_at
+        - createIndex:
+            tableName: spans
+            indexName: idx_finished_at
+            columns:
+              - column:
+                  name: finished_at
+        - createIndex:
+            tableName: spans
+            indexName: idx_service
+            columns:
+              - column:
+                  name: service_name
+              - column:
+                  name: service_version
+              - column:
+                  name: started_at
+        - createIndex:
+            tableName: spans
+            indexName: idx_node
+            columns:
+              - column:
+                  name: node_ip
+              - column:
+                  name: node_name
+              - column:
+                  name: started_at
+        - createIndex:
+            tableName: spans
+            indexName: idx_user
+            columns:
+              - column:
+                  name: user_id
+              - column:
+                  name: started_at
+        - createIndex:
+            tableName: spans
+            indexName: spans_parent_span_id_finished_at_index
+            columns:
+              - column:
+                  name: parent_span_id
+              - column:
+                  name: finished_at
+                  descending: true
+        - createTable:
+            tableName: exception_hashes
+            columns:
+              - column:
+                  name: id
+                  type: bigint
+                  autoIncrement: true
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+                    primaryKeyName: pk_exception_hashes
+              - column:
+                  name: exception_hash
+                  type: varchar(64)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: stack_trace_example
+                  type: clob
+              - column:
+                  name: message_chain_example
+                  type: clob
+              - column:
+                  name: last_seen_at
+                  type: bigint
+                  constraints:
+                    nullable: false
+              - column:
+                  name: snooze_alerts
+                  type: boolean
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: exception_hashes
+            indexName: ux_exception_hash
+            unique: true
+            columns:
+              - column:
+                  name: exception_hash
+        - createIndex:
+            tableName: exception_hashes
+            indexName: idx_last_seen_at
+            columns:
+              - column:
+                  name: last_seen_at
+        - createTable:
+            tableName: exception_instances
+            columns:
+              - column:
+                  name: id
+                  type: bigint
+                  autoIncrement: true
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+                    primaryKeyName: pk_exception_instances
+              - column:
+                  name: exception_id
+                  type: bigint
+                  constraints:
+                    nullable: false
+              - column:
+                  name: seen_at
+                  type: bigint
+                  constraints:
+                    nullable: false
+              - column:
+                  name: trace_id
+                  type: varchar(10)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: span_id
+                  type: varchar(10)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: user_id
+                  type: varchar(50)
+              - column:
+                  name: service_name
+                  type: varchar(39)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: service_version
+                  type: varchar(30)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: action
+                  type: varchar(128)
+        - addForeignKeyConstraint:
+            baseTableName: exception_instances
+            baseColumnNames: exception_id
+            constraintName: fk_exception_instances__exception_hashes
+            referencedTableName: exception_hashes
+            referencedColumnNames: id
+            onDelete: CASCADE
+            onUpdate: CASCADE
+        - createIndex:
+            tableName: exception_instances
+            indexName: idx_exception_id
+            columns:
+              - column:
+                  name: exception_id
+        - createIndex:
+            tableName: exception_instances
+            indexName: idx_seen_at
+            columns:
+              - column:
+                  name: seen_at
+        - createIndex:
+            tableName: exception_instances
+            indexName: idx_trace_id
+            columns:
+              - column:
+                  name: trace_id
+        - createTable:
+            tableName: users
+            columns:
+              - column:
+                  name: username
+                  type: varchar(50)
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+                    primaryKeyName: pk_users
+              - column:
+                  name: password
+                  type: varchar(500)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: enabled
+                  type: boolean
+                  constraints:
+                    nullable: false
+        - createTable:
+            tableName: authorities
+            columns:
+              - column:
+                  name: username
+                  type: varchar(50)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: authority
+                  type: varchar(50)
+                  constraints:
+                    nullable: false
+        - addUniqueConstraint:
+            tableName: authorities
+            columnNames: username, authority
+            constraintName: uk_authorities_username_authority
+        - addForeignKeyConstraint:
+            baseTableName: authorities
+            baseColumnNames: username
+            constraintName: fk_authorities_users
+            referencedTableName: users
+            referencedColumnNames: username

@@ -1,0 +1,5 @@
+databaseChangeLog:
+  - objectQuotingStrategy: QUOTE_ONLY_RESERVED_WORDS
+  - include:
+      file: changes/001-create-schema.yaml
+      relativeToChangelogFile: true

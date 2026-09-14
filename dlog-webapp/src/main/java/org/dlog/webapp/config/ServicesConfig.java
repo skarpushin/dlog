@@ -1,0 +1,91 @@
+package org.dlog.webapp.config;
+
+import java.time.Duration;
+import javax.sql.DataSource;
+import org.dlog.webapp.db.SpanRowService;
+import org.dlog.webapp.db.dao.ExceptionHashRowService;
+import org.dlog.webapp.db.dao.ExceptionInstanceRowService;
+import org.dlog.webapp.db.dao.SpanRowDao;
+import org.dlog.webapp.db.dao.SpanRowDaoImpl;
+import org.dlog.webapp.db.dao.SpanRowParameterSourceBuilder;
+import org.dlog.webapp.logs_persister.LogLinesIoService;
+import org.dlog.webapp.logs_persister.LogsPersistService;
+import org.dlog.webapp.logs_persister.impl.LogLinesIoServiceFileBasedImpl;
+import org.dlog.webapp.logs_persister.impl.LogsPersistServiceImpl;
+import org.dlog.webapp.tasks.LogsCleanUpScheduledTask;
+import org.dlog.webapp.utils.HumanReadableSize;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.summerb.easycrud.scaffold.EasyCrudScaffold;
+
+@Configuration
+@Import(value = {CommonBeansConfig.class})
+@EnableScheduling
+public class ServicesConfig {
+
+  private @Autowired EasyCrudScaffold easyCrudScaffold;
+
+  @Bean
+  LogsCleanUpScheduledTask cleanupTask(
+      SpanRowService spanRowService,
+      LogLinesIoService logLinesIoService,
+      ExceptionInstanceRowService exceptionInstanceRowService,
+      @Value("${maintenance.cleanup.maxage-days:45}") int maxAgeDays,
+      @Value("${logdata.storage.base-path}") String basePath,
+      @Value("${maintenance.max-logs-size}") String maxLogsSize) {
+    return new LogsCleanUpScheduledTask(
+        spanRowService,
+        exceptionInstanceRowService,
+        logLinesIoService,
+        Duration.ofDays(maxAgeDays),
+        HumanReadableSize.humanReadableSizeToByteCount(maxLogsSize),
+        basePath);
+  }
+
+  @Bean
+  SpanRowService spanRowService() {
+    return easyCrudScaffold.fromService(
+        SpanRowService.class, SpanRowService.TERM, "spans", new SpanRowParameterSourceBuilder());
+  }
+
+  @Bean
+  SpanRowDao spanRowDao(DataSource dataSource) {
+    return new SpanRowDaoImpl(dataSource, new SpanRowParameterSourceBuilder());
+  }
+
+  @Bean
+  ExceptionInstanceRowService exceptionInstanceRowService() {
+    return easyCrudScaffold.fromService(
+        ExceptionInstanceRowService.class, ExceptionInstanceRowService.TERM, "exception_instances");
+  }
+
+  @Bean
+  ExceptionHashRowService exceptionHashRowService() {
+    return easyCrudScaffold.fromService(
+        ExceptionHashRowService.class, ExceptionHashRowService.TERM, "exception_hashes");
+  }
+
+  @Bean
+  LogsPersistService logsPersistService(
+      SpanRowService spanRowService,
+      LogLinesIoService logLinesIoService,
+      SpanRowDao spanRowDao,
+      ExceptionHashRowService exceptionHashRowService,
+      ExceptionInstanceRowService exceptionInstanceRowService) {
+    return new LogsPersistServiceImpl(
+        spanRowService,
+        logLinesIoService,
+        spanRowDao,
+        exceptionHashRowService,
+        exceptionInstanceRowService);
+  }
+
+  @Bean
+  LogLinesIoService linesIoService(@Value("${logdata.storage.base-path}") String basePath) {
+    return new LogLinesIoServiceFileBasedImpl(basePath);
+  }
+}
