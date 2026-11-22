@@ -1,7 +1,11 @@
 # Distributed Logging
 
-This project has a very simplistic and opinionated view on how distributed logging (and some level of observability) 
+This project has a very simplistic and opinionated view on how distributed logging (and some level of observability)
 can be implemented in microservice-based software solution.
+
+It follows K.I.S.S. (Keep It Simple Stupid) path. No extra functionality, only bare minimum to find and view logs. While
+looking at its WebUI you can see how rough on the edges it is, but you might actually appreciate it :-) as it gives you
+quick and easy access to logs, no BS.
 
 ## Primary goals
 
@@ -11,32 +15,31 @@ can be implemented in microservice-based software solution.
     * Use case 3: Developers needs to investigate odd behavior regarding workflows that span multiple
       microservices/applications
 * Must be
-  * Just enough to troubleshoot intranet Business Applications 
-  * Significantly cheaper than ELK, NewRelic, Grafana Loki and similar things in terms of Development and Operations
-      * *as a trade-off: it doesn't have to be suitable for "Internet Scale" applications or have all possible "bells and whistles"*
+    * Just enough to troubleshoot intranet Business Applications
+    * Significantly cheaper than ELK, NewRelic, Grafana Loki and similar things in terms of Development and Operations
+        * *as a trade-off: it doesn't have to be suitable for "Internet Scale" applications or have all possible "bells
+          and whistles"*
 
 ## How it works
 
 * Application ...
-    * ... will read headers of incoming requests and inherit provided Trace ID if any
-    * ... can define 1 or more nested Spans as needed for potential troubleshooting
+    * ... will read headers of incoming HTTP requests and inherit provided Trace ID if any
+    * ... can define 1 or more (optional) nested Spans as needed for detail troubleshooting
     * ... sends logs to Distributed Log Server (asynchronously, custom Netty-based impl)
 * In addition to usual information, each Log can be enriched with:
-    * Action
+    * Action (which HTTP command was invoked by user or background scheduler)
     * User
-    * IP
-    * Service Name & Version
-    * Node Name & IP
-* DLog Web App processes this message queue and
+    * Client IP
+    * Microservice Name & Version
+    * Node/Pod Name & IP
+* DLog Web App processes reported logs and
     * Store simple logs index in the DB
     * Store logs contents on disk (compressed)
     * Provide Web UI for navigating logs and reading logs contents
-  
+
 ## Platforms support
 
-As of now it has facilities only for **Java + Spring** applications. 
-
-Later on as (if) we add more platforms, we'll include similar things for them too.
+As of now it has facilities only for **Java + Spring** applications.
 
 # DLog Backend and WebUI installation / configuration
 
@@ -93,8 +96,8 @@ Configure the database with the normal Spring Boot datasource properties. The JD
 database used by Liquibase; the application includes MariaDB and PostgreSQL JDBC drivers. Activate
 the matching data-access profile as well:
 
-* `db-mariadb` - MariaDB/MySQL-compatible EasyCrud SQL dialect.
-* `db-postgresql` - PostgreSQL EasyCrud SQL dialect.
+* `db-mariadb` - MariaDB/MySQL-compatible DB.
+* `db-postgresql` - PostgreSQL-compatible DB.
 
 For example, a PostgreSQL deployment can use:
 
@@ -108,194 +111,209 @@ spring.liquibase.change-log=classpath:/db/changelog/db.changelog-master.yaml
 
 For a fresh installation, create an empty database and grant the application user permission to
 create tables, indexes, constraints, and Liquibase's `DATABASECHANGELOG` tables. The initial
-changelog creates the complete schema and all indexes and constraints, when the application starts. 
-If a database contains an earlier development schema, recreate it as an empty database before 
+changelog creates the complete schema and all indexes and constraints, when the application starts.
+If a database contains an earlier development schema, recreate it as an empty database before
 starting this version; this changelog does not provide migrations from those schemas.
 
-Liquibase supports additional database engines when their JDBC driver is supplied. Engines other
-than MariaDB and PostgreSQL also need a matching EasyCrud SQL dialect profile if they require
-database-specific query syntax.
+## Other configuration
+TBD: Add notes regarding limits, logs TTL, clean-up logic, etc...
+
+## Heads-up warning on WebUI usage
+
+When performing text search within logs, make sure to add as many filters as possible (service, action, user, etc..)
+because there is no full-text index, search is done via reading all logs and performing sub-string search so it is
+better to narrow scope as much as possible before running such search.
 
 # Client Java Spring Applications
-The one that will send logs to DLog.
+
+That is the application (s) that will send logs to DLog.
 
 ## One-time configuration
 
 ### Step 1: Add Maven dependency:
 
 ```xml
+
 <dependencies>
-  <dependency>
-      <groupId>org.dlog</groupId>
-      <artifactId>dlog-client</artifactId>
-      <version>0.6.3</version>
-  </dependency>
+    <dependency>
+        <groupId>org.dlog</groupId>
+        <artifactId>dlog-client</artifactId>
+        <version>0.6.3</version>
+    </dependency>
 </dependencies>
 ```
 
-**NOTE**: You can check-out latest published version here **TBD**   
+**NOTE**: You can check-out latest published version here **TBD:maven central link**
 
 ### Step 1.1: When using `spring-boot-dependencies` in dependencyManagement
 
-When using `spring-boot-dependencies` in dependencyManagement you might bump into jar hell 
-problem where pulled dependency versions are significantly older than needed. In that case you need to manually 
+When using `spring-boot-dependencies` in dependencyManagement you might bump into jar hell
+problem where pulled dependency versions are significantly older than needed. In that case you need to manually
 add those dependencies to `dependencyManagement` section like this - see below.
 
 Required versions:
- * netty.version = `4.1.108.Final` (could be a bit lower, but not significantly)
+
+* netty.version = `4.1.108.Final` (could be a bit lower, but not significantly)
 
 ```xml
-<dependencyManagement>
-  <dependencies>
-    <dependency>
-      <groupId>org.springframework.boot</groupId>
-      <artifactId>spring-boot-dependencies</artifactId>
-      <version>2.0.4.RELEASE</version>
-      <type>pom</type>
-      <scope>import</scope>
-    </dependency>
 
-    <dependency>
-      <groupId>io.netty</groupId>
-      <artifactId>netty-buffer</artifactId>
-      <version>${netty.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>io.netty</groupId>
-      <artifactId>netty-codec</artifactId>
-      <version>${netty.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>io.netty</groupId>
-      <artifactId>netty-common</artifactId>
-      <version>${netty.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>io.netty</groupId>
-      <artifactId>netty-handler</artifactId>
-      <version>${netty.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>io.netty</groupId>
-      <artifactId>netty-resolver</artifactId>
-      <version>${netty.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>io.netty</groupId>
-      <artifactId>netty-transport</artifactId>
-      <version>${netty.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>io.netty</groupId>
-      <artifactId>netty-transport-native-unix-common</artifactId>
-      <version>${netty.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>io.netty</groupId>
-      <artifactId>netty-transport-native-epoll</artifactId>
-      <version>${netty.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>io.netty</groupId>
-      <artifactId>netty-transport-native-kqueue</artifactId>
-      <version>${netty.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>io.netty</groupId>
-      <artifactId>netty-transport-rxtx</artifactId>
-      <version>${netty.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>io.netty</groupId>
-      <artifactId>netty-transport-sctp</artifactId>
-      <version>${netty.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>io.netty</groupId>
-      <artifactId>netty-transport-udt</artifactId>
-      <version>${netty.version}</version>
-    </dependency>
-  </dependencies>
+<dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-dependencies</artifactId>
+            <version>2.0.4.RELEASE</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-buffer</artifactId>
+            <version>${netty.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-codec</artifactId>
+            <version>${netty.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-common</artifactId>
+            <version>${netty.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-handler</artifactId>
+            <version>${netty.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-resolver</artifactId>
+            <version>${netty.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-transport</artifactId>
+            <version>${netty.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-transport-native-unix-common</artifactId>
+            <version>${netty.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-transport-native-epoll</artifactId>
+            <version>${netty.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-transport-native-kqueue</artifactId>
+            <version>${netty.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-transport-rxtx</artifactId>
+            <version>${netty.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-transport-sctp</artifactId>
+            <version>${netty.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-transport-udt</artifactId>
+            <version>${netty.version}</version>
+        </dependency>
+    </dependencies>
 </dependencyManagement>
 ```
 
 ### Step 2: Add servlet filter to one of your Spring Configuration classes
 
-This filter will automatically initialize either new Trace or Nested Span based on request headers and populate basic
-insights like Action and IP address.
+This filter will automatically initialize either new Trace or Nested Span based on HTTP request headers and populate
+basic
+insights like Action (HTTP method and URL) and IP address.
 
 ```java
+
 @Bean
 public FilterRegistrationBean<DLogServletFilter> dLogServletFilter() {
-  return DLogConfigServletMethods.servletFilter();
+    return DLogConfigServletMethods.servletFilter();
 }
 ```
 
 ### Step 3: Add LogEventSender and configure DLogAppender
 
-**NOTE**: You might want to disable this configuration for local developers environment by default. I.e. you can add 
+**NOTE**: You might want to disable this configuration for local developers environment by default. I.e. you can add
 profile `dlog` and use this to conditionally initialize beans
 
-**NOTE 2**: Make sure to customize `MicroserviceExecutionInfo` bean initialization so it would provide actual 
+**NOTE 2**: Make sure to customize `MicroserviceExecutionInfo` bean initialization so it would provide actual
 information. Below is an opinionated version based on `git-commit-id-plugin` maven git build plugin.
 
 ```java
+
 @Configuration
 public class DLogConfig {
-  @Bean
-  @Profile("dlog")
-  MicroserviceExecutionInfo microserviceExecutionInfo(
-          @Value("${git.branch}") String branch, 
-          @Value("${git.commit.id.abbrev}") String commit) {
-      return new MicroserviceExecutionInfoStaticImpl(
-              "TODO: Put your service name here",
-              branch + "-" + commit,
-              null, // optional
-              // \/ this works on Linux. For windows do System.getenv("COMPUTERNAME")
-              System.getenv("HOSTNAME")    
-      );
-  }
+    @Bean
+    @Profile("dlog")
+    MicroserviceExecutionInfo microserviceExecutionInfo(
+            @Value("${git.branch}") String branch,
+            @Value("${git.commit.id.abbrev}") String commit) {
+        return new MicroserviceExecutionInfoStaticImpl(
+                "TODO: Put your service name here",
+                branch + "-" + commit,
+                null, // optional
+                // \/ this works on Linux. For windows do System.getenv("COMPUTERNAME")
+                System.getenv("HOSTNAME")
+        );
+    }
 
-  @Bean
-  @Profile("dlog")
-  LogEventSender logEventSender(
-          @Value("${dlog.server.host}") String host,
-          @Value("${dlog.server.port}") int port,
-          @Value("${dlog.server.user}") String user,
-          @Value("${dlog.server.password}") String password,
-          MicroserviceExecutionInfo microserviceExecutionInfo) {
+    @Bean
+    @Profile("dlog")
+    LogEventSender logEventSender(
+            @Value("${dlog.server.host}") String host,
+            @Value("${dlog.server.port}") int port,
+            @Value("${dlog.server.user}") String user,
+            @Value("${dlog.server.password}") String password,
+            MicroserviceExecutionInfo microserviceExecutionInfo) {
 
-    return DLogConfigNettyMethods.buildNettySender(
-            host, port, user, password, microserviceExecutionInfo);
-  }
+        return DLogConfigNettyMethods.buildNettySender(
+                host, port, user, password, microserviceExecutionInfo);
+    }
 
-  /** This bean allows you to keep an eye on pending messages queue size */
-  @Bean
-  @Profile("dlog")
-  DLogAppenderHealthIndicator dLogAppenderHealthIndicator() {
-    return new DLogAppenderHealthIndicator();
-  }
+    /** This bean allows you to keep an eye on pending messages queue size */
+    @Bean
+    @Profile("dlog")
+    DLogAppenderHealthIndicator dLogAppenderHealthIndicator() {
+        return new DLogAppenderHealthIndicator();
+    }
 
-  @Bean
-  @Profile("!dlog")
-  String disableDLog() {
-    // NOTE: DLog must be explicitly disabled if it is not needed 
-    DLogAppender.INSTANCE.disable();
-    return "ok";
-  }
+    @Bean
+    @Profile("!dlog")
+    String disableDLog() {
+        // NOTE: DLog must be explicitly disabled if it is not needed 
+        DLogAppender.INSTANCE.disable();
+        return "ok";
+    }
 
-  @Bean
-  @Profile("dlog")
-  DLogCloserOnApplicationStartFailure closeDLogOnAppStartFailure() {
-    return new DLogCloserOnApplicationStartFailure();
-  }
+    @Bean
+    @Profile("dlog")
+    DLogCloserOnApplicationStartFailure closeDLogOnAppStartFailure() {
+        return new DLogCloserOnApplicationStartFailure();
+    }
 }
 ```
 
 ### Step 3.1. Adjust the way how version information is resolved
-In the example above we use git information. In order for this information to be resolved, you can use maven build plugin like this:
+
+In the example above we use git information. In order for this information to be resolved, you can use maven build
+plugin like this:
 
 ```xml
+
 <plugin>
     <groupId>pl.project13.maven</groupId>
     <artifactId>git-commit-id-plugin</artifactId>
@@ -312,7 +330,8 @@ In the example above we use git information. In order for this information to be
     <configuration>
         <generateGitPropertiesFile>true</generateGitPropertiesFile>
         <generateGitPropertiesFilename>
-            ${project.build.outputDirectory}/git.properties</generateGitPropertiesFilename>
+            ${project.build.outputDirectory}/git.properties
+        </generateGitPropertiesFilename>
         <includeOnlyProperties>
             <includeOnlyProperty>^git.build.(time|version)$</includeOnlyProperty>
             <includeOnlyProperty>^git.commit.id.(abbrev|full)$</includeOnlyProperty>
@@ -323,24 +342,27 @@ In the example above we use git information. In order for this information to be
 </plugin>
 ```
 
-And then you need to make sure `git.properties` file will be loaded. Add this annotation to 
+And then you need to make sure `git.properties` file will be loaded. Add this annotation to
 your configuration file:
+
 ```java
+
 @Configuration
 @PropertySource(value = "classpath:/git.properties")
 public class YourConfig {
-  // ...
+    // ...
 }
 ```
 
-**NOTE**: If your build fails locally, just run `mvn git-commit-id:revision`  
+**NOTE**: If your build fails locally, just run `mvn git-commit-id:revision` -- that will generate missing
+`git.properties` file.
 
-
-### Step 4: (Spring Security) Augment configuration to include User into Log insights:
+### Step 4: Spring Security: Augment configuration to include User into Log insights:
 
 Register `DLogUserToLogContextFilter` bean:
 
 ```java
+
 @Bean
 public DLogUserToLogContextFilter dLogUserToLogContextFilter() {
     return new DLogUserToLogContextFilter();
@@ -350,10 +372,10 @@ public DLogUserToLogContextFilter dLogUserToLogContextFilter() {
 @Bean
 public FilterRegistrationBean<DLogUserToLogContextFilter> dLogUserToLogContextFilterRegistration(
         DLogUserToLogContextFilter filter) {
-  FilterRegistrationBean<DLogUserToLogContextFilter> ret = new FilterRegistrationBean<>();
-  ret.setFilter(filter);
-  ret.setEnabled(false);
-  return ret;
+    FilterRegistrationBean<DLogUserToLogContextFilter> ret = new FilterRegistrationBean<>();
+    ret.setFilter(filter);
+    ret.setEnabled(false);
+    return ret;
 }
 ```
 
@@ -363,20 +385,22 @@ Augment `HttpSecurity` configuration like this:
 addFilterAfter(dLogUserToLogContextFilter, SessionManagementFilter .class);
 ```
 
-**IMPORTANT**: `dLogUserToLogContextFilter` must be **AFTER** SecurityContext is initialized. 
+**IMPORTANT**: `dLogUserToLogContextFilter` must be **AFTER** SecurityContext is initialized.
 So if you do some JWT authorization, put this filter after JWT authorization filter of your choice
 
 ### Step 5: Augment Log4J2 logger configuration:
 
-Make sure `packages` attribute is added to `Configuration` element:
+Add `packages` attribute to `Configuration` element:
 
 ```xml
+
 <Configuration packages="org.dlog.client.appender.log4j2">
 ```
 
 Define appender:
 
 ```xml
+
 <Appenders>
     <DLogAppender name="dlog"/>
 </Appenders>
@@ -385,6 +409,7 @@ Define appender:
 Use this appender as any other appender:
 
 ```xml
+
 <Root level="info">
     <!-- NOTE: We write only errors to Console as a default setting on Prod env -->
     <AppenderRef ref="Console" level="error"/>
@@ -392,46 +417,50 @@ Use this appender as any other appender:
 </Root>
 ```
 
-**NOTE**: For local development you might want to introduce alternative logging configuration 
+**NOTE**: For local development you might want to introduce alternative logging configuration
 which will be more verbose when writing to console
 
 ## How to Define custom Span
 
-During usual handling of requests you won't need to do this manually. But in cases when you spawn new threads or do some other kinds of async-processing, you'll need to create new spans manually. 
+During usual handling of requests you won't need to do this manually. But in cases when you spawn new threads or do some
+other kinds of async-processing, you'll need to create new spans manually.
 
 ```java
-try (LogSpan ignored = DLogContextHolder.newSpan("custom action name")) {
-  // ... your code goes here
-  // try-with-resources needed so that span will be automatically closed and thread locals cleaned 
-}
-// !!! WARNING !!! Do not add `catch` clause as by the time execution reaches it, span will be 
-// closed and whatever you log in such catch clause will not be logged as a part of your span.
+try(LogSpan ignored = DLogContextHolder.newSpan("custom action name")){
+        // ... your code goes here
+        // try-with-resources needed so that span will be automatically closed and thread locals cleaned 
+        }
+// !!! WARNING !!! Span will be closed as soon as execution leaves `try` block, `catch` is NOT covered by the same span
 ```
 
 ## Auto-creation of LogSpan for @Scheduled methods
+
 If your application uses `@EnableScheduling`, make sure to wrap executions to automatically create LogSpans.
 You need to define `ScheduledExecutorService` bean like this:
 
 ```java
+
 @Configuration
 @EnableScheduling
 public class SchedulerConfig {
-  @Bean
-  ScheduledExecutorService scheduledExecutorService() {
-    return new ScheduledExecutorServiceWrapper(
-            Executors.newScheduledThreadPool(16 /*tbd: adjust as needed*/), 
-            new WrapperFactoryDLogImpl());
-  }
+    @Bean
+    ScheduledExecutorService scheduledExecutorService() {
+        return new ScheduledExecutorServiceWrapper(
+                Executors.newScheduledThreadPool(16 /*tbd: adjust as needed*/),
+                new WrapperFactoryDLogImpl());
+    }
 }
 ```
 
-**NOTE**: By default generated action names will be pretty long. So it is recommended to adjust action 
-name in the first line of your scheduled method like this:
+**NOTE**: By default generated action names will be pretty long and sometimes not descriptive enough. So it is
+recommended to adjust action name in the first line of your scheduled method like this:
+
 ```java
+
 @Scheduled(fixedDelay = 2000)
 public void yourScheduledMethod() {
-  DLogContextHolder.get().setAction("Your background task name");
-  // ...
+    DLogContextHolder.get().setAction("Your background task name");
+    // ...
 }
 ```
 
@@ -442,6 +471,7 @@ public void yourScheduledMethod() {
 Just add an interceptor (first in a chain) like this:
 
 ```java
+
 @Bean
 public RestTemplate restTemplate() {
     // ... your code to init yourRequestFactory
@@ -459,7 +489,9 @@ public RestTemplate restTemplate() {
 
 Make sure to include following 2 headers:
 
-* `X-DLog-TraceID` put current TraceID that can be resolved by calling `DLogContextHolder.get().getTraceId()` 
-* `X-DLog-ParentSpanID` put current SpanID there (do NOT confuse with current ParentSpanID) that can be resolved by calling `DLogContextHolder.get().getSpanId()`
+* `X-DLog-TraceID` put current TraceID that can be resolved by calling `DLogContextHolder.get().getTraceId()`
+* `X-DLog-ParentSpanID` put current SpanID there (do NOT confuse with current ParentSpanID) that can be resolved by
+  calling `DLogContextHolder.get().getSpanId()`
 
-**NOTE**: Of course LogSpan supposed to be initialize by this point, otherwise you'll get an exception when calling `DLogContextHolder.get()`  
+**NOTE**: Of course LogSpan supposed to be initialized by this point, otherwise you'll get an exception when calling
+`DLogContextHolder.get()`  
