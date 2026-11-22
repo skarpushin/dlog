@@ -1,15 +1,10 @@
 # MVP
 
-What needs to be done for the first release:
-
-1. Test usage with MariaDB
-2. Test usage with PostgreSQL
-2. Test usage with LocalDB for auth
-3. Test usage with OIDC for auth
-4. Test Stability and Fault tolerance of the new Netty implementation
-5. Do some Resilience testing
-6. TBD: README: Add notes regarding limits, logs TTL, clean-up logic, etc...
-7. TBD: README: Add link to maven repository where dependencies can be downloaded 
+Remaining things to be done:
+1. Test Stability and Fault tolerance of the new Netty implementation
+1. Do some Resilience testing
+1. TBD: README: Add notes regarding limits, logs TTL, clean-up logic, etc...
+1. TBD: README: Add link to maven repository where dependencies can be downloaded 
 
 === BTL
 

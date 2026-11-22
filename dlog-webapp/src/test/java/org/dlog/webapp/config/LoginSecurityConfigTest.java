@@ -67,6 +67,7 @@ class LoginSecurityConfigTest {
   @Test
   void oidcAdminGroupIsMappedToApplicationRole() {
     OidcUserAuthority oidcAuthority = mock(OidcUserAuthority.class);
+    when(oidcAuthority.getAuthority()).thenReturn("OIDC_USER");
     when(oidcAuthority.getAttributes()).thenReturn(Map.of("groups", List.of("ADMIN")));
 
     Collection<? extends GrantedAuthority> authorities =
@@ -82,6 +83,7 @@ class LoginSecurityConfigTest {
   @Test
   void oidcNonAdminGroupIsNotMappedToApplicationAdminRole() {
     OidcUserAuthority oidcAuthority = mock(OidcUserAuthority.class);
+    when(oidcAuthority.getAuthority()).thenReturn("OIDC_USER");
     when(oidcAuthority.getAttributes()).thenReturn(Map.of("groups", List.of("VIEWER")));
 
     Collection<? extends GrantedAuthority> authorities =

@@ -1,0 +1,62 @@
+{
+  "realm": "dlog-e2e",
+  "enabled": true,
+  "sslRequired": "none",
+  "clients": [
+    {
+      "clientId": "dlog-e2e",
+      "name": "DLog E2E",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "clientAuthenticatorType": "client-secret",
+      "secret": "dlog-e2e-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://host.testcontainers.internal:*"
+      ],
+      "webOrigins": [
+        "*"
+      ],
+      "protocolMappers": [
+        {
+          "name": "roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "roles",
+            "claim.name": "roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "e2e-admin",
+      "enabled": true,
+      "email": "e2e-admin@example.test",
+      "emailVerified": true,
+      "firstName": "DLog",
+      "lastName": "Admin",
+      "attributes": {
+        "roles": [
+          "ADMIN"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dlog-e2e-password",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

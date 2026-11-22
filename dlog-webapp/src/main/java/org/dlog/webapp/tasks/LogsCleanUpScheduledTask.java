@@ -120,7 +120,7 @@ public class LogsCleanUpScheduledTask {
     paginateThrough(
         q,
         10,
-        null,
+        OrderBy.Asc(SpanRow.FN_FINISHED_AT),
         span -> {
           log.info("Cleaning up traceId {}", span.getTraceId());
           deleteAllSpansForTraceId(span.getTraceId());

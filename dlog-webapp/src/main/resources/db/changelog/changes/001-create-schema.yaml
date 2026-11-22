@@ -248,7 +248,7 @@ databaseChangeLog:
                   name: seen_at
         - createIndex:
             tableName: exception_instances
-            indexName: idx_trace_id
+            indexName: idx_exception_instances_trace_id
             columns:
               - column:
                   name: trace_id

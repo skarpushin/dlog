@@ -141,10 +141,10 @@ public class LogEventSenderNettyImpl
   private static final int WRITE_TIMEOUT_SECONDS = 10;
 
   /** Low write-buffer watermark at which Netty may become writable again, in bytes. */
-  private static final int WRITE_BUFFER_LOW_WATER_MARK = 128 * 1024;
+  private static final int WRITE_BUFFER_LOW_WATER_MARK = 32 * 1024;
 
   /** High write-buffer watermark at which new event submissions are rejected, in bytes. */
-  private static final int WRITE_BUFFER_HIGH_WATER_MARK = 1024 * 1024;
+  private static final int WRITE_BUFFER_HIGH_WATER_MARK = 128 * 1024;
 
   /** Maximum number of event writes retained by Netty before applying backpressure. */
   private static final int MAX_OUTSTANDING_WRITES = 1024;

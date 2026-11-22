@@ -16,6 +16,7 @@
         <module>dlog-shared</module>
         <module>dlog-client</module>
         <module>dlog-webapp</module>
+        <module>dlog-e2e</module>
     </modules>
 
     <properties>

@@ -112,7 +112,9 @@ public class DLogNettyServer {
     servetChannelFuture.channel().close().sync();
     ioLoop.shutdownGracefully();
     acceptorLoop.shutdownGracefully();
-    processingGroup.shutdownGracefully();
+    ioLoop.terminationFuture().sync();
+    acceptorLoop.terminationFuture().sync();
+    processingGroup.shutdownGracefully().sync();
     log.info("Server stopped");
   }
 }
