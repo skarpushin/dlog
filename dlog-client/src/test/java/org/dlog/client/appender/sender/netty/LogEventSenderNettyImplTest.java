@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.netty.bootstrap.Bootstrap;
 import io.netty.channel.ChannelOutboundBuffer;
@@ -66,6 +67,36 @@ class LogEventSenderNettyImplTest {
       assertThrows(RuntimeException.class, () -> sender.send(new LogEventData()));
       assertEquals(0, sender.getAcceptedWrites());
       assertEquals(0, sender.getOutstandingWrites());
+    } finally {
+      sender.disconnect();
+      channel.finishAndReleaseAll();
+    }
+  }
+
+  @Test
+  void isCanSendReflectsOutstandingWriteBound() throws Exception {
+    LogEventSenderNettyImpl sender = newSender();
+    EmbeddedChannel channel =
+        new EmbeddedChannel(
+            new ChannelOutboundHandlerAdapter() {
+              @Override
+              public void write(
+                  io.netty.channel.ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
+                // Keep promises pending so the sender's in-flight bound stays saturated.
+              }
+            });
+    attachAuthenticatedChannel(sender, channel);
+
+    try {
+      for (int i = 0; i < 1023; i++) {
+        sender.send(new LogEventData());
+        assertTrue(sender.isCanSend());
+      }
+
+      sender.send(new LogEventData());
+
+      assertEquals(1024, sender.getOutstandingWrites());
+      assertFalse(sender.isCanSend());
     } finally {
       sender.disconnect();
       channel.finishAndReleaseAll();

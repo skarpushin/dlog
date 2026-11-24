@@ -675,7 +675,9 @@ public class LogEventSenderNettyImpl
    * Reports whether an authenticated, active, and currently writable channel is available.
    *
    * <p>Writability is included because a channel whose outbound buffer is above its high watermark
-   * cannot safely accept more events without allowing unbounded memory growth. This is a local
+   * cannot safely accept more events without allowing unbounded memory growth. The in-flight write
+   * bound is included for the same reason: it keeps this readiness signal consistent with the guard
+   * enforced by {@link #send(LogEventData)} so callers can avoid rejected writes. This is a local
    * health signal, not proof that the remote server has received or persisted an event.
    *
    * @return {@code true} when the sender may accept an event write
@@ -687,7 +689,10 @@ public class LogEventSenderNettyImpl
     }
 
     Channel channel = activeChannel;
-    return channel != null && channel.isActive() && channel.isWritable();
+    return channel != null
+        && channel.isActive()
+        && channel.isWritable()
+        && outstandingWrites.get() < MAX_OUTSTANDING_WRITES;
   }
 
   /**

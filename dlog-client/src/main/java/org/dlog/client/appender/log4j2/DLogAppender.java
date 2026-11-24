@@ -20,6 +20,7 @@ import org.dlog.client.appender.api.LogEventDataAdapterFactory;
 import org.dlog.client.appender.api.LogEventDataMapper;
 import org.dlog.client.appender.api.LogEventSender;
 import org.dlog.client.appender.api.LogEventSenderConnectionStatus;
+import org.dlog.shared.netty.ExceptionUtils;
 
 /**
  * This appender will send logs to remote server.
@@ -63,6 +64,19 @@ public class DLogAppender extends AbstractAppender {
 
   /** Delay before retrying the sender loop after a rejected or failed submission. */
   public int delayWhenSendFailedMillis = 5000;
+
+  /** Delay before retrying the sender loop while the sender is temporarily not ready to accept. */
+  public int delayWhenSenderNotReadyMillis = 100;
+
+  /** Outcome of one attempt by the sender loop to dispatch a queued event. */
+  private enum SendOutcome {
+    /** Event was accepted by the sender, or there was nothing to send. */
+    DISPATCHED,
+    /** Sender is temporarily not ready to accept events; retry after a short delay. */
+    SENDER_BUSY,
+    /** Submission failed; retry after the long failure delay. */
+    SEND_FAILED
+  }
 
   /** Background thread that drains {@link #logEvents}; {@code null} when it is not running. */
   protected volatile Thread senderThread;
@@ -241,9 +255,10 @@ public class DLogAppender extends AbstractAppender {
           try {
             while (!isInterruptThread) {
               while (!isInterruptThread && !logEvents.isEmpty()) {
-                if (!sendLogLine()) {
-                  // go into sleep mode only if there was an error sending logs
-                  safeSleep(delayWhenSendFailedMillis);
+                switch (sendLogLine()) {
+                  case DISPATCHED -> {}
+                  case SENDER_BUSY -> safeSleep(delayWhenSenderNotReadyMillis);
+                  case SEND_FAILED -> safeSleep(delayWhenSendFailedMillis);
                 }
               }
 
@@ -268,23 +283,23 @@ public class DLogAppender extends AbstractAppender {
    *
    * <p>The event is returned to the front of the queue when conversion or submission throws. A
    * sender may reject while disconnected, unwritable, or at its in-flight limit; in those cases the
-   * caller sleeps before retrying. Once a sender accepts an asynchronous write, this appender
+   * caller retries after a delay that depends on the reported outcome, so a busy sender is polled
+   * sooner than a genuinely failing one. Once a sender accepts an asynchronous write, this appender
    * considers the event dispatched even though it may still be lost if the connection fails.
    *
-   * @return {@code true} when no retry delay is needed, {@code false} when sending failed or the
-   *     sender is unavailable
+   * @return the outcome describing which retry delay, if any, the caller should apply
    */
-  private boolean sendLogLine() {
+  private SendOutcome sendLogLine() {
     if (logEventSender instanceof LogEventSenderConnectionStatus status && !status.isCanSend()) {
       // NOTE: Not all senders can cheaply test if connection is available
       discardEventsIfNeeded();
-      return false;
+      return SendOutcome.SENDER_BUSY;
     }
 
     LogEvent next = logEvents.poll();
     if (next == null) {
       isTooManyPendingMessagesWarnWritten = false;
-      return true;
+      return SendOutcome.DISPATCHED;
     }
 
     try {
@@ -294,17 +309,18 @@ public class DLogAppender extends AbstractAppender {
       logEventSender.send(logEventDataMapper.map(logEventDataAdapter));
       dispatchedEvents++;
       isSendFailureLogged = false;
-      return true;
+      return SendOutcome.DISPATCHED;
     } catch (Throwable e) {
       logEvents.offerFirst(next); // return back to queue since dispatch failed
 
       if (!isSendFailureLogged) {
-        System.err.println("Sending logs to remote storage failed. " + e.getMessage());
+        System.err.println(
+            "Sending logs to remote storage failed. " + ExceptionUtils.getAllMessagesRaw(e));
         isSendFailureLogged = true;
       }
 
       discardEventsIfNeeded();
-      return false;
+      return SendOutcome.SEND_FAILED;
     }
   }
 
