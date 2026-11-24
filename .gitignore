@@ -22,3 +22,4 @@ hs_err_pid*
 **/log-data/**
 /dlog-webapp/application-localdev2.properties
 /dlog.iml
+/dlog-resilience/dependency-reduced-pom.xml

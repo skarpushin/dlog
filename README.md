@@ -495,3 +495,24 @@ Make sure to include following 2 headers:
 
 **NOTE**: Of course LogSpan supposed to be initialized by this point, otherwise you'll get an exception when calling
 `DLogContextHolder.get()`  
+
+# Resilience Testing
+
+The `dlog-resilience` module is a command-line executable JAR used for resilience testing. Its
+`generate` mode produces random log traces (normal records plus traces that end with an exception,
+each trace carrying a randomly picked HTTP action and user for realistic data) and submits them to
+a DLog server through the real end-to-end logging pipeline (slf4j → log4j2 →
+`DLogAppender` → Netty sender), while writing reference data (trace id, events count, line count,
+total message size, message hash) to an external file. The reference data describes exactly what
+was sent to the slf4j API. A future `verify` mode will use that file to prove that everything sent
+to slf4j reached the server: any difference means data loss in the delivery pipeline. The generator
+itself performs no validation of the client-server communication and never fails the run because
+of discarded events or undelivered writes - exactly like a real application, it only sends data
+and records reference data.
+
+```bash
+mvn -pl dlog-resilience -am package
+java -jar dlog-resilience/target/dlog-resilience.jar --help
+```
+
+See `dlog-resilience/README.md` for the full parameter list and reference file format.

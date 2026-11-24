@@ -17,6 +17,7 @@
         <module>dlog-client</module>
         <module>dlog-webapp</module>
         <module>dlog-e2e</module>
+        <module>dlog-resilience</module>
     </modules>
 
     <properties>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Log4j2 configuration of the resilience tool.
+
+  The DLogAppender plugin is discovered by scanning the packages attribute (the shaded jar keeps
+  only log4j-core's Log4j2Plugins.dat). GenerationRunner injects the sender, adapter factory and
+  mapper into DLogAppender.INSTANCE and calls enable() before workers start logging.
+-->
+<Configuration status="WARN" packages="org.dlog.client.appender.log4j2">
+    <Appenders>
+        <DLogAppender name="DLog"/>
+    </Appenders>
+    <Loggers>
+        <Logger name="org.dlog.resilience" level="debug" additivity="false">
+            <AppenderRef ref="DLog"/>
+        </Logger>
+    </Loggers>
+</Configuration>
