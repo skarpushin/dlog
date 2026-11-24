@@ -1,8 +1,5 @@
 package org.dlog.resilience;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Random;
@@ -29,9 +26,10 @@ import org.slf4j.LoggerFactory;
  * max-events * max-message-bytes}. With the configured probability a trace ends with an ERROR
  * record carrying a real chained {@link Throwable}, which is the typical shape of a real trace.
  * While generating, the reference metrics are computed incrementally from the exact events passed
- * to slf4j: event count, line count, total message size in bytes, and a SHA-256 hash over all
- * messages (each message's UTF-8 bytes followed by a newline). The verification mode later uses
- * these metrics to prove that everything sent to slf4j reached the server.
+ * to slf4j: event count, line count, and (via {@link TraceMetrics}) total message size in bytes and
+ * a SHA-256 hash over all messages (each message's UTF-8 bytes followed by a newline). The
+ * verification mode later feeds the messages returned by DLog through the same {@link
+ * TraceMetrics}, so both sides compute these metrics identically.
  */
 public class TraceGenerator {
 
@@ -129,12 +127,10 @@ public class TraceGenerator {
    * @return reference metrics of the trace whose events were all sent to slf4j
    */
   public TraceReference generateTrace() {
-    MessageDigest digest = newSha256();
+    TraceMetrics metrics = new TraceMetrics();
     int targetEvents = 1 + random.nextInt(config.getMaxEvents());
     boolean endsWithException = random.nextDouble() < config.getExceptionRate();
-    long totalMessagesLength = 0;
     long lineCount = 0;
-    long eventCount = 0;
 
     String action = httpActions.get(random.nextInt(httpActions.size()));
     String user = users.get(random.nextInt(users.size()));
@@ -144,12 +140,8 @@ public class TraceGenerator {
       for (int i = 0; i < targetEvents; i++) {
         boolean exceptionEvent = endsWithException && i == targetEvents - 1;
         String message = randomMessage();
-        byte[] messageBytes = message.getBytes(StandardCharsets.UTF_8);
-        totalMessagesLength += messageBytes.length;
         lineCount += countLines(message);
-        digest.update(messageBytes);
-        digest.update((byte) '\n');
-        eventCount++;
+        metrics.update(message);
 
         if (exceptionEvent) {
           Throwable throwable = randomThrowableChain();
@@ -167,7 +159,11 @@ public class TraceGenerator {
       }
 
       return new TraceReference(
-          traceId, eventCount, lineCount, totalMessagesLength, toHex(digest.digest()));
+          traceId,
+          metrics.getEventCount(),
+          lineCount,
+          metrics.getTotalMessagesLength(),
+          metrics.messagesHash());
     }
   }
 
@@ -290,21 +286,5 @@ public class TraceGenerator {
       }
     }
     return lines;
-  }
-
-  private static MessageDigest newSha256() {
-    try {
-      return MessageDigest.getInstance("SHA-256");
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 not available", e);
-    }
-  }
-
-  private static String toHex(byte[] bytes) {
-    StringBuilder hex = new StringBuilder(bytes.length * 2);
-    for (byte b : bytes) {
-      hex.append(String.format("%02x", b));
-    }
-    return hex.toString();
   }
 }

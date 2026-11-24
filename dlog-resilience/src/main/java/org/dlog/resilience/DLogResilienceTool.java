@@ -11,14 +11,19 @@ import java.util.Arrays;
  *   <li>{@code generate} (default) - generates random traces and submits them to a DLog server
  *       through the real end-to-end logging pipeline (slf4j &rarr; log4j2 &rarr; DLogAppender
  *       &rarr; Netty sender), writing reference data that describes exactly what was sent to slf4j.
- *   <li>{@code verify} - compares the reference file against what DLog returns, proving that
- *       everything sent to slf4j reached the server; not implemented yet.
+ *   <li>{@code verify} - reads the reference file written by {@code generate}, logs into the DLog
+ *       Web UI, fetches every referenced trace through its JSON API, recomputes the reference
+ *       metrics from the returned messages and compares them with the reference data, proving that
+ *       everything sent to slf4j reached the server.
  * </ul>
  *
- * <p>Exit codes: 0 - success, 1 - run failure (could not authenticate within the startup budget,
- * reference-file I/O, generation errors), 2 - usage error or unsupported mode. The run never fails
- * because of discarded events or undelivered writes: the generator sends data and records reference
- * data without validating the client-server communication.
+ * <p>Exit codes: 0 - success, 1 - run failure, 2 - usage error or unsupported mode. For {@code
+ * generate}, failure means authentication that did not succeed within the startup budget,
+ * reference-file I/O, or generation errors; the run never fails because of discarded events or
+ * undelivered writes: the generator sends data and records reference data without validating the
+ * client-server communication. For {@code verify}, failure means missing traces, traces with
+ * mismatched event counts, messages lengths or messages hashes, fetch errors, or problems reading
+ * the reference file / logging in to the Web UI.
  */
 public class DLogResilienceTool {
 
@@ -42,8 +47,7 @@ public class DLogResilienceTool {
         System.exit(runGenerate(remainingArgs));
         return;
       case "verify":
-        System.err.println("Mode 'verify' is not implemented yet.");
-        System.exit(2);
+        System.exit(runVerify(remainingArgs));
         return;
       default:
         System.err.println("Unknown mode: " + mode);
@@ -65,5 +69,20 @@ public class DLogResilienceTool {
       return 2;
     }
     return new GenerationRunner(config).run();
+  }
+
+  private static int runVerify(String[] args) {
+    VerifyConfig config;
+    try {
+      config = VerifyConfig.parse(args);
+      config.validate();
+    } catch (IllegalArgumentException e) {
+      System.err.println("Invalid arguments: " + e.getMessage());
+      System.err.println();
+      System.err.println(GeneratorConfig.usage());
+      return 2;
+    }
+    VerifyResult result = new VerifyRunner(config).run();
+    return result.isSuccess() ? 0 : 1;
   }
 }

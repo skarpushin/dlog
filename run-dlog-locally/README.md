@@ -46,6 +46,22 @@ Any extra arguments are passed through to the `dlog-resilience` tool, for
 example `--threads 8` or `--duration-hours 0.1`. Then log in to the web app and
 watch the traces appear.
 
+## Verify that everything sent reached the server
+
+The generated traces are recorded into a reference file
+(`dlog-resilience-reference.jsonl` by default). After the client run finishes,
+compare that reference with what the server actually stored:
+
+```bash
+java -jar ../dlog-resilience/target/dlog-resilience.jar verify
+```
+
+It logs into the web UI (`http://localhost:8080`, `admin` / `pwd1` by default),
+fetches every referenced trace through the JSON API and prints a summary:
+traces checked, missing traces (absolute and % of total) and traces with
+mismatched event counts / message lengths / message hashes. Exit code 0 means
+nothing was lost or altered; see the dlog-resilience README for all parameters.
+
 ## Stack details
 
 | What | Where |

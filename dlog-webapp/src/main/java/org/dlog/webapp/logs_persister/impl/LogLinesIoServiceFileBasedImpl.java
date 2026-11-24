@@ -173,10 +173,29 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
 
   @Override
   public void pump(String traceId, Function<LogEventData, Boolean> consumer) {
+    pumpJson(
+        traceId,
+        line -> {
+          LogEventData dto;
+          try {
+            dto = gson.fromJson(line, LogEventData.class);
+          } catch (Exception e) {
+            log.debug(
+                "Failed to deserialize line\n{}\nError messages: {}",
+                line,
+                ExceptionUtils.getAllMessagesRaw(e));
+            return false;
+          }
+          return consumer.apply(dto);
+        });
+  }
+
+  @Override
+  public void pumpJson(String traceId, Function<String, Boolean> consumer) {
     int i = 0;
     Path filePath;
     while ((filePath = determinePathForTraceId(traceId, i)).toFile().exists()) {
-      pumpFromFile(consumer, filePath);
+      pumpLinesFromFile(consumer, filePath);
       i++;
     }
   }
@@ -199,26 +218,15 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
     }
   }
 
-  private void pumpFromFile(Function<LogEventData, Boolean> consumer, Path path) {
+  private void pumpLinesFromFile(Function<String, Boolean> consumer, Path path) {
     try (InputStream is =
         new GZIPInputStream(Files.newInputStream(path, StandardOpenOption.READ), 4096)) {
       InputStreamReader inputStreamReader = new InputStreamReader(is, StandardCharsets.UTF_8);
       BufferedReader bufferedReader = new BufferedReader(inputStreamReader);
       String line;
       while ((line = bufferedReader.readLine()) != null) {
-        LogEventData dto;
         try {
-          dto = gson.fromJson(line, LogEventData.class);
-        } catch (Exception e) {
-          log.debug(
-              "Failed to deserialize line\n{}\nError messages: {}",
-              line,
-              ExceptionUtils.getAllMessagesRaw(e));
-          return;
-        }
-
-        try {
-          if (!consumer.apply(dto)) {
+          if (!consumer.apply(line)) {
             // consumer decided to terminate traversing
             return;
           }

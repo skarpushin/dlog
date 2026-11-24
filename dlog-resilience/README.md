@@ -5,8 +5,10 @@ Command-line executable JAR used for DLog resilience testing. It has two run mod
 * `generate` (default) - generates random log traces, submits them to a DLog server through the real
   end-to-end logging pipeline (slf4j → log4j2 → `DLogAppender` → Netty sender), and records reference
   data to an external file. The reference data describes exactly what was sent to the slf4j API.
-* `verify` - reserved for comparing the reference data with what DLog WebUI returns, proving that
-  everything sent to slf4j reached the server. Not implemented yet.
+* `verify` - reads the reference file written by `generate`, logs into the DLog Web UI, fetches every
+  referenced trace through the Web UI's JSON API, recomputes the reference metrics from the returned
+  messages and compares them with the reference data, proving that everything sent to slf4j reached
+  the server.
 
 ## How submission works
 
@@ -31,10 +33,10 @@ with no throttling, exactly like a real application that only calls slf4j. Every
 does under that load is production behavior and is what the test observes: the appender's bounded
 queue (including its discard-oldest behavior once its pending threshold is exceeded), the sender's
 retries and reconnections. If the generator outruns the pipeline and the appender discards events,
-that is visible in the summary counters - and the `verify` mode will report it as missing data,
+that is visible in the summary counters - and the `verify` mode reports it as missing data,
 which is a true statement about the pipeline under that load. Timestamps are the real clock, so
-events of one trace may share the same millisecond; the future verify mode must compare trace
-content, not event ordering.
+events of one trace may share the same millisecond; verify compares trace content, not event
+ordering.
 
 The generator performs no validation or verification of the communication between the client and
 the server - a real application would not do that either. It only sends data and records reference
@@ -51,6 +53,9 @@ java -jar dlog-resilience.jar [generate|verify] [--key value ...]
 ```
 
 Parameters can be passed as `--key value` or `--key=value`. Defaults are shown in parentheses.
+Each mode has its own parameter set.
+
+### Parameters for generate
 
 | Parameter                    | Default                             | Description                                                             |
 |------------------------------|-------------------------------------|-------------------------------------------------------------------------|
@@ -99,6 +104,55 @@ accepted by the appender are drained (bounded by 60s) before the connection clos
 halted before draining completes, events buffered by the appender may be lost - this matches the
 appender's best-effort shutdown semantics.
 
+### Parameters for verify
+
+| Parameter                    | Default                             | Description                                                             |
+|------------------------------|-------------------------------------|-------------------------------------------------------------------------|
+| `--url`                      | `http://localhost:8080`             | DLog Web UI base URL                                                    |
+| `--user`                     | `admin`                             | Web UI user for authentication                                          |
+| `--password`                 | `pwd1`                              | Web UI password for authentication                                      |
+| `--input`                    | `./dlog-resilience-reference.jsonl` | Reference input file (JSONL)                                            |
+| `--threads`                  | `4`                                 | Parallel trace fetch workers (all share one Web UI session)             |
+| `--connect-timeout-seconds`  | `30`                                | HTTP connect timeout; fail fast when the Web UI is not reachable        |
+
+Exit codes: `0` - every reference trace was checked and matches the server data, `1` - verification
+failure (missing traces, mismatched event counts / messages lengths / messages hashes, fetch
+errors, reference-file I/O, failed login), `2` - usage error or unsupported mode. Skipped malformed
+reference file lines are reported as a warning and do not fail the run.
+
+Example - verify a reference file against a locally running stack:
+
+```bash
+java -jar dlog-resilience.jar verify --url http://localhost:8080 --user admin --password pwd1
+```
+
+## Verify mode
+
+Verification connects to the DLog Web UI (not the Netty inbound server): it performs the same
+form-based login as the browser (GET `/login` for the CSRF token, POST `/login` with the
+credentials) and then fetches every trace listed in the reference file through the JSON API
+`GET /api/trace/{traceId}/logs`, which streams the trace's events as newline-delimited JSON - one
+JSON object per line, exactly like the storage format. Events are parsed line by line, so traces
+of any size are verified with flat memory use.
+
+For every fetched trace the tool recomputes the same metrics as during generation (via the same
+`TraceMetrics` code) and compares them with the reference record. Mismatch categories are counted
+independently:
+
+* **traces checked** - reference traces found on the server and fully compared;
+* **missing traces** - reference traces the server knows nothing about (reported as an absolute
+  number and as a percentage of the total number of reference traces);
+* **traces with mismatched events count** - the server returned fewer/more events than were sent;
+* **traces with mismatched messages length** - the total size of the returned messages differs;
+* **traces with mismatched messages hash** - the SHA-256 over all returned messages differs,
+  which catches reordered, altered or merged events even when sizes and counts happen to match.
+
+A trace with a dropped event shows up in the events-count, messages-length and messages-hash
+counters at once. Up to ten sample trace ids per non-empty category are printed with the summary;
+a category is a data-loss signal, so any non-zero counter (or a fetch error) fails the run with
+exit code 1. A trace is considered missing when the server answers 404 for its id - the Web UI
+API reports unknown trace ids (and traces without stored events) that way.
+
 ## Generated data
 
 Every event gets a random message made of ASCII words (size 1..`--max-message-bytes`). Each trace
@@ -114,7 +168,7 @@ runs with the same `--seed` reproduce them together with the generated messages.
 ## Reference file format
 
 JSONL - one JSON object per line. Together the records are an inventory of exactly what the tool
-sent to the slf4j API; the `verify` mode will compare it with what the server actually stored:
+sent to the slf4j API; the `verify` mode compares it with what the server actually stored:
 
 1. `run` header: run id, start time, resolved seed, and generation parameters.
 2. one `trace` record per fully generated trace:

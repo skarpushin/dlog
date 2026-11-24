@@ -168,9 +168,9 @@ public class GeneratorConfig {
         "",
         "Modes:",
         "  generate  Generate random traces and submit them to a DLog server (default)",
-        "  verify    Compare reference data with what DLog WebUI returns (not implemented yet)",
+        "  verify    Compare reference data with what the DLog Web UI returns",
         "",
-        "Parameters:",
+        "Parameters for generate:",
         "  --host <name>                  DLog server host (default: localhost)",
         "  --port <number>                DLog Netty inbound server port (default: 4223)",
         "  --user <name>                  User for authentication (default: client)",
@@ -189,6 +189,17 @@ public class GeneratorConfig {
         "  --output <path>                Reference output file (JSONL)"
             + " (default: ./dlog-resilience-reference.jsonl)",
         "  --seed <number>                Random seed for reproducible runs (default: random)",
+        "",
+        "Parameters for verify:",
+        "  --url <value>                  DLog Web UI base URL (default: http://localhost:8080)",
+        "  --user <name>                  Web UI user for authentication (default: admin)",
+        "  --password <value>             Web UI password for authentication (default: pwd1)",
+        "  --input <path>                 Reference input file (JSONL)"
+            + " (default: ./dlog-resilience-reference.jsonl)",
+        "  --threads <number>             Parallel trace fetch workers (default: 4)",
+        "  --connect-timeout-seconds <n>  HTTP connect timeout; fail fast when the Web UI is not"
+            + " reachable (default: 30)",
+        "",
         "  --help                         Show this help");
   }
 
