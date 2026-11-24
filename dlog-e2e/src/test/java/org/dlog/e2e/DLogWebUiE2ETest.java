@@ -138,6 +138,7 @@ class DLogWebUiE2ETest {
                         .getText()
                         .contains(expectedMessage);
                   });
+          openExceptionsPageAndVerify(driver, app.port());
         } finally {
           driver.quit();
         }
@@ -200,6 +201,26 @@ class DLogWebUiE2ETest {
     URL seleniumUrl =
         URI.create("http://" + selenium.getHost() + ":" + selenium.getMappedPort(4444)).toURL();
     return new RemoteWebDriver(seleniumUrl, options);
+  }
+
+  private void openExceptionsPageAndVerify(WebDriver driver, int appPort) {
+    driver.get("http://" + UI_HOST + ":" + appPort + "/exceptions");
+    new WebDriverWait(driver, Duration.ofSeconds(15))
+        .until(
+            webDriver -> {
+              webDriver.navigate().refresh();
+              return webDriver
+                  .findElement(By.tagName("body"))
+                  .getText()
+                  .contains("IllegalStateException");
+            });
+    String page = driver.findElement(By.tagName("body")).getText();
+    assertTrue(
+        page.contains("IllegalStateException"),
+        "The exceptions page should list the logged exception");
+    assertTrue(page.contains("e2e-user"), "The exceptions page should list the affected user");
+    assertTrue(
+        page.contains("e2e-service"), "The exceptions page should list the affected service");
   }
 
   private void openUiAndLogin(WebDriver driver, int appPort) {
@@ -272,6 +293,10 @@ class DLogWebUiE2ETest {
         span.setUser("e2e-user");
         traceId = span.getTraceId();
         LogManager.getLogger(loggerName).info("e2e-logged-event-marker-" + traceId);
+        LogManager.getLogger(loggerName)
+            .error(
+                "e2e-logged-exception-marker-" + traceId,
+                new IllegalStateException("e2e-exception-message-" + traceId));
       }
 
       waitFor(
@@ -281,6 +306,15 @@ class DLogWebUiE2ETest {
                   > 0,
           Duration.ofSeconds(15),
           "The server did not persist the Log4j event");
+      waitFor(
+          () ->
+              jdbcTemplate.queryForObject(
+                      "select count(*) from exception_instances where trace_id = ?",
+                      Integer.class,
+                      traceId)
+                  > 0,
+          Duration.ofSeconds(15),
+          "The server did not persist the exception instance");
       return traceId;
     } finally {
       appender.disable();

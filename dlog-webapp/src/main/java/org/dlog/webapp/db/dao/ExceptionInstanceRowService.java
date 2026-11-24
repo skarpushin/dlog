@@ -19,11 +19,11 @@ public interface ExceptionInstanceRowService extends EasyCrudService<Long, Excep
 
   @SqlQuery(
       """
-          SELECT DISTINCT inst.exception_id as exception_id, inst.user as str
+          SELECT DISTINCT inst.exception_id as exception_id, inst.user_id as str
           FROM exception_instances inst
           WHERE
             inst.seen_at >= :since
-            AND inst.user IS NOT NULL
+            AND inst.user_id IS NOT NULL
       """)
   List<AffectedString> getAffectedUsers(long since);
 
