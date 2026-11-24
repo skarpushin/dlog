@@ -21,6 +21,7 @@ import org.dlog.webapp.db.rows.ExceptionInstanceRow;
 import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.LogsPersistService;
+import org.dlog.webapp.metrics.LogEventsRateCounter;
 import org.dlog.webapp.utils.PostponedCall;
 import org.dlog.webapp.utils.PostponedRun;
 import org.slf4j.Logger;
@@ -43,6 +44,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
   private final SpanRowDao spanRowDao;
   private final ExceptionHashRowService exceptionHashRowService;
   private final ExceptionInstanceRowService exceptionInstanceRowService;
+  private final LogEventsRateCounter logEventsRateCounter;
 
   /**
    * We use delayed persist here to improve performance by avoiding persistence of DB row each time
@@ -65,12 +67,14 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       LogLinesIoService logLinesIoService,
       SpanRowDao spanRowDao,
       ExceptionHashRowService exceptionHashRowService,
-      ExceptionInstanceRowService exceptionInstanceRowService) {
+      ExceptionInstanceRowService exceptionInstanceRowService,
+      LogEventsRateCounter logEventsRateCounter) {
     this.spanRowService = spanRowService;
     this.logLinesIoService = logLinesIoService;
     this.spanRowDao = spanRowDao;
     this.exceptionHashRowService = exceptionHashRowService;
     this.exceptionInstanceRowService = exceptionInstanceRowService;
+    this.logEventsRateCounter = logEventsRateCounter;
 
     spansCache = CacheBuilder.newBuilder().expireAfterWrite(MAX_AGE).build();
   }
@@ -86,6 +90,9 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     Preconditions.checkArgument(StringUtils.hasText(dto.getServiceName()), "ServiceName required");
     Preconditions.checkArgument(
         StringUtils.hasText(dto.getServiceVersion()), "ServiceVersion required");
+
+    // Count event arrival in real-time to be able to instantly report events rate
+    logEventsRateCounter.recordEvent(System.currentTimeMillis());
 
     /*
      Uncomment for performance measurements:

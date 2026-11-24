@@ -12,13 +12,22 @@ import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.dlog.webapp.logs_persister.impl.LogLinesIoServiceFileBasedImpl;
 import org.dlog.webapp.logs_persister.impl.LogsPersistServiceImpl;
+import org.dlog.webapp.metrics.IndexDbSizeProvider;
+import org.dlog.webapp.metrics.LogEventsRateCounter;
+import org.dlog.webapp.metrics.MetricsService;
+import org.dlog.webapp.metrics.impl.MariaDbIndexDbSizeProvider;
+import org.dlog.webapp.metrics.impl.MetricsServiceImpl;
+import org.dlog.webapp.metrics.impl.PostgresIndexDbSizeProvider;
 import org.dlog.webapp.tasks.LogsCleanUpScheduledTask;
 import org.dlog.webapp.utils.HumanReadableSize;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.summerb.easycrud.scaffold.EasyCrudScaffold;
 
@@ -75,13 +84,42 @@ public class ServicesConfig {
       LogLinesIoService logLinesIoService,
       SpanRowDao spanRowDao,
       ExceptionHashRowService exceptionHashRowService,
-      ExceptionInstanceRowService exceptionInstanceRowService) {
+      ExceptionInstanceRowService exceptionInstanceRowService,
+      LogEventsRateCounter logEventsRateCounter) {
     return new LogsPersistServiceImpl(
         spanRowService,
         logLinesIoService,
         spanRowDao,
         exceptionHashRowService,
-        exceptionInstanceRowService);
+        exceptionInstanceRowService,
+        logEventsRateCounter);
+  }
+
+  @Bean
+  LogEventsRateCounter logEventsRateCounter() {
+    return new LogEventsRateCounter(System::currentTimeMillis);
+  }
+
+  @Bean
+  MetricsService metricsService(
+      DataSource dataSource,
+      @Value("${logdata.storage.base-path}") String basePath,
+      LogEventsRateCounter logEventsRateCounter,
+      ObjectProvider<IndexDbSizeProvider> indexDbSizeProvider) {
+    return new MetricsServiceImpl(
+        dataSource, basePath, logEventsRateCounter, indexDbSizeProvider.getIfAvailable());
+  }
+
+  @Bean
+  @Profile("db-postgresql")
+  IndexDbSizeProvider postgresIndexDbSizeProvider(DataSource dataSource) {
+    return new PostgresIndexDbSizeProvider(new JdbcTemplate(dataSource));
+  }
+
+  @Bean
+  @Profile("db-mariadb")
+  IndexDbSizeProvider mariaDbIndexDbSizeProvider(DataSource dataSource) {
+    return new MariaDbIndexDbSizeProvider(new JdbcTemplate(dataSource));
   }
 
   @Bean

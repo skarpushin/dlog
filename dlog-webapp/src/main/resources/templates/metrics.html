@@ -1,0 +1,130 @@
+<!DOCTYPE HTML>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <title>Metrics</title>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>
+    <meta http-equiv="refresh" content="5"/>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #F2F2F2;
+        }
+
+        .menu {
+            background: #4A4E69;
+            color: #E0E5DF;
+            padding: 8px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .menu a {
+            color: #E0E5DF;
+            margin-right: 12px;
+            text-decoration: none;
+        }
+
+        .menu a.active {
+            font-weight: bold;
+            text-decoration: underline;
+        }
+
+        table {
+            font-size: 0.9em;
+            width: 100%;
+            margin: 6px 3px;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            padding: 3px;
+            text-align: left;
+            border: 1px solid #ddd;
+        }
+
+        th {
+            background-color: #4A4E69;
+            color: #E0E5DF;
+        }
+
+        .min-width {
+            width: 1%;
+            white-space: nowrap;
+        }
+
+        h2 {
+            margin: 12px 6px 0 6px;
+            color: #22223B;
+        }
+    </style>
+</head>
+<body>
+<div class="menu">
+    <div>
+        <a th:href="@{/}">Traces</a>
+        <a th:href="@{/exceptions}">Exceptions</a>
+        <a th:href="@{/metrics}" class="active">Metrics</a>
+    </div>
+    <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
+</div>
+
+<h2>Logs storage</h2>
+<table>
+    <tr>
+        <th class="min-width">Metric</th>
+        <th>Value</th>
+    </tr>
+    <tr>
+        <td class="min-width">Amount of traces in DB</td>
+        <td th:text="${metrics.tracesCount}">0</td>
+    </tr>
+    <tr>
+        <td class="min-width">Oldest trace available</td>
+        <td th:text="${metrics.oldestTraceAt != null} ?
+            ${T(java.time.Instant).ofEpochMilli(metrics.oldestTraceAt)
+                .atZone(T(org.dlog.webapp.controllers.IndexController).TZ)
+                .format(T(org.dlog.webapp.controllers.IndexController).DATE_TIME_W_SECONDS_FORMAT)} : 'n/a'">n/a
+        </td>
+    </tr>
+    <tr>
+        <td class="min-width">Stored logs size</td>
+        <td th:text="${T(org.apache.commons.io.FileUtils).byteCountToDisplaySize(metrics.storedLogsSizeBytes)}
+                        + ' (' + ${metrics.storedLogsSizeBytes} + ' bytes)'">0 bytes
+        </td>
+    </tr>
+    <tr>
+        <td class="min-width">Logs index DB size</td>
+        <td>
+            <span th:if="${metrics.indexDbSizeBytes >= 0}"
+                  th:text="${T(org.apache.commons.io.FileUtils).byteCountToDisplaySize(metrics.indexDbSizeBytes)}
+                        + ' (' + ${metrics.indexDbSizeBytes} + ' bytes) -- ' + ${metrics.databaseProductName}">0 bytes</span>
+            <span th:unless="${metrics.indexDbSizeBytes >= 0}"
+                  th:text="'n/a -- ' + ${metrics.databaseProductName}">n/a</span>
+        </td>
+    </tr>
+</table>
+
+<h2>Log events rate</h2>
+<table>
+    <tr>
+        <th class="min-width">Metric</th>
+        <th class="min-width">Events count</th>
+        <th>Events per second</th>
+    </tr>
+    <tr>
+        <td class="min-width">Last 5 minutes</td>
+        <td class="min-width" th:text="${metrics.eventsCountLast5Minutes}">0</td>
+        <td th:text="${#numbers.formatDecimal(metrics.eventsPerSecondLast5Minutes, 1, 2)}">0.00</td>
+    </tr>
+    <tr>
+        <td class="min-width">Last 30 minutes</td>
+        <td class="min-width" th:text="${metrics.eventsCountLast30Minutes}">0</td>
+        <td th:text="${#numbers.formatDecimal(metrics.eventsPerSecondLast30Minutes, 1, 2)}">0.00</td>
+    </tr>
+</table>
+
+</body>
+</html>
