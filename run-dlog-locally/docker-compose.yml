@@ -1,0 +1,51 @@
+name: dlog-local
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      TZ: UTC
+      POSTGRES_DB: dlog
+      POSTGRES_USER: dlog
+      POSTGRES_PASSWORD: ${DLOG_DB_PASSWORD:-pwd1}
+    ports:
+      - "${HOST_DB_PORT:-9002}:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dlog -d dlog"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: always
+
+  app:
+    build:
+      context: .
+      args:
+        HOST_UID: ${HOST_UID:-1000}
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      TZ: UTC
+      SPRING_PROFILES_ACTIVE: db-postgresql,login-database
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/dlog
+      SPRING_DATASOURCE_USERNAME: dlog
+      SPRING_DATASOURCE_PASSWORD: ${DLOG_DB_PASSWORD:-pwd1}
+    ports:
+      - "${HOST_WEB_PORT:-8080}:8080"
+      - "${HOST_INGEST_PORT:-4223}:4223"
+    volumes:
+      - log_data:/home/java/log-data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8080/actuator/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 60s
+    restart: always
+
+volumes:
+  db_data:
+  log_data:

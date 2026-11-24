@@ -1,0 +1,13 @@
+{
+  "serverBindingConfig": {
+    "port": 4223
+  },
+  "restrictedToIps": [],
+  "users": [
+    {
+      "name": "client",
+      "password": "123",
+      "restrictedToIps": []
+    }
+  ]
+}
