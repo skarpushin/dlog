@@ -8,6 +8,11 @@ public class MetricsData {
   /** Total size of all logs data stored on disk, bytes */
   private long storedLogsSizeBytes;
 
+  /**
+   * Epoch millis of the moment when {@code storedLogsSizeBytes} was calculated, null when unknown
+   */
+  private Long storedLogsSizeAtMillis;
+
   /** Size occupied by the logs index database, bytes. Negative value means it was not determined */
   private long indexDbSizeBytes;
 
@@ -43,6 +48,14 @@ public class MetricsData {
 
   public void setStoredLogsSizeBytes(long storedLogsSizeBytes) {
     this.storedLogsSizeBytes = storedLogsSizeBytes;
+  }
+
+  public Long getStoredLogsSizeAtMillis() {
+    return storedLogsSizeAtMillis;
+  }
+
+  public void setStoredLogsSizeAtMillis(Long storedLogsSizeAtMillis) {
+    this.storedLogsSizeAtMillis = storedLogsSizeAtMillis;
   }
 
   public long getIndexDbSizeBytes() {

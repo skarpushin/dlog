@@ -343,7 +343,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
         dto.setUser(dto.getUser().substring(0, 49));
       }
       if (dto.getIp() != null && dto.getIp().length() > 39) {
-        dto.setIp(dto.getIp().substring(0, 438));
+        dto.setIp(dto.getIp().substring(0, 38));
       }
     }
 

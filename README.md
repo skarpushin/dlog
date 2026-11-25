@@ -255,7 +255,117 @@ If a database contains an earlier development schema, recreate it as an empty da
 starting this version; this changelog does not provide migrations from those schemas.
 
 ## Other configuration
-TBD: Add notes regarding limits, logs TTL, clean-up logic, etc...
+
+### Logs storage, clean-up and retention
+
+Log message text is stored as one gzip-compressed JSONL file per trace under
+`logdata.storage.base-path` (default `log-data`); the database keeps the span rows and exception
+tables that the Web UI queries.
+
+A scheduled task runs every 10 minutes and applies two clean-up passes:
+
+* **Size pass** - while the storage folder occupies more than `maintenance.max-logs-size`, the
+  oldest traces are deleted until the folder is back under the limit. The value is a human-readable
+  size: a plain byte count or `KB`/`MB`/`GB` (1024-based). The property is required (no code
+  default); the shipped `application.properties` sets `10 GB`.
+* **Age pass** - traces whose root span finished more than `maintenance.cleanup.maxage-days` days
+  ago are deleted. The code default is 45 days; the startup check rejects values below 1 day.
+
+Both passes delete whole traces: all span rows of the trace, its exception instance rows and its
+stored log file(s). Clean-up failures are logged as warnings and never stop the application.
+
+### Ingestion server configuration
+
+The Netty server that accepts log events reads a JSON config file pointed to by
+`netty.server.config.file-location` (default `netty-config.json`, resolved relative to the
+application working directory). The file is read once at startup; a missing file falls back to
+listening on port `4223` with no restrictions and no users, while a malformed file fails startup:
+
+```json
+{
+  "serverBindingConfig": {
+    "port": 4223
+  },
+  "restrictedToIps": [],
+  "users": [
+    {
+      "name": "client",
+      "password": "123",
+      "restrictedToIps": []
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `serverBindingConfig.port` | TCP port the ingestion server listens on |
+| `restrictedToIps` | Global client IP whitelist; empty/missing means connections from any IP are accepted (with a warning) |
+| `users[].name`, `users[].password` | Credentials a client authenticates with |
+| `users[].restrictedToIps` | Optional per-user IP whitelist; empty means any IP |
+
+The local stack ships this file as `run-dlog-locally/inputs/netty-config.json` - see
+**Running DLog locally with Docker**.
+
+### Limits
+
+DLog imposes few hard limits; these are the ones it has.
+
+Trace model:
+
+* Trace and span ids are strings of up to 10 characters (DB columns are `varchar(10)`). The client
+  generates 8-character trace ids by default from an alphanumeric alphabet plus `_` (the
+  look-alike `O` and `l` are excluded).
+* Each trace has one root span whose id equals the trace id and which has no parent span; child
+  spans reference their parent span id and form a tree. The number and nesting depth of child
+  spans per trace is not limited by DLog.
+* Events per trace are not limited either: they are appended to the trace's log file. The practical
+  bounds are disk space and the retention settings above.
+* One event travels as a single zlib-compressed, length-prefixed frame: at most 64 KiB compressed
+  and at most 640 KiB after decompression (10x cap). Larger events are rejected by the server's
+  frame decoder and are not stored (a warning is logged).
+
+Stored fields are truncated to the database column widths before insert (the log message itself is
+never truncated - it lives in the trace's file):
+
+| Field | Kept characters |
+|---|---|
+| service name | 38 |
+| service version | 29 |
+| node IP | 38 |
+| node name | 38 |
+| action | 127 |
+| user | 49 |
+| IP | 38 |
+
+Server ingestion and persistence:
+
+* At most 10 000 events are in flight between the network and persistence. Beyond that the server
+  pauses reading on the connection - TCP backpressure propagates to the client - and resumes once
+  at least 1 000 permits are free again. The server never discards events; slow clients are slowed
+  down instead.
+* `logs-persist.shards` (default `4`) - number of persist workers/locks, also used to shard the
+  trace file streams by trace id.
+* `logs-persist.max-batch` (default `100`) - maximum number of events one shard worker persists in
+  a single batch.
+* Newly persisted events become visible to queries within about 2 seconds: span index updates and
+  file flushes are deferred to amortize writes.
+
+Client-side tunables (public fields of `DLogAppender`, wired as described in
+**Client Java Spring Applications**):
+
+* `tooManyPendingMessagesThreshold` (`20000`) - when more events than this are pending dispatch,
+  the oldest queued events are discarded. The appender never blocks the application thread.
+* `sendBatchSize` (`256`) - events grouped into one sender submission.
+* Sender retry pacing: `100` ms while the sender is temporarily not ready, `5` s after a failed
+  submission.
+* Netty sender bounds: at most `1024` outstanding writes with `32`/`128` KiB write-buffer
+  watermarks, `5` s connect timeout, `10` s authentication response timeout, `10` s per-write
+  timeout, heartbeat ping every `5` s with the channel considered unhealthy after `15` s without a
+  pong, and reconnect backoff starting at `250` ms doubling up to `30` s.
+
+**NOTE**: The `--max-events` and `--max-message-bytes` parameters of the resilience tool (see
+**Resilience testing**) bound the generated test data only - they are not server-enforced limits.
 
 ## Heads-up warning on WebUI usage
 

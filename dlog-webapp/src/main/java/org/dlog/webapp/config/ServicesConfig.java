@@ -15,6 +15,7 @@ import org.dlog.webapp.logs_persister.impl.LogsPersistServiceImpl;
 import org.dlog.webapp.metrics.IndexDbSizeProvider;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
 import org.dlog.webapp.metrics.MetricsService;
+import org.dlog.webapp.metrics.StoredLogsSizeCache;
 import org.dlog.webapp.metrics.impl.MariaDbIndexDbSizeProvider;
 import org.dlog.webapp.metrics.impl.MetricsServiceImpl;
 import org.dlog.webapp.metrics.impl.PostgresIndexDbSizeProvider;
@@ -103,13 +104,21 @@ public class ServicesConfig {
   }
 
   @Bean
+  StoredLogsSizeCache storedLogsSizeCache(@Value("${logdata.storage.base-path}") String basePath) {
+    return new StoredLogsSizeCache(basePath, System::currentTimeMillis);
+  }
+
+  @Bean
   MetricsService metricsService(
       DataSource dataSource,
-      @Value("${logdata.storage.base-path}") String basePath,
+      StoredLogsSizeCache storedLogsSizeCache,
       LogEventsRateCounter logEventsRateCounter,
       ObjectProvider<IndexDbSizeProvider> indexDbSizeProvider) {
     return new MetricsServiceImpl(
-        dataSource, basePath, logEventsRateCounter, indexDbSizeProvider.getIfAvailable());
+        dataSource,
+        storedLogsSizeCache,
+        logEventsRateCounter,
+        indexDbSizeProvider.getIfAvailable());
   }
 
   @Bean

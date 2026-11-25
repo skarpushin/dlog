@@ -1,22 +1,21 @@
 package org.dlog.webapp.metrics.impl;
 
-import java.io.File;
 import javax.sql.DataSource;
-import org.apache.commons.io.FileUtils;
 import org.dlog.webapp.metrics.IndexDbSizeProvider;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
 import org.dlog.webapp.metrics.MetricsData;
 import org.dlog.webapp.metrics.MetricsService;
+import org.dlog.webapp.metrics.StoredLogsSizeCache;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcUtils;
 
 /**
- * Collects metrics on request. Traces metrics are cheap DB aggregates, stored logs size is a
- * recursive directory walk, index DB size is provided by dialect-specific {@link
- * IndexDbSizeProvider} bean. Events rate is taken from {@link LogEventsRateCounter} which is
- * maintained in real-time
+ * Collects metrics on request. Traces metrics are cheap DB aggregates, stored logs size is served
+ * from periodically refreshed {@link StoredLogsSizeCache}, index DB size is provided by
+ * dialect-specific {@link IndexDbSizeProvider} bean. Events rate is taken from {@link
+ * LogEventsRateCounter} which is maintained in real-time
  */
 public class MetricsServiceImpl implements MetricsService {
   private static final Logger log = LoggerFactory.getLogger(MetricsServiceImpl.class);
@@ -25,18 +24,18 @@ public class MetricsServiceImpl implements MetricsService {
   public static final String QUERY_OLDEST_TRACE = "SELECT MIN(started_at) FROM spans";
 
   private final DataSource dataSource;
-  private final String logDataBasePath;
+  private final StoredLogsSizeCache storedLogsSizeCache;
   private final LogEventsRateCounter logEventsRateCounter;
   private final IndexDbSizeProvider indexDbSizeProvider;
   private final JdbcTemplate jdbcTemplate;
 
   public MetricsServiceImpl(
       DataSource dataSource,
-      String logDataBasePath,
+      StoredLogsSizeCache storedLogsSizeCache,
       LogEventsRateCounter logEventsRateCounter,
       IndexDbSizeProvider indexDbSizeProvider) {
     this.dataSource = dataSource;
-    this.logDataBasePath = logDataBasePath;
+    this.storedLogsSizeCache = storedLogsSizeCache;
     this.logEventsRateCounter = logEventsRateCounter;
     this.indexDbSizeProvider = indexDbSizeProvider;
     this.jdbcTemplate = new JdbcTemplate(dataSource);
@@ -48,7 +47,9 @@ public class MetricsServiceImpl implements MetricsService {
 
     ret.setTracesCount(queryTracesCount());
     ret.setOldestTraceAt(queryOldestTraceAt());
-    ret.setStoredLogsSizeBytes(getStoredLogsSizeBytes());
+    StoredLogsSizeCache.Snapshot storedLogsSize = storedLogsSizeCache.get();
+    ret.setStoredLogsSizeBytes(storedLogsSize.getSizeBytes());
+    ret.setStoredLogsSizeAtMillis(storedLogsSize.getAsOfMillis());
     ret.setDatabaseProductName(getDatabaseProductName());
     ret.setIndexDbSizeBytes(queryIndexDbSize());
 
@@ -67,19 +68,6 @@ public class MetricsServiceImpl implements MetricsService {
 
   private Long queryOldestTraceAt() {
     return jdbcTemplate.queryForObject(QUERY_OLDEST_TRACE, Long.class);
-  }
-
-  private long getStoredLogsSizeBytes() {
-    File logsDir = new File(logDataBasePath);
-    if (!logsDir.isDirectory()) {
-      return 0;
-    }
-    try {
-      return FileUtils.sizeOfDirectory(logsDir);
-    } catch (Exception e) {
-      log.warn("Failed to calculate size of logs dir: " + logsDir.getAbsolutePath(), e);
-      return 0;
-    }
   }
 
   private String getDatabaseProductName() {
