@@ -7,7 +7,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.dlog.shared.dto.ExceptionDescription;
 import org.dlog.shared.dto.LogEventData;
@@ -24,19 +27,33 @@ import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
 import org.dlog.webapp.utils.PostponedCall;
 import org.dlog.webapp.utils.PostponedRun;
+import org.dlog.webapp.utils.TraceIdShards;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.util.StringUtils;
+import org.summerb.utils.exceptions.ExceptionUtils;
+import org.summerb.validation.ValidationException;
+import org.summerb.validation.errors.DuplicateRecord;
 
 /**
- * NOTE: In case we need to squeeze more performance out of it -- we can spin several threads where
- * each thread is processing own shard of trace IDs (shard bucket size can be determined by dividing
- * alphabet (see TraceIdGeneratorAlphaNumericImpl) by number of parallel threads)
+ * Persists log events into span rows, exception tables, and line files.
+ *
+ * <p>Internal state is sharded by trace id: every event of one trace is always handled by the same
+ * shard. Each shard owns an independent lock, span cache, and postponed-maintenance state, so
+ * events of different traces can be persisted concurrently instead of serializing on a single lock.
+ * {@link #persist(LogEventData)} handles one event through its shard; {@link
+ * #persistAll(Collection)} additionally amortizes one lock acquisition and one maintenance check
+ * over all same-shard events of a batch.
  */
 public class LogsPersistServiceImpl implements LogsPersistService {
   // the large this number is, the longer user will have to wait till some logs are obtainable
   public static final Duration MAX_AGE = Duration.ofSeconds(2);
   public static final Duration MAINTENANCE_INTERVAL = Duration.ofSeconds(2);
+
+  /** Default number of trace-id shards used when none is configured explicitly. */
+  public static final int DEFAULT_SHARDS = 4;
+
   private static final Logger log = LoggerFactory.getLogger(LogsPersistServiceImpl.class);
 
   private final SpanRowService spanRowService;
@@ -45,22 +62,17 @@ public class LogsPersistServiceImpl implements LogsPersistService {
   private final ExceptionHashRowService exceptionHashRowService;
   private final ExceptionInstanceRowService exceptionInstanceRowService;
   private final LogEventsRateCounter logEventsRateCounter;
+  private final Shard[] shards;
 
   /**
-   * We use delayed persist here to improve performance by avoiding persistence of DB row each time
-   * we get log line. Of course, we're risking to lose these updates on node crash, but logs are not
-   * considered that valuable and node crash is actually quite unlikely to happen
+   * Cache of known exception hashes to their DB rows.
+   *
+   * <p>A hit means the exception hash row already exists in DB, so no SELECT is needed and the
+   * cached row's id can be used directly for the instance insert. Cached rows are only read (their
+   * id is reused); the lastSeenAt refresh is deferred, so no caller mutates a shared row.
    */
-  private final PostponedCall<String, SpanRow> postponedPersist =
-      new PostponedCall<>(this::persist, MAX_AGE, MAINTENANCE_INTERVAL);
-
-  private final Object syncRoot = new Object();
-
-  /** This is needed for case when no new logs are coming, and we want to flush pending changes */
-  private final PostponedRun postponedPersistTrigger =
-      new PostponedRun(postponedPersist::processNow, syncRoot, MAX_AGE, MAINTENANCE_INTERVAL);
-
-  private final Cache<String, SpanRow> spansCache;
+  private final Cache<String, ExceptionHashRow> exceptionHashRowCache =
+      CacheBuilder.newBuilder().expireAfterWrite(MAX_AGE).build();
 
   public LogsPersistServiceImpl(
       SpanRowService spanRowService,
@@ -69,6 +81,25 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       ExceptionHashRowService exceptionHashRowService,
       ExceptionInstanceRowService exceptionInstanceRowService,
       LogEventsRateCounter logEventsRateCounter) {
+    this(
+        spanRowService,
+        logLinesIoService,
+        spanRowDao,
+        exceptionHashRowService,
+        exceptionInstanceRowService,
+        logEventsRateCounter,
+        DEFAULT_SHARDS);
+  }
+
+  public LogsPersistServiceImpl(
+      SpanRowService spanRowService,
+      LogLinesIoService logLinesIoService,
+      SpanRowDao spanRowDao,
+      ExceptionHashRowService exceptionHashRowService,
+      ExceptionInstanceRowService exceptionInstanceRowService,
+      LogEventsRateCounter logEventsRateCounter,
+      int shards) {
+    Preconditions.checkArgument(shards >= 1, "shards must be >= 1");
     this.spanRowService = spanRowService;
     this.logLinesIoService = logLinesIoService;
     this.spanRowDao = spanRowDao;
@@ -76,12 +107,64 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     this.exceptionInstanceRowService = exceptionInstanceRowService;
     this.logEventsRateCounter = logEventsRateCounter;
 
-    spansCache = CacheBuilder.newBuilder().expireAfterWrite(MAX_AGE).build();
+    this.shards = new Shard[shards];
+    for (int i = 0; i < shards; i++) {
+      this.shards[i] = new Shard();
+    }
   }
 
   /** WARNING: Must not be transactional due to delayed persist! */
   @Override
   public void persist(LogEventData dto) {
+    validateEvent(dto);
+
+    // Count event arrival in real-time to be able to instantly report events rate
+    logEventsRateCounter.recordEvent(System.currentTimeMillis());
+
+    Shard shard = shards[TraceIdShards.shardFor(dto.getTraceId(), shards.length)];
+    synchronized (shard.syncRoot) {
+      new PersistOperation(shard, dto).perform();
+      shard.processMaintenanceIfDue();
+    }
+  }
+
+  @Override
+  public void persistAll(Collection<LogEventData> events) {
+    if (events == null || events.isEmpty()) {
+      return;
+    }
+
+    // Group events by shard so each shard's lock is acquired at most once per batch. Events of one
+    // shard keep their relative order, which preserves per-trace ordering.
+    Map<Integer, List<LogEventData>> eventsByShard = new HashMap<>();
+    for (LogEventData event : events) {
+      validateEvent(event);
+      // Count event arrival in real-time to be able to instantly report events rate
+      logEventsRateCounter.recordEvent(System.currentTimeMillis());
+      eventsByShard
+          .computeIfAbsent(
+              TraceIdShards.shardFor(event.getTraceId(), shards.length), k -> new ArrayList<>())
+          .add(event);
+    }
+
+    for (Map.Entry<Integer, List<LogEventData>> shardBatch : eventsByShard.entrySet()) {
+      Shard shard = shards[shardBatch.getKey()];
+      synchronized (shard.syncRoot) {
+        // Events are processed independently: one failing event does not drop the rest of the
+        // batch, mirroring the single-event behavior of the inbound handler.
+        for (LogEventData event : shardBatch.getValue()) {
+          try {
+            new PersistOperation(shard, event).perform();
+          } catch (RuntimeException e) {
+            log.warn("Persist failed for trace {}", event.getTraceId(), e);
+          }
+        }
+        shard.processMaintenanceIfDue();
+      }
+    }
+  }
+
+  private static void validateEvent(LogEventData dto) {
     Preconditions.checkArgument(StringUtils.hasText(dto.getTraceId()), "TraceId required");
     Preconditions.checkArgument(StringUtils.hasText(dto.getSpanId()), "SpanId required");
     Preconditions.checkArgument(
@@ -90,22 +173,6 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     Preconditions.checkArgument(StringUtils.hasText(dto.getServiceName()), "ServiceName required");
     Preconditions.checkArgument(
         StringUtils.hasText(dto.getServiceVersion()), "ServiceVersion required");
-
-    // Count event arrival in real-time to be able to instantly report events rate
-    logEventsRateCounter.recordEvent(System.currentTimeMillis());
-
-    /*
-     Uncomment for performance measurements:
-        if (dto.getMessage().contains("STARTING") || dto.getMessage().contains("FINISHED")) {
-          log.debug(dto.getMessage());
-        }
-    */
-
-    synchronized (syncRoot) {
-      new PersistOperation(dto).perform();
-      postponedPersist.processIfDue();
-      postponedPersistTrigger.postpone();
-    }
   }
 
   private void persist(String spanId, SpanRow row) {
@@ -117,14 +184,126 @@ public class LogsPersistServiceImpl implements LogsPersistService {
   }
 
   /**
+   * Creates the given exception hash row, or, when the same hash was concurrently created by
+   * another shard or another application instance, loads and returns the existing row instead.
+   *
+   * <p>Duplicate detection (see the integration test for the verified per-dialect behavior):
+   * PostgreSQL's translator surfaces a violated unique constraint as a {@link ValidationException}
+   * carrying a {@link DuplicateRecord} error. MariaDB's translator only recognizes indexes named
+   * after SummerB's {@code *_UNIQUE} convention (ours is {@code ux_exception_hash}), so there the
+   * violation stays untranslated and a {@link DuplicateKeyException} appears in the cause chain.
+   * {@link #isDuplicateRecordError(Throwable)} accepts either signal; any other failure is
+   * considered genuine and is rethrown, and so is the original failure if the follow-up lookup
+   * finds no row.
+   */
+  private ExceptionHashRow createOrAdoptExistingRow(
+      String exceptionHash, ExceptionHashRow builtExceptionHashRow) {
+    try {
+      return exceptionHashRowService.create(builtExceptionHashRow);
+    } catch (RuntimeException e) {
+      if (!isDuplicateRecordError(e)) {
+        throw e;
+      }
+      ExceptionHashRow winner =
+          exceptionHashRowService
+              .query()
+              .eq(ExceptionHashRow::getExceptionHash, exceptionHash)
+              .findOne();
+      if (winner == null) {
+        // Not actually a duplicate-key situation; surface the original failure
+        throw e;
+      }
+      log.info(
+          "Exception hash {} was registered concurrently by another shard/node; adopted existing row",
+          exceptionHash);
+      return winner;
+    }
+  }
+
+  private static boolean isDuplicateRecordError(Throwable e) {
+    ValidationException validationException =
+        ExceptionUtils.findExceptionOfType(e, ValidationException.class);
+    if (validationException != null && validationException.hasErrorOfType(DuplicateRecord.class)) {
+      return true;
+    }
+    return ExceptionUtils.findExceptionOfType(e, DuplicateKeyException.class) != null;
+  }
+
+  private void updateExceptionLastSeen(String exceptionHash, Long lastSeenAt) {
+    try {
+      ExceptionHashRow row =
+          exceptionHashRowService
+              .query()
+              .eq(ExceptionHashRow::getExceptionHash, exceptionHash)
+              .findOne();
+      if (row == null) {
+        return;
+      }
+      row.setLastSeenAt(lastSeenAt);
+      exceptionHashRowService.update(row);
+    } catch (Exception e) {
+      // lastSeenAt is a best-effort freshness marker; failure to refresh it must not affect
+      // event persistence
+      log.warn("Failed to refresh lastSeenAt for exception hash {}", exceptionHash, e);
+    }
+  }
+
+  /**
+   * Per-shard persistence state.
+   *
+   * <p>Each shard owns the synchronization root and the deferred-maintenance machinery previously
+   * shared by all events, so hot traces serialize only against traces mapping to the same shard.
+   */
+  private final class Shard {
+    private final Object syncRoot = new Object();
+
+    /**
+     * We use delayed persist here to improve performance by avoiding persistence of DB row each
+     * time we get log line. Of course, we're risking to lose these updates on node crash, but logs
+     * are not considered that valuable and node crash is actually quite unlikely to happen
+     */
+    private final PostponedCall<String, SpanRow> postponedPersist =
+        new PostponedCall<>(LogsPersistServiceImpl.this::persist, MAX_AGE, MAINTENANCE_INTERVAL);
+
+    /** This is needed for case when no new logs are coming, and we want to flush pending changes */
+    private final PostponedRun postponedPersistTrigger =
+        new PostponedRun(postponedPersist::processNow, syncRoot, MAX_AGE, MAINTENANCE_INTERVAL);
+
+    /**
+     * Defers the exception hash row lastSeenAt refresh so a burst of the same exception costs one
+     * UPDATE per MAX_AGE window instead of one per event.
+     */
+    private final PostponedCall<String, Long> postponedExceptionLastSeen =
+        new PostponedCall<>(
+            LogsPersistServiceImpl.this::updateExceptionLastSeen, MAX_AGE, MAINTENANCE_INTERVAL);
+
+    private final PostponedRun postponedExceptionLastSeenTrigger =
+        new PostponedRun(
+            postponedExceptionLastSeen::processNow, syncRoot, MAX_AGE, MAINTENANCE_INTERVAL);
+
+    private final Cache<String, SpanRow> spansCache =
+        CacheBuilder.newBuilder().expireAfterWrite(MAX_AGE).build();
+
+    /** Runs due deferred maintenance; must be called while holding {@link #syncRoot}. */
+    private void processMaintenanceIfDue() {
+      postponedPersist.processIfDue();
+      postponedPersistTrigger.postpone();
+      postponedExceptionLastSeen.processIfDue();
+      postponedExceptionLastSeenTrigger.postpone();
+    }
+  }
+
+  /**
    * Wrapping operation in command so that it would be easier for us to propagate cache changes upon
    * transaction completion
    */
   private class PersistOperation {
+    private final Shard shard;
     private final LogEventData event;
     private final Map<String, SpanRow> spanUpdates = new HashMap<>();
 
-    private PersistOperation(LogEventData event) {
+    private PersistOperation(Shard shard, LogEventData event) {
+      this.shard = shard;
       this.event = event;
       trimLongtextFieldsIfNeeded(event);
     }
@@ -134,11 +313,11 @@ public class LogsPersistServiceImpl implements LogsPersistService {
         save();
 
         // update cache
-        spanUpdates.values().forEach(x -> postponedPersist.postpone(x.getId(), x));
+        spanUpdates.values().forEach(x -> shard.postponedPersist.postpone(x.getId(), x));
       } catch (Exception e) {
         if (!spanUpdates.isEmpty()) {
           // TBD: Add javadoc to explain why are we doing invalidate here??
-          spanUpdates.keySet().forEach(spansCache::invalidate);
+          spanUpdates.keySet().forEach(shard.spansCache::invalidate);
         }
         throw new RuntimeException("PersistOperation failed", e);
       }
@@ -182,31 +361,42 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     }
 
     /**
-     * Stores exception information in separate DB tables
+     * Stores exception information in separate DB tables.
      *
-     * <p>This method is not optimized because of the assumption that exceptions will not be as
-     * frequent as usual log messages
+     * <p>Known exception hashes (present in {@link #exceptionHashRowCache}) cost no SELECT and no
+     * immediate UPDATE: the cached row's id is reused for the instance insert and the lastSeenAt
+     * refresh is deferred to at most one UPDATE per MAX_AGE window per shard. A first-seen hash
+     * still does one lookup or one insert to seed the cache.
      */
     private void storeExceptionInfoIfAny() {
       ExceptionHashRow builtExceptionHashRow = buildExceptionHashRow(event.getExceptionsChain());
       if (builtExceptionHashRow == null) {
         return;
       }
+      String exceptionHash = builtExceptionHashRow.getExceptionHash();
 
-      ExceptionHashRow exceptionHashRow =
-          exceptionHashRowService
-              .query()
-              .eq(ExceptionHashRow::getExceptionHash, builtExceptionHashRow.getExceptionHash())
-              .findOne();
-      if (exceptionHashRow == null) {
-        exceptionHashRow = exceptionHashRowService.create(builtExceptionHashRow);
+      Long exceptionId;
+      ExceptionHashRow knownRow = exceptionHashRowCache.getIfPresent(exceptionHash);
+      if (knownRow != null) {
+        exceptionId = knownRow.getId();
       } else {
-        exceptionHashRow.setLastSeenAt(event.getTimeStamp());
-        exceptionHashRow = exceptionHashRowService.update(exceptionHashRow);
+        ExceptionHashRow existing =
+            exceptionHashRowService
+                .query()
+                .eq(ExceptionHashRow::getExceptionHash, exceptionHash)
+                .findOne();
+        if (existing == null) {
+          ExceptionHashRow created = createOrAdoptExistingRow(exceptionHash, builtExceptionHashRow);
+          exceptionHashRowCache.put(exceptionHash, created);
+          exceptionId = created.getId();
+        } else {
+          exceptionHashRowCache.put(exceptionHash, existing);
+          exceptionId = existing.getId();
+        }
       }
+      shard.postponedExceptionLastSeen.postpone(exceptionHash, event.getTimeStamp());
 
-      ExceptionInstanceRow exceptionInstanceRow =
-          buildExceptionInstanceRow(exceptionHashRow.getId());
+      ExceptionInstanceRow exceptionInstanceRow = buildExceptionInstanceRow(exceptionId);
       exceptionInstanceRowService.create(exceptionInstanceRow);
     }
 
@@ -359,11 +549,11 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     }
 
     private SpanRow findSpanRowById(String spanId) {
-      SpanRow ret = spansCache.getIfPresent(spanId);
+      SpanRow ret = shard.spansCache.getIfPresent(spanId);
       if (ret == null) {
         ret = spanRowService.findById(spanId);
         if (ret != null) {
-          spansCache.put(spanId, ret);
+          shard.spansCache.put(spanId, ret);
         }
       }
       return ret;

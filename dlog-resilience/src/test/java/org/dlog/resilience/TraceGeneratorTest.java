@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -263,6 +264,18 @@ class TraceGeneratorTest {
     // picks are random per trace, so a run of 50 traces must not collapse onto a single value
     assertTrue(seenActions.size() > 1);
     assertTrue(seenUsers.size() > 1);
+  }
+
+  @Test
+  void pacingHookRunsOncePerGeneratedEvent() {
+    GeneratorConfig config = smallConfig();
+    AtomicInteger pacedEvents = new AtomicInteger();
+    TraceGenerator generator =
+        new TraceGenerator(config, new Random(11L), pacedEvents::incrementAndGet);
+
+    TraceReference reference = generator.generateTrace();
+
+    assertEquals(reference.getEventCount(), pacedEvents.get());
   }
 
   private static long countNewlines(String message) {

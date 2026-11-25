@@ -1,11 +1,27 @@
 package org.dlog.webapp.logs_persister;
 
+import java.util.Collection;
 import java.util.function.Function;
 import org.dlog.shared.dto.LogEventData;
 
 public interface LogLinesIoService {
 
   void persistLogEvent(LogEventData dto);
+
+  /**
+   * Persists a batch of log events, amortizing per-invocation costs (lock acquisitions, stream
+   * maintenance) over the whole batch.
+   *
+   * <p>The default implementation simply delegates to {@link #persistLogEvent(LogEventData)} per
+   * event, so custom implementations keep working without changes.
+   *
+   * @param events log events to persist
+   */
+  default void persistLogEvents(Collection<LogEventData> events) {
+    for (LogEventData dto : events) {
+      persistLogEvent(dto);
+    }
+  }
 
   /** Delete file for traceId */
   void delete(String traceId);

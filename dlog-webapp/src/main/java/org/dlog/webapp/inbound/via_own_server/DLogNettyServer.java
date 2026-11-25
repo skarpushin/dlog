@@ -22,6 +22,7 @@ import org.dlog.shared.netty.LogEventDataEncoderHandler;
 import org.dlog.webapp.inbound.via_own_server.dto.DLogNettyServerBindingConfig;
 import org.dlog.webapp.inbound.via_own_server.handlers.DLogAuthHandler;
 import org.dlog.webapp.inbound.via_own_server.handlers.LogEventDataHandler;
+import org.dlog.webapp.inbound.via_own_server.handlers.ShardedPersistDispatcher;
 import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,12 +51,33 @@ public class DLogNettyServer {
 
   private final Semaphore processingPermits = new Semaphore(10_000);
 
+  /** Sharded, batch-draining dispatch of decoded events to the persistence service. */
+  private final ShardedPersistDispatcher persistDispatcher;
+
   public DLogNettyServer(
       DLogNettyServerBindingConfig serverBindingConfig,
       LogEventDataIo logEventDataIo,
       IpWhitelistCheck ipWhitelistCheck,
       UserAuthCheck userAuthCheck,
       LogsPersistService logsPersistService) {
+    this(
+        serverBindingConfig,
+        logEventDataIo,
+        ipWhitelistCheck,
+        userAuthCheck,
+        logsPersistService,
+        ShardedPersistDispatcher.DEFAULT_SHARDS,
+        ShardedPersistDispatcher.DEFAULT_MAX_BATCH);
+  }
+
+  public DLogNettyServer(
+      DLogNettyServerBindingConfig serverBindingConfig,
+      LogEventDataIo logEventDataIo,
+      IpWhitelistCheck ipWhitelistCheck,
+      UserAuthCheck userAuthCheck,
+      LogsPersistService logsPersistService,
+      int persistShards,
+      int persistMaxBatch) {
     Preconditions.checkNotNull(serverBindingConfig, "serverBindingConfig required");
     Preconditions.checkNotNull(logEventDataIo, "logEventDataIo required");
     Preconditions.checkNotNull(ipWhitelistCheck, "ipWhitelistCheck required");
@@ -66,6 +88,8 @@ public class DLogNettyServer {
     this.logsPersistService = logsPersistService;
     this.userAuthCheck = userAuthCheck;
     this.logEventDataIo = logEventDataIo;
+    this.persistDispatcher =
+        new ShardedPersistDispatcher(logsPersistService, persistShards, persistMaxBatch);
   }
 
   public void start() {
@@ -101,14 +125,14 @@ public class DLogNettyServer {
           ch.pipeline().addLast("auth", new DLogAuthHandler(ipWhitelistCheck, userAuthCheck));
           ch.pipeline()
               .addLast(
-                  "handleLogEvent",
-                  new LogEventDataHandler(logsPersistService, processingGroup, processingPermits));
+                  "handleLogEvent", new LogEventDataHandler(persistDispatcher, processingPermits));
           ch.pipeline().addLast("exceptions", new InboundExceptionHandler());
         }
       };
 
   public void stop() throws InterruptedException {
     log.info("Stopping server...");
+    persistDispatcher.shutdown();
     servetChannelFuture.channel().close().sync();
     ioLoop.shutdownGracefully();
     acceptorLoop.shutdownGracefully();

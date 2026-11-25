@@ -23,11 +23,13 @@ import io.netty.handler.timeout.IdleState;
 import io.netty.handler.timeout.IdleStateEvent;
 import io.netty.handler.timeout.IdleStateHandler;
 import io.netty.handler.timeout.WriteTimeoutHandler;
+import java.util.List;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.dlog.client.appender.api.LogEventSender;
 import org.dlog.client.appender.api.LogEventSenderConnectionStatus;
 import org.dlog.client.appender.api.LogEventSenderMetrics;
@@ -112,6 +114,9 @@ public class LogEventSenderNettyImpl
 
   /** Cumulative number of event writes whose asynchronous completion reported failure. */
   private final AtomicLong asynchronousWriteFailures = new AtomicLong();
+
+  /** Callback invoked when the sender becomes ready to accept events after being unready. */
+  private final AtomicReference<Runnable> senderReadyCallback = new AtomicReference<>();
 
   /** Connection generation for which an asynchronous write failure was most recently logged. */
   private long writeFailureLoggedGeneration = -1;
@@ -540,6 +545,7 @@ public class LogEventSenderNettyImpl
       }
     }
     logDebug("Authentication confirmed");
+    notifySenderReady();
   }
 
   /**
@@ -592,6 +598,23 @@ public class LogEventSenderNettyImpl
       } else if (DLogNettyControl.is(msg, DLogNettyControl.PONG)) {
         lastPongNanos = System.nanoTime();
       }
+    }
+
+    /**
+     * Signals readiness when the channel becomes writable again.
+     *
+     * <p>When the outbound buffer drops below the low watermark, callers that suspended submission
+     * because {@code isCanSend()} returned {@code false} can resume immediately.
+     *
+     * @param ctx channel pipeline context
+     * @throws Exception if the pipeline cannot propagate the writability change
+     */
+    @Override
+    public void channelWritabilityChanged(ChannelHandlerContext ctx) throws Exception {
+      if (ctx.channel().isWritable()) {
+        notifySenderReady();
+      }
+      super.channelWritabilityChanged(ctx);
     }
 
     /**
@@ -696,6 +719,22 @@ public class LogEventSenderNettyImpl
   }
 
   /**
+   * Reports how many additional events the in-flight write bound can still absorb.
+   *
+   * <p>The estimate mirrors the guard enforced by {@link #send(LogEventData)} and {@link
+   * #sendBatch(List)}: it is the remaining distance to {@code MAX_OUTSTANDING_WRITES} while the
+   * sender is ready, and zero whenever {@code isCanSend()} is {@code false}. The value is advisory
+   * only - concurrent write completions free slots while it is being read - so callers must still
+   * treat a rejected submission as best effort.
+   *
+   * @return remaining in-flight slots, or {@code 0} when the sender cannot accept writes
+   */
+  @Override
+  public int getAvailableWriteSlots() {
+    return isCanSend() ? MAX_OUTSTANDING_WRITES - outstandingWrites.get() : 0;
+  }
+
+  /**
    * Submits one event for bounded asynchronous writing on the active Netty channel.
    *
    * <p>The connection lock reserves an in-flight slot together with the channel generation before
@@ -743,6 +782,93 @@ public class LogEventSenderNettyImpl
   }
 
   /**
+   * Registers a callback invoked when the sender becomes ready to accept events again.
+   *
+   * <p>The callback is signaled from the Netty event loop when the channel becomes writable, when
+   * authentication is confirmed, and when an asynchronous write completes, so a caller that waited
+   * on {@link #isCanSend()} can resume promptly instead of polling on a fixed timer.
+   *
+   * @param callback action to run when the sender becomes ready, or {@code null} to clear
+   */
+  @Override
+  public void setSenderReadyCallback(Runnable callback) {
+    senderReadyCallback.set(callback);
+  }
+
+  /**
+   * Runs the readiness callback if one is registered.
+   *
+   * <p>Signaling when nothing waits on readiness is harmless and keeps call sites simple.
+   */
+  private void notifySenderReady() {
+    Runnable callback = senderReadyCallback.get();
+    if (callback != null) {
+      callback.run();
+    }
+  }
+
+  /**
+   * Submits a batch of events with one connection-lock acquisition and a single flush.
+   *
+   * <p>The connection lock reserves an in-flight slot per event together with the channel
+   * generation before any write, which keeps the same in-flight bound guarantee as {@link
+   * #send(LogEventData)} while paying the lock and validation cost once per batch. Events are then
+   * written to the pipeline without flushing and the channel is flushed once, so the whole batch
+   * costs one flush instead of one flush per event. Per-event completion listeners preserve the
+   * existing asynchronous-failure accounting.
+   *
+   * <p>Like {@link #send(LogEventData)}, a normal return is local acceptance only. If the method
+   * throws, some events may already have been written to the pipeline; callers treat the outcome as
+   * best effort and requeue at their own discretion.
+   *
+   * @param batch events to encode and write in one submission
+   * @throws IllegalStateException if the sender is unauthenticated, disconnected, unwritable, or
+   *     would exceed the in-flight write limit with this batch
+   * @throws RuntimeException if Netty rejects a write synchronously
+   */
+  @Override
+  public void sendBatch(List<LogEventData> batch) {
+    if (batch.isEmpty()) {
+      return;
+    }
+
+    Channel channel;
+    long generation;
+    int reserved;
+    synchronized (connectionLock) {
+      Preconditions.checkState(isAuthSent, "Cannot send, not authenticated");
+      channel = activeChannel;
+      Preconditions.checkState(channel != null && channel.isActive(), "Cannot send, not connected");
+      Preconditions.checkState(channel.isWritable(), "Cannot send, channel is not writable");
+      Preconditions.checkState(
+          outstandingWrites.get() + batch.size() <= MAX_OUTSTANDING_WRITES,
+          "Cannot send, too many writes are outstanding");
+      outstandingWrites.addAndGet(batch.size());
+      reserved = batch.size();
+      generation = connectionGeneration;
+    }
+
+    int written = 0;
+    try {
+      for (LogEventData logEventData : batch) {
+        ChannelFuture writeFuture = channel.write(logEventData);
+        writeFuture.addListener(future -> writeCompleted(channel, generation, future));
+        acceptedWrites.incrementAndGet();
+        written++;
+      }
+      channel.flush();
+    } catch (Exception e) {
+      // Writes already issued have their own completion listeners; only slots without a write
+      // release their reservation here.
+      int orphanReservations = reserved - written;
+      if (orphanReservations > 0) {
+        outstandingWrites.addAndGet(-orphanReservations);
+      }
+      throw new RuntimeException("Send failed", e);
+    }
+  }
+
+  /**
    * Completes accounting for an asynchronous event write and recovers from write failure.
    *
    * <p>Failures are counted and logged once per connection generation to preserve observability
@@ -756,7 +882,11 @@ public class LogEventSenderNettyImpl
   private void writeCompleted(
       Channel channel, long generation, io.netty.util.concurrent.Future<?> future) {
     outstandingWrites.decrementAndGet();
-    if (!future.isSuccess()) {
+    if (future.isSuccess()) {
+      // A completed write freed capacity or unblocked the channel buffer; wake a caller that is
+      // waiting for the sender to become ready instead of letting it poll until its timeout.
+      notifySenderReady();
+    } else {
       asynchronousWriteFailures.incrementAndGet();
       boolean logFailure;
       synchronized (connectionLock) {

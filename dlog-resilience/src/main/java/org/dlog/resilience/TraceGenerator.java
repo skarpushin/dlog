@@ -98,15 +98,28 @@ public class TraceGenerator {
         UnsupportedOperationException.class
       };
 
+  /** Pace hook that does nothing, used when traces are generated at full speed. */
+  private static final Runnable NO_PACING = () -> {};
+
   private final GeneratorConfig config;
   private final Random random;
+  private final Runnable eventPacer;
   private final List<String> httpActions;
   private final List<String> users;
   private final Logger logger = LoggerFactory.getLogger(LOGGER_NAME);
 
   public TraceGenerator(GeneratorConfig config, Random random) {
+    this(config, random, NO_PACING);
+  }
+
+  /**
+   * @param eventPacer optional pacing hook invoked once per generated event before it is logged;
+   *     used by the {@code throughput} mode to throttle the shared production rate. May block.
+   */
+  public TraceGenerator(GeneratorConfig config, Random random, Runnable eventPacer) {
     this.config = config;
     this.random = random;
+    this.eventPacer = eventPacer == null ? NO_PACING : eventPacer;
     this.httpActions = generateHttpActions();
     this.users = generateUsers();
   }
@@ -138,6 +151,7 @@ public class TraceGenerator {
       span.setUser(user);
       String traceId = span.getTraceId();
       for (int i = 0; i < targetEvents; i++) {
+        eventPacer.run();
         boolean exceptionEvent = endsWithException && i == targetEvents - 1;
         String message = randomMessage();
         lineCount += countLines(message);

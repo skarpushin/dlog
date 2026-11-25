@@ -164,11 +164,13 @@ public class GeneratorConfig {
   public static String usage() {
     return String.join(
         "\n",
-        "Usage: java -jar dlog-resilience.jar [generate|verify] [--key value ...]",
+        "Usage: java -jar dlog-resilience.jar [generate|verify|throughput] [--key value ...]",
         "",
         "Modes:",
-        "  generate  Generate random traces and submit them to a DLog server (default)",
-        "  verify    Compare reference data with what the DLog Web UI returns",
+        "  generate    Generate random traces and submit them to a DLog server (default)",
+        "  verify      Compare reference data with what the DLog Web UI returns",
+        "  throughput  Pace event production and auto-tune it to measure the maximum",
+        "              discard-free end-to-end throughput, stopping once the ceiling is found",
         "",
         "Parameters for generate:",
         "  --host <name>                  DLog server host (default: localhost)",
@@ -199,6 +201,14 @@ public class GeneratorConfig {
         "  --threads <number>             Parallel trace fetch workers (default: 4)",
         "  --connect-timeout-seconds <n>  HTTP connect timeout; fail fast when the Web UI is not"
             + " reachable (default: 30)",
+        "",
+        "Parameters for throughput (all generate parameters are also accepted):",
+        "  --max-events <number>          Maximum events per trace (default: 200)",
+        "  --start-rate-eps <number>      Initial shared event production rate in events per second"
+            + " (default: 1000)",
+        "  --min-rate-eps <number>        Lower bound for the auto-tuned rate (default: 50)",
+        "  --adjust-interval-seconds <n>  How often the governor samples counters and adjusts the"
+            + " rate (default: 2)",
         "",
         "  --help                         Show this help");
   }

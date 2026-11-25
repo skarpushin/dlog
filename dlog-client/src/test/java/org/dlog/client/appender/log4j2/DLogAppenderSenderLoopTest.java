@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import org.apache.logging.log4j.core.LogEvent;
@@ -74,6 +76,41 @@ class DLogAppenderSenderLoopTest {
         logged.contains("IllegalStateException (Cannot send, too many writes are outstanding)"));
     assertEquals(1, countOccurrences(logged, "Sending logs to remote storage failed."));
     assertEquals(1, appender.getLogEventsCountPendingDispatch()); // event was re-queued, not lost
+  }
+
+  @Test
+  void capacityLimitedSenderDrainsOnlyWhatFitsWithoutFailureLog() throws Exception {
+    LimitedCapacitySender sender = new LimitedCapacitySender(2);
+    DLogAppender appender = newAppender(sender);
+    appender.delayWhenSenderNotReadyMillis = 1;
+    for (int i = 0; i < 10; i++) {
+      appender.append(newEvent());
+    }
+
+    ByteArrayOutputStream stderr = redirectStderr();
+    try {
+      Thread loop = new Thread(appender.logSender, "test-sender-loop");
+      loop.start();
+      waitUntil(() -> sender.acceptedCount.get() == 2);
+      stopLoop(appender, loop);
+
+      assertEquals(2, sender.batchSizes.get(0), "first batch must be clamped to free capacity");
+      assertEquals(8, appender.getLogEventsCountPendingDispatch());
+      assertTrue(stderr.toString(StandardCharsets.UTF_8).isBlank());
+
+      sender.availableSlots.addAndGet(8);
+      appender.isInterruptThread = false;
+      Thread resumedLoop = new Thread(appender.logSender, "test-sender-loop-resumed");
+      resumedLoop.start();
+      waitUntil(() -> sender.acceptedCount.get() == 10);
+      stopLoop(appender, resumedLoop);
+    } finally {
+      System.setErr(System.err);
+    }
+
+    assertEquals(10, appender.getDispatchedEvents());
+    assertEquals(0, appender.getLogEventsCountPendingDispatch());
+    assertTrue(stderr.toString(StandardCharsets.UTF_8).isBlank());
   }
 
   private static DLogAppender newAppender(LogEventSender sender) {
@@ -151,6 +188,40 @@ class DLogAppenderSenderLoopTest {
     @Override
     public void send(LogEventData logEventData) {
       throw failure;
+    }
+  }
+
+  /** Status sender with an explicit slot budget: every accepted event consumes one slot. */
+  private static final class LimitedCapacitySender
+      implements LogEventSender, LogEventSenderConnectionStatus {
+    private final AtomicInteger availableSlots;
+    private final AtomicInteger acceptedCount = new AtomicInteger();
+    private final List<Integer> batchSizes = new ArrayList<>();
+
+    LimitedCapacitySender(int initialSlots) {
+      this.availableSlots = new AtomicInteger(initialSlots);
+    }
+
+    @Override
+    public boolean isCanSend() {
+      return availableSlots.get() > 0;
+    }
+
+    @Override
+    public int getAvailableWriteSlots() {
+      return availableSlots.get();
+    }
+
+    @Override
+    public void send(LogEventData logEventData) {
+      availableSlots.decrementAndGet();
+      acceptedCount.incrementAndGet();
+    }
+
+    @Override
+    public void sendBatch(List<LogEventData> batch) {
+      batchSizes.add(batch.size());
+      LogEventSender.super.sendBatch(batch);
     }
   }
 

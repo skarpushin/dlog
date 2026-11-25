@@ -2,8 +2,11 @@ package org.dlog.client.appender.log4j2;
 
 import com.google.common.base.Preconditions;
 import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import org.apache.logging.log4j.core.Appender;
 import org.apache.logging.log4j.core.Core;
@@ -20,6 +23,7 @@ import org.dlog.client.appender.api.LogEventDataAdapterFactory;
 import org.dlog.client.appender.api.LogEventDataMapper;
 import org.dlog.client.appender.api.LogEventSender;
 import org.dlog.client.appender.api.LogEventSenderConnectionStatus;
+import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.netty.ExceptionUtils;
 
 /**
@@ -68,6 +72,9 @@ public class DLogAppender extends AbstractAppender {
   /** Delay before retrying the sender loop while the sender is temporarily not ready to accept. */
   public int delayWhenSenderNotReadyMillis = 100;
 
+  /** Maximum number of queued events aggregated into one sender submission. */
+  public int sendBatchSize = 256;
+
   /** Outcome of one attempt by the sender loop to dispatch a queued event. */
   private enum SendOutcome {
     /** Event was accepted by the sender, or there was nothing to send. */
@@ -87,8 +94,13 @@ public class DLogAppender extends AbstractAppender {
   /** Prevents the same send failure from being printed repeatedly until a send succeeds. */
   protected volatile boolean isSendFailureLogged;
 
-  /** Prevents repeated threshold warnings until the pending count falls below the threshold. */
-  protected boolean isTooManyPendingMessagesWarnWritten;
+  /**
+   * Prevents repeated threshold warnings until the pending count falls below the threshold.
+   *
+   * <p>The flag is an atomic guard because every logging thread evaluates it concurrently; a plain
+   * check-then-act boolean would let all of them pass the check before any of them sets it.
+   */
+  protected final AtomicBoolean isTooManyPendingMessagesWarnWritten = new AtomicBoolean(false);
 
   /**
    * Whether new events are accepted into the in-memory buffer.
@@ -240,10 +252,16 @@ public class DLogAppender extends AbstractAppender {
 
     long scheduled = scheduledEvents.incrementAndGet();
     displayWarningIfAny(scheduled);
+
+    boolean wasQueueEmpty = logEvents.isEmpty();
     logEvents.offer(event);
 
-    synchronized (waiterSync) {
-      waiterSync.notifyAll();
+    // Notify only on the empty-to-non-empty transition: the sender thread drains in a tight loop
+    // while events are queued, so per-append notifications would only add contention.
+    if (wasQueueEmpty) {
+      synchronized (waiterSync) {
+        waiterSync.notifyAll();
+      }
     }
   }
 
@@ -255,10 +273,10 @@ public class DLogAppender extends AbstractAppender {
           try {
             while (!isInterruptThread) {
               while (!isInterruptThread && !logEvents.isEmpty()) {
-                switch (sendLogLine()) {
+                switch (sendBatched()) {
                   case DISPATCHED -> {}
-                  case SENDER_BUSY -> safeSleep(delayWhenSenderNotReadyMillis);
-                  case SEND_FAILED -> safeSleep(delayWhenSendFailedMillis);
+                  case SENDER_BUSY -> waitForProgress(delayWhenSenderNotReadyMillis);
+                  case SEND_FAILED -> waitForProgress(delayWhenSendFailedMillis);
                 }
               }
 
@@ -279,48 +297,92 @@ public class DLogAppender extends AbstractAppender {
       };
 
   /**
-   * Attempts to submit one queued event to the sender.
+   * Attempts to submit a batch of queued events to the sender.
    *
-   * <p>The event is returned to the front of the queue when conversion or submission throws. A
-   * sender may reject while disconnected, unwritable, or at its in-flight limit; in those cases the
-   * caller retries after a delay that depends on the reported outcome, so a busy sender is polled
-   * sooner than a genuinely failing one. Once a sender accepts an asynchronous write, this appender
-   * considers the event dispatched even though it may still be lost if the connection fails.
+   * <p>Up to {@link #sendBatchSize} events are drained from the queue, converted, and submitted
+   * through one {@link LogEventSender#sendBatch(List)} call, so per-submission sender costs (locks,
+   * validation, flushes) are amortized over the whole batch. The drained events are returned to the
+   * front of the queue in their original order when conversion or submission throws. A sender may
+   * reject while disconnected, unwritable, or at its in-flight limit; in those cases the caller
+   * retries after a delay that depends on the reported outcome, and a readiness-aware sender can
+   * cut that delay short through its {@link LogEventSenderConnectionStatus#setSenderReadyCallback}
+   * notification. Once a sender accepts a batch, this appender considers its events dispatched even
+   * though they may still be lost if the connection fails.
+   *
+   * <p>A readiness-aware sender also reports its remaining capacity through {@link
+   * LogEventSenderConnectionStatus#getAvailableWriteSlots()}. When no capacity is left the appender
+   * submits nothing - the events simply stay pending until the sender reports readiness again - so
+   * capacity-bound senders are never deliberately pushed into their rejection path and no failure
+   * message is logged for a merely full sender. When some capacity is left, the drained batch is
+   * clamped to it so only events that fit are submitted in this attempt.
    *
    * @return the outcome describing which retry delay, if any, the caller should apply
    */
-  private SendOutcome sendLogLine() {
-    if (logEventSender instanceof LogEventSenderConnectionStatus status && !status.isCanSend()) {
+  private SendOutcome sendBatched() {
+    int maxBatch = Math.max(1, sendBatchSize);
+    if (logEventSender instanceof LogEventSenderConnectionStatus status) {
       // NOTE: Not all senders can cheaply test if connection is available
-      discardEventsIfNeeded();
-      return SendOutcome.SENDER_BUSY;
+      int availableSlots = status.isCanSend() ? status.getAvailableWriteSlots() : 0;
+      if (availableSlots <= 0) {
+        discardEventsIfNeeded();
+        return SendOutcome.SENDER_BUSY;
+      }
+      maxBatch = Math.min(maxBatch, availableSlots);
     }
 
-    LogEvent next = logEvents.poll();
-    if (next == null) {
-      isTooManyPendingMessagesWarnWritten = false;
+    List<LogEvent> drained = new ArrayList<>(maxBatch);
+    LogEvent next;
+    while (drained.size() < maxBatch && (next = logEvents.poll()) != null) {
+      drained.add(next);
+    }
+
+    if (drained.isEmpty()) {
+      isTooManyPendingMessagesWarnWritten.set(false);
       return SendOutcome.DISPATCHED;
     }
 
     try {
-      LogEventDataAdapter logEventDataAdapter = logEventDataAdapterFactory.createAdapter(next);
-      // A successful send only means that the sender accepted the event asynchronously. The
-      // sender may reject it when its network channel is unwritable or its in-flight limit is full.
-      logEventSender.send(logEventDataMapper.map(logEventDataAdapter));
-      dispatchedEvents++;
+      List<LogEventData> batch = new ArrayList<>(drained.size());
+      for (LogEvent event : drained) {
+        LogEventDataAdapter logEventDataAdapter = logEventDataAdapterFactory.createAdapter(event);
+        batch.add(logEventDataMapper.map(logEventDataAdapter));
+      }
+      // A successful send only means that the sender accepted the events asynchronously. The
+      // sender may reject the batch when its network channel is unwritable or its in-flight limit
+      // is full.
+      logEventSender.sendBatch(batch);
+      dispatchedEvents += batch.size();
       isSendFailureLogged = false;
       return SendOutcome.DISPATCHED;
     } catch (Throwable e) {
-      logEvents.offerFirst(next); // return back to queue since dispatch failed
-
-      if (!isSendFailureLogged) {
-        System.err.println(
-            "Sending logs to remote storage failed. " + ExceptionUtils.getAllMessagesRaw(e));
-        isSendFailureLogged = true;
-      }
-
+      requeueInOriginalOrder(drained); // return back to queue since dispatch failed
+      logSendFailure(e);
       discardEventsIfNeeded();
       return SendOutcome.SEND_FAILED;
+    }
+  }
+
+  /**
+   * Returns drained events to the front of the queue preserving their original dispatch order.
+   *
+   * @param drained events previously taken from the queue head, in queue order
+   */
+  private void requeueInOriginalOrder(List<LogEvent> drained) {
+    for (int i = drained.size() - 1; i >= 0; i--) {
+      logEvents.offerFirst(drained.get(i));
+    }
+  }
+
+  /**
+   * Prints one warning per series of failed submissions until a submission succeeds again.
+   *
+   * @param e failure raised by conversion or submission
+   */
+  private void logSendFailure(Throwable e) {
+    if (!isSendFailureLogged) {
+      System.err.println(
+          "Sending logs to remote storage failed. " + ExceptionUtils.getAllMessagesRaw(e));
+      isSendFailureLogged = true;
     }
   }
 
@@ -340,15 +402,34 @@ public class DLogAppender extends AbstractAppender {
   }
 
   /**
-   * Sleeps between failed submission attempts without propagating interruption as a send error.
+   * Waits at most the given delay for a reason to retry sooner than the timeout.
    *
-   * @param sleepDuration duration in milliseconds
+   * <p>The wait is bounded by {@code delayMillis} but ends early when a readiness callback fires
+   * ({@link LogEventSenderConnectionStatus#setSenderReadyCallback}) or, while the queue is empty,
+   * when a new event is appended. Interruption is treated as a stop request rather than a send
+   * error, mirroring the previous sleep-based behavior.
+   *
+   * @param delayMillis maximum wait duration in milliseconds
    */
-  protected void safeSleep(long sleepDuration) {
+  protected void waitForProgress(long delayMillis) {
     try {
-      Thread.sleep(sleepDuration);
+      synchronized (waiterSync) {
+        waiterSync.wait(delayMillis);
+      }
     } catch (InterruptedException ie) {
-      // no need to handle this exception
+      // no need to handle this exception; the loop re-checks isInterruptThread
+    }
+  }
+
+  /**
+   * Wakes the sender thread because the sender reported it can accept events again.
+   *
+   * <p>Registered as the {@link LogEventSenderConnectionStatus#setSenderReadyCallback} when the
+   * sender supports readiness notifications; notifying with no waiter is harmless.
+   */
+  private void notifySenderReady() {
+    synchronized (waiterSync) {
+      waiterSync.notifyAll();
     }
   }
 
@@ -359,10 +440,10 @@ public class DLogAppender extends AbstractAppender {
    */
   private void displayWarningIfAny(long scheduledEventsCount) {
     long pending = scheduledEventsCount - dispatchedEvents - discardedEvents;
-    if (!isTooManyPendingMessagesWarnWritten && pending >= tooManyPendingMessagesThreshold) {
+    if (pending >= tooManyPendingMessagesThreshold
+        && isTooManyPendingMessagesWarnWritten.compareAndSet(false, true)) {
       System.err.println(
           "WARNING: " + pending + " log events pending dispatch and cannot be delivered to DLog");
-      isTooManyPendingMessagesWarnWritten = true;
     }
   }
 
@@ -375,6 +456,10 @@ public class DLogAppender extends AbstractAppender {
    */
   public void disable() {
     isBufferingEvents = false;
+
+    if (logEventSender instanceof LogEventSenderConnectionStatus status) {
+      status.setSenderReadyCallback(null);
+    }
 
     if (senderThread != null) {
       stopThread(5, TimeUnit.SECONDS);
@@ -407,6 +492,12 @@ public class DLogAppender extends AbstractAppender {
 
     isBufferingEvents = true;
     isInterruptThread = false;
+
+    if (logEventSender instanceof LogEventSenderConnectionStatus status) {
+      // Let the sender wake the sender thread as soon as it becomes ready again instead of
+      // waiting out the full busy/failure delay every time.
+      status.setSenderReadyCallback(this::notifySenderReady);
+    }
 
     senderThread = new Thread(logSender, "DLogAppender sender thread");
     senderThread.setDaemon(true);
@@ -459,5 +550,22 @@ public class DLogAppender extends AbstractAppender {
         tooManyPendingMessagesThreshold > 10,
         "tooManyPendingMessagesThreshold should be greater than 10 (default 20000)");
     this.tooManyPendingMessagesThreshold = tooManyPendingMessagesThreshold;
+  }
+
+  /**
+   * Sets the maximum number of queued events submitted through one {@link
+   * LogEventSender#sendBatch(List)} call.
+   *
+   * <p>Larger batches amortize per-submission sender costs over more events but keep events in
+   * flight slightly longer; smaller batches reduce that exposure. The sender still enforces its own
+   * bounds and may reject a batch at any size. Call this during configuration, before normal event
+   * production begins. The default is 256 events.
+   *
+   * @param sendBatchSize maximum events per sender submission
+   * @throws IllegalArgumentException if the size is not positive
+   */
+  public void setSendBatchSize(int sendBatchSize) {
+    Preconditions.checkArgument(sendBatchSize > 0, "sendBatchSize should be greater than 0");
+    this.sendBatchSize = sendBatchSize;
   }
 }

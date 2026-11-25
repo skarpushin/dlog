@@ -15,7 +15,10 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Timer;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.io.LogEventDataIoGsonImpl;
 import org.junit.jupiter.api.Test;
@@ -104,6 +107,46 @@ class LogEventSenderNettyImplTest {
   }
 
   @Test
+  void availableWriteSlotsTrackOutstandingWrites() throws Exception {
+    LogEventSenderNettyImpl sender = newSender();
+    EmbeddedChannel channel =
+        new EmbeddedChannel(
+            new ChannelOutboundHandlerAdapter() {
+              @Override
+              public void write(
+                  io.netty.channel.ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
+                // Keep promises pending so the sender's in-flight bound stays saturated.
+              }
+            });
+    attachAuthenticatedChannel(sender, channel);
+
+    try {
+      assertEquals(1024, sender.getAvailableWriteSlots());
+
+      for (int i = 0; i < 512; i++) {
+        sender.send(new LogEventData());
+      }
+
+      assertEquals(512, sender.getOutstandingWrites());
+      assertEquals(512, sender.getAvailableWriteSlots());
+      assertTrue(sender.isCanSend());
+
+      for (int i = 512; i < 1024; i++) {
+        sender.send(new LogEventData());
+      }
+
+      assertEquals(1024, sender.getOutstandingWrites());
+      assertEquals(0, sender.getAvailableWriteSlots());
+      assertFalse(sender.isCanSend());
+    } finally {
+      sender.disconnect();
+      channel.finishAndReleaseAll();
+    }
+
+    assertEquals(0, sender.getAvailableWriteSlots());
+  }
+
+  @Test
   void boundsOutstandingWritesAndExposesAsyncFailures() throws Exception {
     LogEventSenderNettyImpl sender = newSender();
     EmbeddedChannel channel =
@@ -151,6 +194,78 @@ class LogEventSenderNettyImplTest {
     } finally {
       failingSender.disconnect();
       failingChannel.finishAndReleaseAll();
+    }
+  }
+
+  @Test
+  void sendBatchWritesEveryEventOnceAndFlushesOnce() throws Exception {
+    LogEventSenderNettyImpl sender = newSender();
+    AtomicInteger writes = new AtomicInteger();
+    AtomicInteger flushes = new AtomicInteger();
+    EmbeddedChannel channel =
+        new EmbeddedChannel(
+            new ChannelOutboundHandlerAdapter() {
+              @Override
+              public void write(
+                  io.netty.channel.ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
+                writes.incrementAndGet();
+                // keep promises pending, exactly like the in-flight bound tests do
+              }
+
+              @Override
+              public void flush(io.netty.channel.ChannelHandlerContext ctx) throws Exception {
+                flushes.incrementAndGet();
+                // do not forward: the test only counts flush triggers
+              }
+            });
+    attachAuthenticatedChannel(sender, channel);
+
+    try {
+      List<LogEventData> batch = new ArrayList<>();
+      for (int i = 0; i < 100; i++) {
+        batch.add(new LogEventData());
+      }
+
+      sender.sendBatch(batch);
+
+      assertEquals(100, writes.get(), "every event must be written exactly once");
+      assertEquals(1, flushes.get(), "the whole batch must cost exactly one flush");
+      assertEquals(100, sender.getAcceptedWrites());
+      assertEquals(100, sender.getOutstandingWrites());
+    } finally {
+      sender.disconnect();
+      channel.finishAndReleaseAll();
+    }
+  }
+
+  @Test
+  void sendBatchRejectsAtomicallyWhenItWouldExceedTheOutstandingBound() throws Exception {
+    LogEventSenderNettyImpl sender = newSender();
+    EmbeddedChannel channel =
+        new EmbeddedChannel(
+            new ChannelOutboundHandlerAdapter() {
+              @Override
+              public void write(
+                  io.netty.channel.ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
+                // Keep promises pending so the sender's in-flight bound stays saturated.
+              }
+            });
+    attachAuthenticatedChannel(sender, channel);
+
+    try {
+      for (int i = 0; i < 1024; i++) {
+        sender.send(new LogEventData());
+      }
+
+      List<LogEventData> overflowBatch = List.of(new LogEventData(), new LogEventData());
+      assertThrows(RuntimeException.class, () -> sender.sendBatch(overflowBatch));
+
+      // The whole batch must be rejected: no reservations, no accepted writes
+      assertEquals(1024, sender.getOutstandingWrites());
+      assertEquals(1024, sender.getAcceptedWrites());
+    } finally {
+      sender.disconnect();
+      channel.finishAndReleaseAll();
     }
   }
 

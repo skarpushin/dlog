@@ -13,26 +13,36 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.util.StringUtils;
 
+/**
+ * Feeds decoded log events to a {@link PersistDispatcher}, applying backpressure by pausing reads
+ * when the persistence backlog is full.
+ */
 public class LogEventDataHandler extends ChannelInboundHandlerAdapter {
   /** Free permits required before a paused connection resumes reading. */
   static final int DEFAULT_RESUME_READING_THRESHOLD = 1_000;
 
   private final Logger log = LoggerFactory.getLogger(getClass());
-  private final LogsPersistService logsPersistService;
-  private final Executor processingExecutor;
+  private final PersistDispatcher persistDispatcher;
   private final Semaphore processingPermits;
   private final int resumeReadingThreshold;
 
   /** Whether reads are currently paused while the persistence backlog drains. */
   private volatile boolean isReadsPaused;
 
+  /**
+   * Legacy constructor that dispatches each event through the given executor, preserving the
+   * pre-dispatcher behavior for tests and custom integrations.
+   *
+   * @param logsPersistService persistence service invoked per event in the executor
+   * @param processingExecutor executor used to run persistence off the event loop
+   * @param processingPermits permits bounding the number of in-flight events
+   */
   public LogEventDataHandler(
       LogsPersistService logsPersistService,
       Executor processingExecutor,
       Semaphore processingPermits) {
     this(
-        logsPersistService,
-        processingExecutor,
+        executorDispatcher(logsPersistService, processingExecutor),
         processingPermits,
         DEFAULT_RESUME_READING_THRESHOLD);
   }
@@ -42,8 +52,22 @@ public class LogEventDataHandler extends ChannelInboundHandlerAdapter {
       Executor processingExecutor,
       Semaphore processingPermits,
       int resumeReadingThreshold) {
-    this.logsPersistService = logsPersistService;
-    this.processingExecutor = processingExecutor;
+    this(
+        executorDispatcher(logsPersistService, processingExecutor),
+        processingPermits,
+        resumeReadingThreshold);
+  }
+
+  /** Dispatcher-based constructor used by the production Netty server wiring. */
+  public LogEventDataHandler(PersistDispatcher persistDispatcher, Semaphore processingPermits) {
+    this(persistDispatcher, processingPermits, DEFAULT_RESUME_READING_THRESHOLD);
+  }
+
+  LogEventDataHandler(
+      PersistDispatcher persistDispatcher,
+      Semaphore processingPermits,
+      int resumeReadingThreshold) {
+    this.persistDispatcher = persistDispatcher;
     this.processingPermits = processingPermits;
     this.resumeReadingThreshold = resumeReadingThreshold;
   }
@@ -55,27 +79,60 @@ public class LogEventDataHandler extends ChannelInboundHandlerAdapter {
       return;
     }
 
+    LogEventData data = (LogEventData) msg;
+    if (!StringUtils.hasText(data.getNodeIp())) {
+      data.setNodeIp(getIp(ctx.channel().remoteAddress()));
+    }
+
     try {
-      processingExecutor.execute(
+      persistDispatcher.dispatch(
+          data,
           () -> {
-            try {
-              LogEventData data = (LogEventData) msg;
-              if (!StringUtils.hasText(data.getNodeIp())) {
-                data.setNodeIp(getIp(ctx.channel().remoteAddress()));
-              }
-              logsPersistService.persist(data);
-            } catch (Exception e) {
-              log.warn("Persist failed from " + ctx.channel().remoteAddress(), e);
-            } finally {
-              processingPermits.release();
-              resumeReadingIfBacklogDrained(ctx);
-            }
+            processingPermits.release();
+            resumeReadingIfBacklogDrained(ctx);
           });
-    } catch (RejectedExecutionException e) {
+    } catch (Exception e) {
       processingPermits.release();
-      log.warn("Persistence executor rejected a log from " + ctx.channel().remoteAddress(), e);
+      log.warn("Persist dispatch failed from " + ctx.channel().remoteAddress(), e);
       ctx.close();
     }
+  }
+
+  /**
+   * Wraps a plain executor into a dispatcher, keeping the legacy per-event execution semantics.
+   *
+   * @param logsPersistService persistence service invoked per event
+   * @param processingExecutor executor used to run persistence off the event loop
+   * @return dispatcher executing one event per executor task
+   */
+  private static PersistDispatcher executorDispatcher(
+      LogsPersistService logsPersistService, Executor processingExecutor) {
+    Logger log = LoggerFactory.getLogger(LogEventDataHandler.class);
+    return new PersistDispatcher() {
+      @Override
+      public void dispatch(LogEventData event, Runnable onComplete) {
+        try {
+          processingExecutor.execute(
+              () -> {
+                try {
+                  logsPersistService.persist(event);
+                } catch (Exception e) {
+                  log.warn("Persist failed", e);
+                } finally {
+                  onComplete.run();
+                }
+              });
+        } catch (RejectedExecutionException e) {
+          log.warn("Persistence executor rejected a log event", e);
+          onComplete.run();
+        }
+      }
+
+      @Override
+      public void shutdown() {
+        // nothing to stop: lifecycle is owned by the executor's creator
+      }
+    };
   }
 
   /**

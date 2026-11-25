@@ -1,5 +1,6 @@
 package org.dlog.resilience;
 
+import java.util.List;
 import java.util.Timer;
 import org.dlog.client.appender.api.LogEventSender;
 import org.dlog.client.appender.api.LogEventSenderConnectionStatus;
@@ -74,8 +75,23 @@ public class DLogConnection
   }
 
   @Override
+  public void sendBatch(List<LogEventData> batch) {
+    sender.sendBatch(batch);
+  }
+
+  @Override
   public boolean isCanSend() {
     return sender.isCanSend();
+  }
+
+  @Override
+  public void setSenderReadyCallback(Runnable callback) {
+    sender.setSenderReadyCallback(callback);
+  }
+
+  @Override
+  public int getAvailableWriteSlots() {
+    return sender.getAvailableWriteSlots();
   }
 
   @Override

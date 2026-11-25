@@ -13,6 +13,11 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import java.util.zip.GZIPInputStream;
@@ -22,43 +27,68 @@ import org.dlog.shared.dto.LogEventData;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.utils.PostponedCall;
 import org.dlog.webapp.utils.PostponedRun;
+import org.dlog.webapp.utils.TraceIdShards;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.summerb.utils.exceptions.ExceptionUtils;
 
+/**
+ * File-based implementation persisting one gzip-compressed JSONL file per trace.
+ *
+ * <p>State is sharded by trace id: streams of one trace are always opened and closed by the same
+ * shard, while different shards work with independent caches and locks. This allows concurrent
+ * writers for different traces, and {@link #persistLogEvents(Collection)} additionally amortizes
+ * one lock acquisition over all same-shard events of a batch. The persisted line format is
+ * unchanged.
+ */
 public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
+  /** Default number of trace-id shards used when none is configured explicitly. */
+  public static final int DEFAULT_SHARDS = LogsPersistServiceImpl.DEFAULT_SHARDS;
+
   private final Logger log = LoggerFactory.getLogger(getClass());
 
   private final String basePath;
+  private final int shardsCount;
+  private final Duration deferredCloseMaxAge;
+  private final Duration deferredClosePollingPeriod;
   private final Gson gson = new GsonBuilder().create();
-
-  /**
-   * Such cache is needed to optimize performance. We close streams using {@link #postponedClose}
-   */
-  private final Cache<String, OutputStream> outCache;
-
-  private final PostponedCall<String, OutputStream> postponedClose =
-      new PostponedCall<>(
-          this::closeStream,
-          LogsPersistServiceImpl.MAX_AGE,
-          LogsPersistServiceImpl.MAINTENANCE_INTERVAL);
-
-  private final Object syncRoot = new Object();
-
-  /** We do not need syncRoot here because writes are supposed to be called single-threaded */
-  private final PostponedRun postponedCloseTrigger =
-      new PostponedRun(
-          postponedClose::processNow,
-          syncRoot,
-          LogsPersistServiceImpl.MAX_AGE,
-          LogsPersistServiceImpl.MAINTENANCE_INTERVAL);
+  private final Shard[] shards;
 
   public LogLinesIoServiceFileBasedImpl(String basePath) {
+    this(basePath, DEFAULT_SHARDS);
+  }
+
+  public LogLinesIoServiceFileBasedImpl(String basePath, int shardsCount) {
+    this(
+        basePath,
+        shardsCount,
+        LogsPersistServiceImpl.MAX_AGE,
+        LogsPersistServiceImpl.MAINTENANCE_INTERVAL);
+  }
+
+  /**
+   * @param deferredCloseMaxAge how long an open trace stream may stay unflushed before the
+   *     deferred-close maintenance closes it and makes the persisted lines readable
+   * @param deferredClosePollingPeriod how often the deferred-close checker thread wakes up
+   */
+  public LogLinesIoServiceFileBasedImpl(
+      String basePath,
+      int shardsCount,
+      Duration deferredCloseMaxAge,
+      Duration deferredClosePollingPeriod) {
+    Preconditions.checkArgument(shardsCount >= 1, "shardsCount must be >= 1");
+    Preconditions.checkNotNull(deferredCloseMaxAge, "deferredCloseMaxAge required");
+    Preconditions.checkNotNull(deferredClosePollingPeriod, "deferredClosePollingPeriod required");
     this.basePath = basePath;
+    this.shardsCount = shardsCount;
+    this.deferredCloseMaxAge = deferredCloseMaxAge;
+    this.deferredClosePollingPeriod = deferredClosePollingPeriod;
     ensureParentDirReady(basePath);
 
-    // TBD: Consider pulling out "3 seconds" to settings.
-    outCache = CacheBuilder.newBuilder().expireAfterAccess(Duration.ofSeconds(3)).build();
+    this.shards = new Shard[shardsCount];
+    for (int i = 0; i < shardsCount; i++) {
+      this.shards[i] = new Shard();
+    }
   }
 
   private static void ensureParentDirReady(String basePath) {
@@ -84,33 +114,29 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
     }
   }
 
-  /**
-   * @return OutputStream where to write log content. IMPORTANT: No need to close it! For
-   *     performance reasons we handle closing such streams separately
-   */
-  private OutputStream getOutputStream(String traceId) {
-    OutputStream ret;
-    try {
-      ret = outCache.getIfPresent(traceId);
-      if (ret == null) {
-        Path filePath = determinePathForTraceIdForWriting(traceId);
-        ret =
-            Files.newOutputStream(
-                filePath,
-                StandardOpenOption.CREATE,
-                StandardOpenOption.WRITE,
-                StandardOpenOption.APPEND);
+  @Override
+  public void persistLogEvent(LogEventData dto) {
+    shards[TraceIdShards.shardFor(dto.getTraceId(), shardsCount)].persist(List.of(dto));
+  }
 
-        ret = new GZIPOutputStream(ret, 4096);
-
-        outCache.put(traceId, ret);
-      }
-      postponedClose.postpone(traceId, ret);
-    } catch (IOException e) {
-      throw new RuntimeException("Failed to obtain OutputStream for traceId " + traceId, e);
+  @Override
+  public void persistLogEvents(Collection<LogEventData> events) {
+    if (events == null || events.isEmpty()) {
+      return;
     }
 
-    return ret;
+    // Group events by shard so each shard's lock is acquired at most once per batch. Events of one
+    // shard keep their relative order, which preserves per-trace line ordering within the batch.
+    Map<Integer, List<LogEventData>> eventsByShard = new HashMap<>();
+    for (LogEventData event : events) {
+      eventsByShard
+          .computeIfAbsent(
+              TraceIdShards.shardFor(event.getTraceId(), shardsCount), k -> new ArrayList<>())
+          .add(event);
+    }
+    for (Map.Entry<Integer, List<LogEventData>> shardBatch : eventsByShard.entrySet()) {
+      shards[shardBatch.getKey()].persist(shardBatch.getValue());
+    }
   }
 
   private Path determinePathForTraceIdForWriting(String traceId) {
@@ -120,25 +146,6 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
       i++;
     }
     return filePath;
-  }
-
-  @Override
-  public void persistLogEvent(LogEventData dto) {
-    try {
-      synchronized (syncRoot) {
-        OutputStream out = getOutputStream(dto.getTraceId());
-
-        out.write(gson.toJson(dto).getBytes(StandardCharsets.UTF_8));
-        out.write('\n');
-        // NOTE: Do not flush! Otherwise, compressed stream will be corrupted
-
-        postponedClose.processIfDue();
-        postponedCloseTrigger.postpone();
-      }
-
-    } catch (Exception e) {
-      throw new RuntimeException("Failed to persist log line", e);
-    }
   }
 
   private Path determinePathForTraceId(String traceId, int shardIdx) {
@@ -158,16 +165,6 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
       // totally fine
     } catch (IOException e) {
       throw new RuntimeException("Failed to delete log for traceId " + traceId, e);
-    }
-  }
-
-  private void closeStream(String traceId, OutputStream outputStream) {
-    try {
-      outCache.invalidate(traceId);
-      outputStream.flush();
-      outputStream.close();
-    } catch (IOException e) {
-      // don't really care
     }
   }
 
@@ -239,6 +236,101 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
       // totally normal if file is still being written
     } catch (Exception e) {
       log.debug("Exception during reading log contents", e);
+    }
+  }
+
+  /**
+   * Per-shard stream state.
+   *
+   * <p>Each shard owns the synchronization root, the open-stream cache, and the deferred-close
+   * machinery previously shared by all events, so writes of different traces can proceed in
+   * parallel.
+   */
+  private final class Shard {
+    private final Object syncRoot = new Object();
+
+    /**
+     * Such cache is needed to optimize performance. We close streams using {@link #postponedClose}
+     */
+    private final Cache<String, OutputStream> outCache;
+
+    private final PostponedCall<String, OutputStream> postponedClose =
+        new PostponedCall<>(this::closeStream, deferredCloseMaxAge, deferredClosePollingPeriod);
+
+    /** We do not need syncRoot here because writes are supposed to be called single-threaded */
+    private final PostponedRun postponedCloseTrigger =
+        new PostponedRun(
+            postponedClose::processNow, syncRoot, deferredCloseMaxAge, deferredClosePollingPeriod);
+
+    private Shard() {
+      // TBD: Consider pulling out "3 seconds" to settings.
+      outCache = CacheBuilder.newBuilder().expireAfterAccess(Duration.ofSeconds(3)).build();
+    }
+
+    /**
+     * Persists a batch of events to their trace files under a single lock acquisition.
+     *
+     * <p>All events of the batch are serialized before any maintenance runs, so a batch of N events
+     * costs one lock round-trip and one maintenance check instead of N.
+     *
+     * @param events events of traces mapped to this shard, in submission order
+     */
+    private void persist(List<LogEventData> events) {
+      try {
+        synchronized (syncRoot) {
+          for (LogEventData dto : events) {
+            OutputStream out = getOutputStream(dto.getTraceId());
+
+            out.write(gson.toJson(dto).getBytes(StandardCharsets.UTF_8));
+            out.write('\n');
+            // NOTE: Do not flush! Otherwise, compressed stream will be corrupted
+          }
+
+          postponedClose.processIfDue();
+          postponedCloseTrigger.postpone();
+        }
+      } catch (Exception e) {
+        throw new RuntimeException("Failed to persist log line", e);
+      }
+    }
+
+    /**
+     * @return OutputStream where to write log content. IMPORTANT: No need to close it! For
+     *     performance reasons we handle closing such streams separately
+     */
+    private OutputStream getOutputStream(String traceId) {
+      OutputStream ret;
+      try {
+        ret = outCache.getIfPresent(traceId);
+        if (ret == null) {
+          Path filePath = determinePathForTraceIdForWriting(traceId);
+          ret =
+              Files.newOutputStream(
+                  filePath,
+                  StandardOpenOption.CREATE,
+                  StandardOpenOption.WRITE,
+                  StandardOpenOption.APPEND);
+
+          ret = new GZIPOutputStream(ret, 4096);
+
+          outCache.put(traceId, ret);
+        }
+        postponedClose.postpone(traceId, ret);
+      } catch (IOException e) {
+        throw new RuntimeException("Failed to obtain OutputStream for traceId " + traceId, e);
+      }
+
+      return ret;
+    }
+
+    private void closeStream(String traceId, OutputStream outputStream) {
+      try {
+        outCache.invalidate(traceId);
+        outputStream.flush();
+        outputStream.close();
+      } catch (IOException e) {
+        // don't really care
+      }
     }
   }
 }

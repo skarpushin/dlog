@@ -36,7 +36,9 @@ public class OwnNetworkServerConfig {
   @Bean
   DLogNettyServer nettyServer(
       DLogNettyServerConfigLoader dLogNettyServerConfigLoader,
-      LogsPersistService logsPersistService) {
+      LogsPersistService logsPersistService,
+      @Value("${logs-persist.shards:4}") int persistShards,
+      @Value("${logs-persist.max-batch:100}") int persistMaxBatch) {
 
     DLogNettyServerConfig config = dLogNettyServerConfigLoader.load();
 
@@ -46,7 +48,9 @@ public class OwnNetworkServerConfig {
             new LogEventDataIoGsonImpl(),
             buildIpWhiteListCheck(config.getRestrictedToIps()),
             buildUserCheck(config.getUsers()),
-            logsPersistService);
+            logsPersistService,
+            persistShards,
+            persistMaxBatch);
     server.start();
     return server;
   }

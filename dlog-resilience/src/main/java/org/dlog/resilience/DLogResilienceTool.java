@@ -15,6 +15,9 @@ import java.util.Arrays;
  *       Web UI, fetches every referenced trace through its JSON API, recomputes the reference
  *       metrics from the returned messages and compares them with the reference data, proving that
  *       everything sent to slf4j reached the server.
+ *   <li>{@code throughput} - paced variant of {@code generate} that continuously adapts its event
+ *       production rate to measure the maximum end-to-end throughput the pipeline absorbs without
+ *       discarding events.
  * </ul>
  *
  * <p>Exit codes: 0 - success, 1 - run failure, 2 - usage error or unsupported mode. For {@code
@@ -49,6 +52,9 @@ public class DLogResilienceTool {
       case "verify":
         System.exit(runVerify(remainingArgs));
         return;
+      case "throughput":
+        System.exit(runThroughput(remainingArgs));
+        return;
       default:
         System.err.println("Unknown mode: " + mode);
         System.err.println();
@@ -69,6 +75,20 @@ public class DLogResilienceTool {
       return 2;
     }
     return new GenerationRunner(config).run();
+  }
+
+  private static int runThroughput(String[] args) {
+    ThroughputConfig config;
+    try {
+      config = ThroughputConfig.parse(args);
+      config.validate();
+    } catch (IllegalArgumentException e) {
+      System.err.println("Invalid arguments: " + e.getMessage());
+      System.err.println();
+      System.err.println(GeneratorConfig.usage());
+      return 2;
+    }
+    return new ThroughputRunner(config).run();
   }
 
   private static int runVerify(String[] args) {

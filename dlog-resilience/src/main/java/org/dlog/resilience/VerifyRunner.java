@@ -64,12 +64,7 @@ public class VerifyRunner {
       // some exceptions (like ConnectException) carry no message - fall back to the class name
       String reason = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
       return reportFailure(
-          "Cannot log in to "
-              + config.getBaseUrl()
-              + " as '"
-              + config.getUser()
-              + "': "
-              + reason);
+          "Cannot log in to " + config.getBaseUrl() + " as '" + config.getUser() + "': " + reason);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return reportFailure("Interrupted while logging in to " + config.getBaseUrl());

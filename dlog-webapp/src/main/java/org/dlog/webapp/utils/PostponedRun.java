@@ -66,7 +66,10 @@ public class PostponedRun {
         }
 
         private boolean isItTimeToRunRunnable() {
-          return expiresAt != processedAt && System.currentTimeMillis() >= expiresAt;
+          // Strictly greater: paired PostponedCall.isExpired() also requires now > expiresAt, so a
+          // wake landing exactly on expiresAt must not consume the trigger (processedAt =
+          // expiresAt) without running the runnable - otherwise it would never run.
+          return expiresAt != processedAt && System.currentTimeMillis() > expiresAt;
         }
       };
 }

@@ -118,8 +118,10 @@ public class GenerationRunner {
   /**
    * Forces log4j2 initialization so the plugin configuration creates {@link DLogAppender#INSTANCE}
    * and returns it, or {@code null} (after printing a clear error) when the appender is missing.
+   *
+   * <p>Package-visible so {@link ThroughputRunner} can set up the same pipeline.
    */
-  private DLogAppender initializeLoggingPipeline() {
+  static DLogAppender initializeLoggingPipeline() {
     // Triggering slf4j/log4j2 initialization loads log4j2.xml, instantiates DLogAppender and
     // publishes DLogAppender.INSTANCE
     LoggerFactory.getLogger(GenerationRunner.class);
@@ -142,7 +144,7 @@ public class GenerationRunner {
         config.getHost(), config.getPort(), config.getUser(), config.getPassword());
   }
 
-  private void configureAndEnableAppender(
+  static void configureAndEnableAppender(
       DLogAppender appender, DLogConnection connection, String runId) {
     appender.setLogEventDataAdapterFactory(new LogEventDataAdapterFactoryLog4j2Impl());
     appender.setLogEventSender(connection);
@@ -241,7 +243,8 @@ public class GenerationRunner {
     }
   }
 
-  private void writeSummary(
+  /** Package-visible so {@link ThroughputRunner} writes the same summary record format. */
+  static void writeSummary(
       ReferenceFileWriter writer,
       GenerationControl control,
       String runId,

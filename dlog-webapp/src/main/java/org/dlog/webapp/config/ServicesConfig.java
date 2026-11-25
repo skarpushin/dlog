@@ -85,14 +85,16 @@ public class ServicesConfig {
       SpanRowDao spanRowDao,
       ExceptionHashRowService exceptionHashRowService,
       ExceptionInstanceRowService exceptionInstanceRowService,
-      LogEventsRateCounter logEventsRateCounter) {
+      LogEventsRateCounter logEventsRateCounter,
+      @Value("${logs-persist.shards:4}") int persistShards) {
     return new LogsPersistServiceImpl(
         spanRowService,
         logLinesIoService,
         spanRowDao,
         exceptionHashRowService,
         exceptionInstanceRowService,
-        logEventsRateCounter);
+        logEventsRateCounter,
+        persistShards);
   }
 
   @Bean
@@ -123,7 +125,9 @@ public class ServicesConfig {
   }
 
   @Bean
-  LogLinesIoService linesIoService(@Value("${logdata.storage.base-path}") String basePath) {
-    return new LogLinesIoServiceFileBasedImpl(basePath);
+  LogLinesIoService linesIoService(
+      @Value("${logdata.storage.base-path}") String basePath,
+      @Value("${logs-persist.shards:4}") int persistShards) {
+    return new LogLinesIoServiceFileBasedImpl(basePath, persistShards);
   }
 }

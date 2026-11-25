@@ -516,3 +516,31 @@ java -jar dlog-resilience/target/dlog-resilience.jar --help
 ```
 
 See `dlog-resilience/README.md` for the full parameter list and reference file format.
+
+# Throughput notes
+
+The numbers below are rough reference points, not promises or benchmarks. They were measured with
+the `throughput` run mode of `dlog-resilience` (see the tool's `--help`), which ramps the event
+rate up and down until it finds the maximum rate the whole pipeline can sustain without discarding
+events, and reports both the sustained average and the peak discard-free rate.
+
+Hardware used for these measurements (November 2026): one developer machine doing everything at
+once - AMD Ryzen 9 7950X3D CPU, WSL2 VM with 8 cores / 16 threads and ~30 GiB RAM, local
+ext4 SSD-backed disk. DLog Web App and PostgreSQL were running in Docker Compose containers on
+that same machine, and the load generator ran next to them, so all traffic went over loopback with
+practically zero network latency.
+
+Measured end-to-end delivery rates (events per second, ~10 minute runs, 8 producer threads,
+messages up to 256 bytes, 30% of traces ending with an exception):
+
+* ~38,000 events/sec sustained on average, ~89,000 events/sec peak discard-free - batched client
+  plus trace-id-sharded, batched server persistence; zero asynchronous write failures across the
+  whole run
+
+**IMPORTANT**: do not extrapolate these numbers to your environment. They describe exactly one
+hardware and network setup. Always re-measure throughput on the actual target machines that are
+about to be used before drawing any capacity planning conclusions - real deployments are often
+slower because of network latency between your services and the DLog server, network-attached
+disks, shared or throttled virtual CPUs, and noisy neighbors. Cloud VPC instances in particular
+can be noticeably slower than a local developer workstation, and the loopback-heavy measurement
+above is a best-case setup.

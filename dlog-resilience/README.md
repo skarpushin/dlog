@@ -1,6 +1,6 @@
 # dlog-resilience
 
-Command-line executable JAR used for DLog resilience testing. It has two run modes:
+Command-line executable JAR used for DLog resilience testing. It has three run modes:
 
 * `generate` (default) - generates random log traces, submits them to a DLog server through the real
   end-to-end logging pipeline (slf4j → log4j2 → `DLogAppender` → Netty sender), and records reference
@@ -9,6 +9,8 @@ Command-line executable JAR used for DLog resilience testing. It has two run mod
   referenced trace through the Web UI's JSON API, recomputes the reference metrics from the returned
   messages and compares them with the reference data, proving that everything sent to slf4j reached
   the server.
+* `throughput` - paced variant of `generate` that continuously adapts its event production rate to
+  measure the maximum end-to-end throughput the pipeline absorbs without discarding events.
 
 ## How submission works
 
@@ -49,7 +51,7 @@ run or its exit code. Judging whether everything reached the server is entirely 
 
 ```bash
 java -jar dlog-resilience.jar --help
-java -jar dlog-resilience.jar [generate|verify] [--key value ...]
+java -jar dlog-resilience.jar [generate|verify|throughput] [--key value ...]
 ```
 
 Parameters can be passed as `--key value` or `--key=value`. Defaults are shown in parentheses.
@@ -125,6 +127,51 @@ Example - verify a reference file against a locally running stack:
 ```bash
 java -jar dlog-resilience.jar verify --url http://localhost:8080 --user admin --password pwd1
 ```
+
+### Parameters for throughput
+
+Accepts all `generate` parameters (with the differing defaults shown below) plus:
+
+| Parameter                   | Default                             | Description                                                          |
+|-----------------------------|-------------------------------------|----------------------------------------------------------------------|
+| `--max-events`              | `200`                               | Maximum number of events per trace (overrides the generate default)  |
+| `--start-rate-eps`          | `1000`                              | Initial shared event production rate in events per second            |
+| `--min-rate-eps`            | `50`                                | Lower bound for the auto-tuned rate                                  |
+| `--adjust-interval-seconds` | `2`                                 | How often the governor samples counters and adjusts the rate         |
+| `--output`                  | `./dlog-throughput-reference.jsonl` | Reference output file (JSONL)                                        |
+
+Exit codes: `0` - success, `1` - run failure (same meanings as for `generate`), `2` - usage error or
+unsupported mode. As in `generate`, the run never fails because of discarded events.
+
+Example - measure the maximum discard-free end-to-end rate of a locally running stack:
+
+```bash
+java -jar dlog-resilience.jar throughput --threads 8 --duration-hours 0.1 --start-rate-eps 5000
+```
+
+All workers share one rate limiter (one permit per generated event), and a governor thread samples
+the appender and sender counters every `--adjust-interval-seconds`: a window with discarded events,
+a pending queue above half the appender threshold, an in-flight write backlog at the sender filling
+at least half of its bound, or new asynchronous write failures backs the rate off (halving it,
+floored at `--min-rate-eps`), while a clean window probes upward by multiplying the rate by 1.25.
+
+The run stops itself once the rate ceiling is found:
+
+* probing reproduces the same saturation peak - the peak sustained dispatch rate of the new
+  saturation cycle did not improve on the previous cycle's peak by more than 5% (measurement
+  jitter), so further probing would only oscillate;
+* even the minimum rate saturates - the rate stays pinned at `--min-rate-eps` for three consecutive
+  saturated windows.
+
+When a ceiling is declared the governor requests a graceful stop (workers finish their current
+traces), the summary prints `stopped at rate ceiling: yes` together with the peak sustained
+dispatch rate observed in discard-free windows - the measured maximum end-to-end throughput - and
+the process exits with code 0. `--duration-hours` remains only as a safety bound for stacks that
+never saturate. The appender never provokes the sender's rejection path: when the sender's in-flight
+budget is exhausted it drains only the events that still fit and keeps the rest pending until
+write completions free capacity, so no "Cannot send, too many writes are outstanding" failure
+messages appear while probing past the ceiling. The final discarded-events counter may still be
+non-zero from the saturated windows.
 
 ## Verify mode
 
