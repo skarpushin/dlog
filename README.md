@@ -41,6 +41,145 @@ quick and easy access to logs, no BS.
 
 As of now it has facilities only for **Java + Spring** applications.
 
+## Project modules
+
+| Module | Purpose |
+|---|---|
+| `dlog-client` | Client library that Java Spring applications embed to send logs to a DLog server (see **Client Java Spring Applications**) |
+| `dlog-shared` | Shared code/APIs for Distributed Logging |
+| `dlog-webapp` | DLog backend and WebUI that stores and serves the logs (see **DLog Backend and WebUI installation / configuration**) |
+| `dlog-resilience` | Command-line executable JAR for resilience and throughput testing (see **Resilience testing**) |
+| `dlog-e2e` | End-to-end tests of client, server, persistence, authentication and UI (see **End-to-end tests**) |
+| `run-dlog-locally` | Scripts and Docker stack to run DLog locally (see **Running DLog locally with Docker**) |
+
+# Running DLog locally with Docker
+
+The `run-dlog-locally` folder contains everything needed to run DLog locally with Docker:
+
+- a Docker image with the DLog backend (`dlog-webapp` packaged as `app.jar`),
+- a `docker compose` stack with PostgreSQL (data storage + DB-based login),
+- scripts to (re)build and (re)deploy, and to send logs from a client.
+
+## Prerequisites
+
+- JDK 17
+- Maven (only to build the jars)
+- Docker with the `docker compose` plugin
+- curl (used by the deploy script to wait for the app)
+
+## Quick start
+
+```bash
+cd run-dlog-locally
+./rebuild-and-redeploy.sh
+```
+
+The script:
+
+1. builds `dlog-webapp/target/app.jar` and `dlog-resilience/target/dlog-resilience.jar` with Maven (`-DskipTests`),
+2. copies `app.jar` into `inputs/` (the docker build context),
+3. builds the docker image and starts the stack (`app` + `db`),
+4. waits until the web app reports healthy,
+5. ensures a local admin user exists in the database.
+
+Open the web app in a browser:
+
+- URL: `http://localhost:8080/`
+- Login: `admin` / `pwd1`
+
+## Send logs from a client
+
+```bash
+cd run-dlog-locally
+./run-client.sh --traces 20 --max-events 50
+```
+
+The tool generates random traces and submits them through the real logging
+pipeline to the ingestion endpoint (`localhost:4223`, user `client` / `123`).
+Any extra arguments are passed through to the `dlog-resilience` tool, for
+example `--threads 8` or `--duration-hours 0.1`. Then log in to the web app and
+watch the traces appear.
+
+## Verify that everything sent reached the server
+
+The generated traces are recorded into a reference file
+(`dlog-resilience-reference.jsonl` by default). After the client run finishes,
+compare that reference with what the server actually stored:
+
+```bash
+java -jar ../dlog-resilience/target/dlog-resilience.jar verify
+```
+
+The tool logs into the web UI (`http://localhost:8080`, `admin` / `pwd1` by
+default), compares every referenced trace with the server data and exits with
+code 0 when nothing was lost or altered. See **Resilience testing** above for
+all parameters and what the summary counters mean.
+
+## Measure throughput
+
+The client tool's `throughput` mode finds the maximum rate the whole pipeline
+absorbs without discarding events and stops by itself (`--duration-hours` is
+only a safety bound):
+
+```bash
+cd run-dlog-locally
+./run-client.sh throughput --threads 8 --max-message-bytes 256 --start-rate-eps 5000
+```
+
+Reference data goes to `dlog-throughput-reference.jsonl` by default. For
+reference numbers, the exact measurement command and how to compare rates
+between runs, see **Throughput notes** below.
+
+## Stack details
+
+| What | Where |
+|---|---|
+| Web app | `http://localhost:8080` (container port 8080) |
+| Log ingestion | `localhost:4223` (Netty, config: `inputs/netty-config.json`) |
+| PostgreSQL | `localhost:9002` (user `dlog` / `pwd1`, db `dlog`) |
+
+The app connects to the database with profiles `db-postgresql,login-database`
+(SQL data storage + DB-based authentication). The `users`/`authorities` tables
+are created by Liquibase on first startup; the deploy script seeds the `admin`
+user afterwards.
+
+## Configuration overrides
+
+Set these environment variables (or put them into a `.env` file next to
+`docker-compose.yml`) to change defaults:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HOST_UID` | your uid | UID of the `java` user inside the image |
+| `HOST_WEB_PORT` | `8080` | host port for the web app |
+| `HOST_INGEST_PORT` | `4223` | host port for log ingestion |
+| `HOST_DB_PORT` | `9002` | host port for PostgreSQL |
+| `DLOG_DB_PASSWORD` | `pwd1` | PostgreSQL password for user `dlog` |
+
+## Lifecycle commands
+
+Run from this folder (`run-dlog-locally`):
+
+```bash
+docker compose logs -f app     # tail web app logs
+docker compose ps              # status
+docker compose down            # stop, keep data
+docker compose down -v         # stop and wipe all data (DB + stored logs)
+docker compose up -d           # start again without rebuilding
+./rebuild-and-redeploy.sh --skip-maven  # rebuild image only (reuses built jars)
+```
+
+## Troubleshooting
+
+- **Stale jar errors**: the deploy script verifies that `app.jar` contains the
+  PostgreSQL driver; if not, run without `--skip-maven`.
+- **Port conflicts**: change `HOST_WEB_PORT` / `HOST_INGEST_PORT` /
+  `HOST_DB_PORT` and re-run the deploy script (note `run-client.sh` uses
+  `HOST_INGEST_PORT` too).
+- **App fails to start**: check `docker compose logs app`.
+- **`app.jar` inside image is read-only**: by design (`chmod 0500`); log data is
+  written to the `log-data` volume.
+
 # DLog Backend and WebUI installation / configuration
 
 ## Login profile
@@ -496,33 +635,261 @@ Make sure to include following 2 headers:
 **NOTE**: Of course LogSpan supposed to be initialized by this point, otherwise you'll get an exception when calling
 `DLogContextHolder.get()`  
 
-# Resilience Testing
+# End-to-end tests
 
-The `dlog-resilience` module is a command-line executable JAR used for resilience testing. Its
-`generate` mode produces random log traces (normal records plus traces that end with an exception,
-each trace carrying a randomly picked HTTP action and user for realistic data) and submits them to
-a DLog server through the real end-to-end logging pipeline (slf4j → log4j2 →
-`DLogAppender` → Netty sender), while writing reference data (trace id, events count, line count,
-total message size, message hash) to an external file. The reference data describes exactly what
-was sent to the slf4j API. A future `verify` mode will use that file to prove that everything sent
-to slf4j reached the server: any difference means data loss in the delivery pipeline. The generator
-itself performs no validation of the client-server communication and never fails the run because
-of discarded events or undelivered writes - exactly like a real application, it only sends data
-and records reference data.
+The `dlog-e2e` Maven module exercises the DLog client, server, persistence, authentication, and browser UI.
+It starts disposable MariaDB, PostgreSQL, Keycloak, and Chrome containers; no external service
+configuration or preinstalled browser is needed.
+
+Run the suite from the repository root with Java 17+, Maven, and a running Docker environment:
+
+```text
+mvn -pl dlog-e2e -am test
+```
+
+The MariaDB scenario authenticates with the DLog database user tables. The PostgreSQL scenario logs
+in through the disposable OIDC realm in Keycloak.
+
+# Resilience testing
+
+The `dlog-resilience` module is a command-line executable JAR used for DLog resilience testing. It has three run modes:
+
+* `generate` (default) - generates random log traces, submits them to a DLog server through the real
+  end-to-end logging pipeline (slf4j → log4j2 → `DLogAppender` → Netty sender), and records reference
+  data to an external file. The reference data describes exactly what was sent to the slf4j API.
+* `verify` - reads the reference file written by `generate`, logs into the DLog Web UI, fetches every
+  referenced trace through the Web UI's JSON API, recomputes the reference metrics from the returned
+  messages and compares them with the reference data, proving that everything sent to slf4j reached
+  the server.
+* `throughput` - paced variant of `generate` that continuously adapts its event production rate to
+  measure the maximum end-to-end throughput the pipeline absorbs without discarding events.
+
+## How submission works
+
+The tool logs exactly like a real application:
+
+1. Each worker thread generates a trace inside its own root span, so trace ids are generated by
+   the DLog client and events carry the span context via the log4j2 thread context. At startup the
+   generator builds a pool of 100 generic HTTP actions (like `POST /users`, `GET /me/info`) and a
+   pool of 50 users; every trace randomly picks one of each and applies them via the span's action
+   name and `span.setUser(...)`, so all events of the trace carry that action and user.
+2. Events are logged via slf4j (`info`/`warn`/`debug`, terminal exceptions via
+   `error(message, throwable)` with real chained `Throwable`s).
+3. log4j2 (packaged `log4j2.xml`, plugin discovered via the `packages` attribute) delivers events to
+   `DLogAppender`, which buffers them and dispatches asynchronously over a single
+   `DLogConnection` (one Netty connection with its own retry and reconnection behavior).
+
+The reference file describes exactly what the tool sent to the slf4j API - the reference metrics are
+computed at the logging call sites, not on the delivery side. The purpose of the resilience test is
+to make sure that everything sent to slf4j reached the server: any difference found by verification
+means data loss in the delivery pipeline. The generator paces nothing: workers log at full speed
+with no throttling, exactly like a real application that only calls slf4j. Everything the pipeline
+does under that load is production behavior and is what the test observes: the appender's bounded
+queue (including its discard-oldest behavior once its pending threshold is exceeded), the sender's
+retries and reconnections. If the generator outruns the pipeline and the appender discards events,
+that is visible in the summary counters - and the `verify` mode reports it as missing data,
+which is a true statement about the pipeline under that load. Timestamps are the real clock, so
+events of one trace may share the same millisecond; verify compares trace content, not event
+ordering.
+
+The generator performs no validation or verification of the communication between the client and
+the server - a real application would not do that either. It only sends data and records reference
+data; the dispatch and delivery counters in the `summary` record (dispatched/discarded events,
+accepted writes, asynchronous write failures) are informational diagnostics that never affect the
+run or its exit code. Judging whether everything reached the server is entirely the separate
+`verify` mode's job.
+
+## Usage
 
 ```bash
 mvn -pl dlog-resilience -am package
 java -jar dlog-resilience/target/dlog-resilience.jar --help
+java -jar dlog-resilience/target/dlog-resilience.jar [generate|verify|throughput] [--key value ...]
 ```
 
-See `dlog-resilience/README.md` for the full parameter list and reference file format.
+Parameters can be passed as `--key value` or `--key=value`. Defaults are shown in parentheses.
+Each mode has its own parameter set.
+
+### Parameters for "generate" mode
+
+| Parameter                    | Default                             | Description                                                             |
+|------------------------------|-------------------------------------|-------------------------------------------------------------------------|
+| `--host`                     | `localhost`                         | DLog server host                                                        |
+| `--port`                     | `4223`                              | DLog Netty inbound server port                                          |
+| `--user`                     | `client`                            | User for authentication                                                 |
+| `--password`                 | `123`                               | Password for authentication                                             |
+| `--threads`                  | `4`                                 | Trace generation worker threads (all share one appender connection)     |
+| `--duration-hours`           | `1`                                 | Run duration limit in hours; `<= 0` means unbounded                     |
+| `--traces`                   | `0`                                 | Total traces to generate; `0` means unbounded                           |
+| `--max-events`               | `20000`                             | Maximum number of events per trace (actual count is random, 1..max)     |
+| `--max-message-bytes`        | `16384`                             | Maximum single message size in bytes (actual size is random)            |
+| `--exception-rate`           | `0.3`                               | Probability that a trace ends with an ERROR record with exception chain |
+| `--connect-timeout-seconds`  | `30`                                | Authentication wait budget (see elaborate explanation below)            |
+| `--output`                   | `./dlog-resilience-reference.jsonl` | Reference output file (JSONL)                                           |
+| `--seed`                     | random                              | Random seed for reproducible runs                                       |
+
+Exit codes: `0` - success, `1` - run failure (could not authenticate within the startup budget,
+reference-file I/O, generation errors), `2` - usage error or unsupported mode. The run never fails
+because of discarded events or undelivered writes - the generator does not validate the
+client-server communication.
+
+### Authentication wait budget (`--connect-timeout-seconds`)
+
+The value is a startup-only budget: it bounds how long the tool waits for an *authenticated*
+connection before failing the run with exit code 1 (the reference file then contains the `run`
+header with zero traces and no `summary` record). "Ready" means the Netty channel is connected and
+the server has confirmed the credentials - a plain TCP connect is not enough. Its purpose is to
+fail fast instead of hanging forever: without this bound, pointing the tool at a wrong
+`--host`/`--port`, wrong credentials, or a server that is simply not started yet would make it wait
+(and retry) indefinitely. A typical use case is starting the generator before the DLog server - if
+the server needs longer than 30s to boot, raise the value (e.g. `--connect-timeout-seconds 120`)
+instead of restarting the tool. The parameter has no effect after startup: once authentication
+succeeded, the run duration is governed by `--duration-hours`/`--traces`, and disconnects or
+reconnects during the run are handled by the sender's own production retry behavior.
+
+Example - 2 threads, exactly 50 traces, small traces:
+
+```bash
+java -jar dlog-resilience/target/dlog-resilience.jar generate --threads 2 --traces 50 --max-events 100
+```
+
+Interrupting the run (CTRL-C/SIGINT) requests a graceful stop: workers finish the trace they are
+currently generating and exit; completed traces remain in the reference file. Events already
+accepted by the appender are drained (bounded by 60s) before the connection closes. If the JVM is
+halted before draining completes, events buffered by the appender may be lost - this matches the
+appender's best-effort shutdown semantics.
+
+### Parameters for "verify" mode
+
+| Parameter                    | Default                             | Description                                                             |
+|------------------------------|-------------------------------------|-------------------------------------------------------------------------|
+| `--url`                      | `http://localhost:8080`             | DLog Web UI base URL                                                    |
+| `--user`                     | `admin`                             | Web UI user for authentication                                          |
+| `--password`                 | `pwd1`                              | Web UI password for authentication                                      |
+| `--input`                    | `./dlog-resilience-reference.jsonl` | Reference input file (JSONL)                                            |
+| `--threads`                  | `4`                                 | Parallel trace fetch workers (all share one Web UI session)             |
+| `--connect-timeout-seconds`  | `30`                                | HTTP connect timeout; fail fast when the Web UI is not reachable        |
+
+Exit codes: `0` - every reference trace was checked and matches the server data, `1` - verification
+failure (missing traces, mismatched event counts / messages lengths / messages hashes, fetch
+errors, reference-file I/O, failed login), `2` - usage error or unsupported mode. Skipped malformed
+reference file lines are reported as a warning and do not fail the run.
+
+Example - verify a reference file against a locally running stack:
+
+```bash
+java -jar dlog-resilience/target/dlog-resilience.jar verify --url http://localhost:8080 --user admin --password pwd1
+```
+
+### Parameters for "throughput" mode
+
+Accepts all `generate` parameters (with the differing defaults shown below) plus:
+
+| Parameter                   | Default                             | Description                                                          |
+|-----------------------------|-------------------------------------|----------------------------------------------------------------------|
+| `--max-events`              | `200`                               | Maximum number of events per trace (overrides the generate default)  |
+| `--start-rate-eps`          | `1000`                              | Initial shared event production rate in events per second            |
+| `--min-rate-eps`            | `50`                                | Lower bound for the auto-tuned rate                                  |
+| `--adjust-interval-seconds` | `2`                                 | How often the governor samples counters and adjusts the rate         |
+| `--output`                  | `./dlog-throughput-reference.jsonl` | Reference output file (JSONL)                                        |
+
+Exit codes: `0` - success, `1` - run failure (same meanings as for `generate`), `2` - usage error or
+unsupported mode. As in `generate`, the run never fails because of discarded events.
+
+For a ready-to-run example command, reference numbers, and how to compare rates between runs, see
+**Throughput notes** below.
+
+All workers share one rate limiter (one permit per generated event), and a governor thread samples
+the appender and sender counters every `--adjust-interval-seconds`: a window with discarded events,
+a pending queue above half the appender threshold, an in-flight write backlog at the sender filling
+at least half of its bound, or new asynchronous write failures backs the rate off (halving it,
+floored at `--min-rate-eps`), while a clean window probes upward by multiplying the rate by 1.25.
+
+The run stops itself once the rate ceiling is found:
+
+* probing reproduces the same saturation peak - the peak sustained dispatch rate of the new
+  saturation cycle did not improve on the previous cycle's peak by more than 5% (measurement
+  jitter), so further probing would only oscillate;
+* even the minimum rate saturates - the rate stays pinned at `--min-rate-eps` for three consecutive
+  saturated windows.
+
+When a ceiling is declared the governor requests a graceful stop (workers finish their current
+traces), the summary prints `stopped at rate ceiling: yes` together with the peak sustained
+dispatch rate observed in discard-free windows - the measured maximum end-to-end throughput - and
+the process exits with code 0. `--duration-hours` remains only as a safety bound for stacks that
+never saturate. The appender never provokes the sender's rejection path: when the sender's in-flight
+budget is exhausted it drains only the events that still fit and keeps the rest pending until
+write completions free capacity, so no "Cannot send, too many writes are outstanding" failure
+messages appear while probing past the ceiling. The final discarded-events counter may still be
+non-zero from the saturated windows.
+
+## Verify mode
+
+Verification connects to the DLog Web UI (not the Netty inbound server): it performs the same
+form-based login as the browser (GET `/login` for the CSRF token, POST `/login` with the
+credentials) and then fetches every trace listed in the reference file through the JSON API
+`GET /api/trace/{traceId}/logs`, which streams the trace's events as newline-delimited JSON - one
+JSON object per line, exactly like the storage format. Events are parsed line by line, so traces
+of any size are verified with flat memory use.
+
+For every fetched trace the tool recomputes the same metrics as during generation (via the same
+`TraceMetrics` code) and compares them with the reference record. Mismatch categories are counted
+independently:
+
+* **traces checked** - reference traces found on the server and fully compared;
+* **missing traces** - reference traces the server knows nothing about (reported as an absolute
+  number and as a percentage of the total number of reference traces);
+* **traces with mismatched events count** - the server returned fewer/more events than were sent;
+* **traces with mismatched messages length** - the total size of the returned messages differs;
+* **traces with mismatched messages hash** - the SHA-256 over all returned messages differs,
+  which catches reordered, altered or merged events even when sizes and counts happen to match.
+
+A trace with a dropped event shows up in the events-count, messages-length and messages-hash
+counters at once. Up to ten sample trace ids per non-empty category are printed with the summary;
+a category is a data-loss signal, so any non-zero counter (or a fetch error) fails the run with
+exit code 1. A trace is considered missing when the server answers 404 for its id - the Web UI
+API reports unknown trace ids (and traces without stored events) that way.
+
+## Generated data
+
+Every event gets a random message made of ASCII words (size 1..`--max-message-bytes`). Each trace
+gets a random number of events (1..`--max-events`), so its total size is bounded by
+`max-events * max-message-bytes`. With probability `--exception-rate` the last record of a trace is
+an ERROR record carrying a real exception chain (1..3 chained `Throwable`s of runtime exception
+types with JVM-captured stack traces), which mirrors the typical shape of a real trace. Trace ids
+are generated by the DLog client (8 alphanumeric characters). Every trace carries a realistic
+context: a random HTTP action (picked from the pool of 100 generated at startup) as its action
+name and a random user (picked from the pool of 50). Both pools are derived from the seed, so
+runs with the same `--seed` reproduce them together with the generated messages.
+
+## Reference file format
+
+JSONL - one JSON object per line. Together the records are an inventory of exactly what the tool
+sent to the slf4j API; the `verify` mode compares it with what the server actually stored:
+
+1. `run` header: run id, start time, resolved seed, and generation parameters.
+2. one `trace` record per fully generated trace:
+   * `traceId` - client-generated id of the trace
+   * `eventCount` - number of events sent to slf4j
+   * `lineCount` - number of text lines the trace occupies when rendered (message lines plus, for
+     each chained exception, its headline and stack trace rows)
+   * `totalMessagesLength` - total length of all messages in bytes (UTF-8, messages only)
+   * `messagesHash` - SHA-256 over all messages in the order they were sent to slf4j, where each
+     message's UTF-8 bytes are followed by a `\n` separator
+3. `summary` record: traces completed, elapsed time, dispatched/discarded events (appender
+   counters), accepted writes and asynchronous write failures (sender counters). These counters are
+   informational diagnostics only - the generator records them but never evaluates them, and the
+   run never fails because of their values.
+
+The file is written incrementally, so an interrupted run still leaves valid reference data for all
+completed traces. To reproduce the same generated messages/sizes/exception choices, pass the seed
+from the `run` header via `--seed` (trace ids themselves are always freshly generated by the DLog
+client).
 
 # Throughput notes
 
 The numbers below are rough reference points, not promises or benchmarks. They were measured with
-the `throughput` run mode of `dlog-resilience` (see the tool's `--help`), which ramps the event
-rate up and down until it finds the maximum rate the whole pipeline can sustain without discarding
-events, and reports both the sustained average and the peak discard-free rate.
+the `throughput` run mode of `dlog-resilience` (see **Resilience testing** above).
 
 Hardware used for these measurements (November 2026): one developer machine doing everything at
 once - AMD Ryzen 9 7950X3D CPU, WSL2 VM with 8 cores / 16 threads and ~30 GiB RAM, local
@@ -536,6 +903,38 @@ messages up to 256 bytes, 30% of traces ending with an exception):
 * ~38,000 events/sec sustained on average, ~89,000 events/sec peak discard-free - batched client
   plus trace-id-sharded, batched server persistence; zero asynchronous write failures across the
   whole run
+
+Exact command that produced the numbers above, against the local stack deployed by
+`run-dlog-locally/rebuild-and-redeploy.sh` (load generator on the same machine, so all traffic
+went over loopback):
+
+```bash
+cd run-dlog-locally
+./run-client.sh throughput --threads 8 --duration-hours 0.17 --max-message-bytes 256 --start-rate-eps 5000
+```
+
+Equivalent raw invocation without the helper script:
+
+```bash
+java -jar dlog-resilience/target/dlog-resilience.jar throughput --host localhost --port 4223 \
+  --user client --password 123 --threads 8 --duration-hours 0.17 --max-message-bytes 256 \
+  --start-rate-eps 5000
+```
+
+Everything else (`--max-events 200`, `--exception-rate 0.3`) is the `throughput` mode's defaults.
+`--duration-hours 0.17` (~10 minutes) was only a safety bound for that run: the current `throughput`
+mode stops itself once it finds the rate ceiling, typically much sooner, so short self-stopped runs
+report a lower overall average (ramp-up included, less JIT warm-up) - compare the "peak sustained
+dispatch rate" printed by the summary, not the overall average, and only between runs of equal
+`--max-message-bytes`.
+
+**NOTE**: events/sec numbers are only comparable between runs with the same `--max-message-bytes`.
+The pipeline saturates on bytes per second, not events per second: the same hardware with the
+default parameters (`--max-message-bytes 16384`, ~8 KiB average messages, 4 threads) saturates
+around ~4,800 events/sec (~39 MB/s of payload), while the 256-byte workload above moves only
+~5 MB/s at ~38,000 events/sec. Always quote `--max-message-bytes` together with an events/sec
+figure - the resolved parameters of every run are recorded in the first line (`"recordType":"run"`)
+of its reference file.
 
 **IMPORTANT**: do not extrapolate these numbers to your environment. They describe exactly one
 hardware and network setup. Always re-measure throughput on the actual target machines that are
