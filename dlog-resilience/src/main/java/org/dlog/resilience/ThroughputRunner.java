@@ -13,10 +13,10 @@ import org.dlog.client.appender.log4j2.DLogAppender;
 /**
  * Orchestrates a {@code throughput} run: paced workers, a rate governor, and a summary.
  *
- * <p>Unlike {@link GenerationRunner}, which produces at full speed to exercise queueing and
- * discards, this runner throttles the shared event production rate and continuously adapts it to
- * find the maximum event rate the end-to-end pipeline absorbs without discarding. All workers share
- * one {@link RateLimiter}; every worker acquires one permit per generated event ({@link
+ * <p>Unlike {@link GenerationRunner}, whose only pacing is an optional random pause between events,
+ * this runner throttles the shared event production rate and continuously adapts it to find the
+ * maximum event rate the end-to-end pipeline absorbs without discarding. All workers share one
+ * {@link RateLimiter}; every worker acquires one permit per generated event ({@link
  * TraceGenerator}'s pacing hook), so the configured rate bounds the total production regardless of
  * the thread count.
  *

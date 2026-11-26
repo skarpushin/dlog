@@ -808,15 +808,17 @@ The tool logs exactly like a real application:
 The reference file describes exactly what the tool sent to the slf4j API - the reference metrics are
 computed at the logging call sites, not on the delivery side. The purpose of the resilience test is
 to make sure that everything sent to slf4j reached the server: any difference found by verification
-means data loss in the delivery pipeline. The generator paces nothing: workers log at full speed
-with no throttling, exactly like a real application that only calls slf4j. Everything the pipeline
-does under that load is production behavior and is what the test observes: the appender's bounded
-queue (including its discard-oldest behavior once its pending threshold is exceeded), the sender's
-retries and reconnections. If the generator outruns the pipeline and the appender discards events,
-that is visible in the summary counters - and the `verify` mode reports it as missing data,
-which is a true statement about the pipeline under that load. Timestamps are the real clock, so
-events of one trace may share the same millisecond; verify compares trace content, not event
-ordering.
+means data loss in the delivery pipeline. By default the generator paces events: every event is
+preceded by a uniformly random pause of 0..`--event-delay-millis` milliseconds (default 4, ~2 ms on
+average), so workers log at a realistic pace instead of a flood. With `--event-delay-millis 0`
+workers log at full speed with no throttling, exactly like a real application that only calls
+slf4j. Everything the pipeline does under that load is production behavior and is what the test
+observes: the appender's bounded queue (including its discard-oldest behavior once its pending
+threshold is exceeded), the sender's retries and reconnections. If the generator outruns the
+pipeline and the appender discards events, that is visible in the summary counters - and the
+`verify` mode reports it as missing data, which is a true statement about the pipeline under that
+load. Timestamps are the real clock, so events of one trace may share the same millisecond; verify
+compares trace content, not event ordering.
 
 The generator performs no validation or verification of the communication between the client and
 the server - a real application would not do that either. It only sends data and records reference
@@ -850,6 +852,7 @@ Each mode has its own parameter set.
 | `--max-events`               | `20000`                             | Maximum number of events per trace (actual count is random, 1..max)     |
 | `--max-message-bytes`        | `16384`                             | Maximum single message size in bytes (actual size is random)            |
 | `--exception-rate`           | `0.3`                               | Probability that a trace ends with an ERROR record with exception chain |
+| `--event-delay-millis`       | `4`                                 | Maximum random pause between events in ms; `0` means full speed         |
 | `--connect-timeout-seconds`  | `30`                                | Authentication wait budget (see elaborate explanation below)            |
 | `--output`                   | `./dlog-resilience-reference.jsonl` | Reference output file (JSONL)                                           |
 | `--seed`                     | random                              | Random seed for reproducible runs                                       |
@@ -880,10 +883,11 @@ java -jar dlog-resilience/target/dlog-resilience.jar generate --threads 2 --trac
 ```
 
 Interrupting the run (CTRL-C/SIGINT) requests a graceful stop: workers finish the trace they are
-currently generating and exit; completed traces remain in the reference file. Events already
-accepted by the appender are drained (bounded by 60s) before the connection closes. If the JVM is
-halted before draining completes, events buffered by the appender may be lost - this matches the
-appender's best-effort shutdown semantics.
+currently generating and exit; completed traces remain in the reference file. Random event pauses
+are skipped once the stop is requested, so the in-flight trace finishes at full speed within the
+grace period. Events already accepted by the appender are drained (bounded by 60s) before the
+connection closes. If the JVM is halted before draining completes, events buffered by the appender
+may be lost - this matches the appender's best-effort shutdown semantics.
 
 ### Parameters for "verify" mode
 
@@ -909,7 +913,8 @@ java -jar dlog-resilience/target/dlog-resilience.jar verify --url http://localho
 
 ### Parameters for "throughput" mode
 
-Accepts all `generate` parameters (with the differing defaults shown below) plus:
+Accepts all `generate` parameters except `--event-delay-millis` (with the differing defaults
+shown below) plus:
 
 | Parameter                   | Default                             | Description                                                          |
 |-----------------------------|-------------------------------------|----------------------------------------------------------------------|

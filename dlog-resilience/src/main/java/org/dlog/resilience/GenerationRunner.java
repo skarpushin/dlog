@@ -20,10 +20,12 @@ import org.slf4j.LoggerFactory;
  * <p>Logs are submitted end to end exactly like a real application does: workers call slf4j loggers
  * inside root spans, events flow through log4j2 into {@link DLogAppender}, which dispatches them
  * over a single {@link DLogConnection} to the DLog server with its own retry and reconnection
- * behavior. Generation runs at full speed without pacing, so the appender's bounded queue, its
- * discard threshold and the sender's retries are exercised exactly as in production. The reference
- * file records exactly what was sent to slf4j, and the test checks that all of it reached the
- * server.
+ * behavior. By default, generation paces the event stream: every event is preceded by a uniformly
+ * random pause of 0 to {@code --event-delay-millis} milliseconds (default 4 ms), so events arrive
+ * at a realistic pace instead of a flood. With {@code --event-delay-millis 0} generation runs at
+ * full speed without pacing, so the appender's bounded queue, its discard threshold and the
+ * sender's retries are exercised exactly as in production. The reference file records exactly what
+ * was sent to slf4j, and the test checks that all of it reached the server.
  *
  * <p>Each worker thread gets its own seeded generator, so runs with the same {@code --seed}
  * reproduce the same generated data. A JVM shutdown hook requests a graceful stop: workers finish
@@ -95,7 +97,10 @@ public class GenerationRunner {
       }
       for (int workerIndex = 0; workerIndex < config.getThreads(); workerIndex++) {
         TraceGenerator generator =
-            new TraceGenerator(config, new Random(seed + WORKER_SEED_STRIDE * (workerIndex + 1)));
+            new TraceGenerator(
+                config,
+                new Random(seed + WORKER_SEED_STRIDE * (workerIndex + 1)),
+                newEventPacer(control));
         executor.submit(new SubmissionWorker(generator, writer, control, "worker-" + workerIndex));
       }
       executor.shutdown();
@@ -142,6 +147,32 @@ public class GenerationRunner {
   private DLogConnection createConnection() {
     return new DLogConnection(
         config.getHost(), config.getPort(), config.getUser(), config.getPassword());
+  }
+
+  /**
+   * Builds the per-event pacing hook for generation workers: a uniformly random pause of 0 to
+   * {@code --event-delay-millis} milliseconds before each event, or a no-op when the delay is 0
+   * (full speed). The pauses use a dedicated {@link Random} (not the worker's seeded one), so the
+   * same {@code --seed} still reproduces the same generated data regardless of pacing. Pauses are
+   * skipped once a graceful stop is requested, so the in-flight trace finishes at full speed within
+   * the grace period.
+   */
+  Runnable newEventPacer(GenerationControl control) {
+    int maxDelayMillis = config.getEventDelayMillis();
+    if (maxDelayMillis <= 0) {
+      return () -> {};
+    }
+    Random delayRandom = new Random();
+    return () -> {
+      if (control.isStopRequested()) {
+        return;
+      }
+      try {
+        Thread.sleep(delayRandom.nextInt(maxDelayMillis + 1));
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    };
   }
 
   static void configureAndEnableAppender(

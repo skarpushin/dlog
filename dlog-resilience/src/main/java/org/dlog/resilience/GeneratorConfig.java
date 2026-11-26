@@ -19,6 +19,7 @@ public class GeneratorConfig {
   private int maxEvents = 20000;
   private int maxMessageBytes = 16384;
   private double exceptionRate = 0.3d;
+  private int eventDelayMillis = 4;
   private int connectTimeoutSeconds = 30;
   private String output = "./dlog-resilience-reference.jsonl";
   private long seed;
@@ -84,6 +85,9 @@ public class GeneratorConfig {
       case "exception-rate":
         exceptionRate = parseDouble(key, value);
         break;
+      case "event-delay-millis":
+        eventDelayMillis = parseInt(key, value);
+        break;
       case "connect-timeout-seconds":
         connectTimeoutSeconds = parseInt(key, value);
         break;
@@ -136,6 +140,7 @@ public class GeneratorConfig {
     check("--max-message-bytes must be >= 1", maxMessageBytes >= 1);
     check(
         "--exception-rate must be in range 0.0..1.0", exceptionRate >= 0.0 && exceptionRate <= 1.0);
+    check("--event-delay-millis must be >= 0 (0 means full speed)", eventDelayMillis >= 0);
     check("--connect-timeout-seconds must be >= 1", connectTimeoutSeconds >= 1);
   }
 
@@ -185,6 +190,8 @@ public class GeneratorConfig {
         "  --max-message-bytes <number>   Maximum single message bytes (default: 16384)",
         "  --exception-rate <number>      Probability a trace ends with an exception record"
             + " (default: 0.3)",
+        "  --event-delay-millis <n>       Maximum random pause between events in milliseconds"
+            + " (default: 4); 0 means full speed",
         "  --connect-timeout-seconds <n>  Authentication wait budget; fail fast instead of hanging"
             + " forever on a wrong host/port, bad credentials, or a server that is not up yet"
             + " (default: 30)",
@@ -202,7 +209,8 @@ public class GeneratorConfig {
         "  --connect-timeout-seconds <n>  HTTP connect timeout; fail fast when the Web UI is not"
             + " reachable (default: 30)",
         "",
-        "Parameters for throughput (all generate parameters are also accepted):",
+        "Parameters for throughput (all generate parameters except --event-delay-millis are"
+            + " accepted):",
         "  --max-events <number>          Maximum events per trace (default: 200)",
         "  --start-rate-eps <number>      Initial shared event production rate in events per second"
             + " (default: 1000)",
@@ -291,6 +299,14 @@ public class GeneratorConfig {
 
   public void setExceptionRate(double exceptionRate) {
     this.exceptionRate = exceptionRate;
+  }
+
+  public int getEventDelayMillis() {
+    return eventDelayMillis;
+  }
+
+  public void setEventDelayMillis(int eventDelayMillis) {
+    this.eventDelayMillis = eventDelayMillis;
   }
 
   public int getConnectTimeoutSeconds() {

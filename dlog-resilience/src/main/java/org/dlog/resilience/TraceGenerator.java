@@ -98,7 +98,7 @@ public class TraceGenerator {
         UnsupportedOperationException.class
       };
 
-  /** Pace hook that does nothing, used when traces are generated at full speed. */
+  /** Pace hook that does nothing, used when the {@code generate} mode runs at full speed. */
   private static final Runnable NO_PACING = () -> {};
 
   private final GeneratorConfig config;
@@ -114,7 +114,8 @@ public class TraceGenerator {
 
   /**
    * @param eventPacer optional pacing hook invoked once per generated event before it is logged;
-   *     used by the {@code throughput} mode to throttle the shared production rate. May block.
+   *     used by the {@code throughput} mode to throttle the shared production rate and by the
+   *     {@code generate} mode to add a random pause between events. May block.
    */
   public TraceGenerator(GeneratorConfig config, Random random, Runnable eventPacer) {
     this.config = config;
