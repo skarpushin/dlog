@@ -76,7 +76,7 @@ cd run-dlog-locally
 
 The script:
 
-1. builds `dlog-webapp/target/app.jar` and `dlog-resilience/target/dlog-resilience.jar` with Maven (`-DskipTests`),
+1. builds `dlog-webapp/target/app.jar` and `dlog-resilience/target/dlog-resilience.jar` with Maven (`-Papp-jar -Dskip.unit.tests=true`),
 2. copies `app.jar` into `inputs/` (the docker build context),
 3. builds the docker image and starts the stack (`app` + `db`),
 4. waits until the web app reports healthy,

@@ -213,22 +213,6 @@
                 </dependencies>
             </plugin>
             <plugin>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-maven-plugin</artifactId>
-                <version>2.7.18</version>
-                <executions>
-                    <execution>
-                        <id>repackage</id>
-                        <goals>
-                            <goal>repackage</goal>
-                        </goals>
-                        <configuration>
-                            <finalName>app</finalName>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-            <plugin>
                 <groupId>pl.project13.maven</groupId>
                 <artifactId>git-commit-id-plugin</artifactId>
                 <version>4.9.10</version>
@@ -275,4 +259,36 @@
 
         </plugins>
     </build>
+
+    <profiles>
+        <!-- Produces the runnable Spring Boot fat jar as target/app.jar. Only the deploy
+             script (run-dlog-locally/rebuild-and-redeploy.sh) activates this via -Papp-jar:
+             without the profile the module's main artifact stays the thin jar, so reactor
+             builds (IDE "clean,package", dlog-e2e test compilation) see plain classes.
+             javac cannot read the classes nested under BOOT-INF/ inside a fat jar, and
+             nothing may be installed into the local Maven repository. -->
+        <profile>
+            <id>app-jar</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.springframework.boot</groupId>
+                        <artifactId>spring-boot-maven-plugin</artifactId>
+                        <version>2.7.18</version>
+                        <executions>
+                            <execution>
+                                <id>repackage</id>
+                                <goals>
+                                    <goal>repackage</goal>
+                                </goals>
+                                <configuration>
+                                    <finalName>app</finalName>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

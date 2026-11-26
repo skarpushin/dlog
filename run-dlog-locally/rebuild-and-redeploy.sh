@@ -40,8 +40,8 @@ fi
 
 # --- 1. Build the jars -------------------------------------------------------
 if [ "$SKIP_MAVEN" != "1" ]; then
-  echo "==> Building dlog-webapp and dlog-resilience with Maven (tests skipped)"
-  mvn -f "$REPO_ROOT/pom.xml" -pl dlog-webapp,dlog-resilience -am -DskipTests package
+  echo "==> Building dlog-webapp (fat app.jar via -Papp-jar) and dlog-resilience with Maven (tests skipped)"
+  mvn -f "$REPO_ROOT/pom.xml" -pl dlog-webapp,dlog-resilience -am -DskipTests package -Papp-jar -Dskip.unit.tests=true
 else
   echo "==> Skipping Maven build (--skip-maven), reusing existing artifacts"
 fi
