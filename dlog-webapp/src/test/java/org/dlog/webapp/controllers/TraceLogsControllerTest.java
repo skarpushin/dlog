@@ -36,7 +36,7 @@ class TraceLogsControllerTest {
     }
 
     @Override
-    public void delete(String traceId) {
+    public long delete(String traceId) {
       throw new UnsupportedOperationException();
     }
 

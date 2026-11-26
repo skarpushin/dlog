@@ -23,8 +23,12 @@ public interface LogLinesIoService {
     }
   }
 
-  /** Delete file for traceId */
-  void delete(String traceId);
+  /**
+   * Delete files persisted for traceId
+   *
+   * @return total size in bytes of the deleted files, 0 if nothing was deleted
+   */
+  long delete(String traceId);
 
   /** Call this method to pump log contents to consumer */
   void pump(String traceId, Function<LogEventData, Boolean> consumer);

@@ -153,19 +153,27 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
   }
 
   @Override
-  public void delete(String traceId) {
+  public long delete(String traceId) {
+    long deletedSize = 0;
     try {
       int i = 0;
-      Path filePath;
-      while ((filePath = determinePathForTraceId(traceId, i)).toFile().exists()) {
-        Files.delete(filePath);
+      while (true) {
+        Path filePath = determinePathForTraceId(traceId, i);
+        try {
+          long fileSize = Files.size(filePath);
+          Files.delete(filePath);
+          // Count the file only after it was actually deleted
+          deletedSize += fileSize;
+        } catch (NoSuchFileException ignored) {
+          // no file at this index - no more files of this trace
+          break;
+        }
         i++;
       }
-    } catch (NoSuchFileException ignored) {
-      // totally fine
     } catch (IOException e) {
       throw new RuntimeException("Failed to delete log for traceId " + traceId, e);
     }
+    return deletedSize;
   }
 
   @Override

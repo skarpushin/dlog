@@ -1,8 +1,10 @@
 package org.dlog.webapp.logs_persister.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -124,6 +126,45 @@ class LogLinesIoServiceFileBasedImplTest {
       List<String> spanIds = pumpUntil(io, "one-trace", 6, LogEventData::getSpanId);
       assertEquals(6, spanIds.size());
       assertTrue(spanIds.stream().allMatch(id -> id.startsWith("span-")));
+    } finally {
+      io.deleteAll();
+    }
+  }
+
+  @Test
+  void deleteReturnsTotalSizeOfRemovedFiles() throws Exception {
+    LogLinesIoServiceFileBasedImpl io = new LogLinesIoServiceFileBasedImpl(tempDir.toString());
+    try {
+      // a trace may have several shard files: traceId, traceId_1, ...
+      Files.write(tempDir.resolve("t1"), new byte[100]);
+      Files.write(tempDir.resolve("t1_1"), new byte[50]);
+
+      assertEquals(150, io.delete("t1"));
+      assertFalse(Files.exists(tempDir.resolve("t1")));
+      assertFalse(Files.exists(tempDir.resolve("t1_1")));
+
+      // nothing left to delete
+      assertEquals(0, io.delete("t1"));
+      // unknown trace never had files
+      assertEquals(0, io.delete("unknown"));
+    } finally {
+      io.deleteAll();
+    }
+  }
+
+  @Test
+  void deleteReturnsSizeOfActuallyPersistedTraceFile() throws Exception {
+    LogLinesIoServiceFileBasedImpl io =
+        new LogLinesIoServiceFileBasedImpl(
+            tempDir.toString(), 2, DEFERRED_CLOSE_MAX_AGE, DEFERRED_CLOSE_POLLING);
+    try {
+      io.persistLogEvent(event("trace-z", "span-z1", "sized"));
+      pumpUntil(io, "trace-z", 1, LogEventData::getSpanId);
+
+      long expectedSize = Files.size(tempDir.resolve("trace-z"));
+      assertTrue(expectedSize > 0);
+      assertEquals(expectedSize, io.delete("trace-z"));
+      assertFalse(Files.exists(tempDir.resolve("trace-z")));
     } finally {
       io.deleteAll();
     }

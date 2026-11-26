@@ -73,6 +73,30 @@ public class StoredLogsSizeCache {
   }
 
   /**
+   * Adjusts the cached snapshot by subtracting the given number of bytes without re-scanning the
+   * directory. Consumers that delete stored logs themselves (the clean-up task) report the bytes
+   * they freed this way: otherwise every run within one refresh interval would start from the same
+   * stale over-the-limit size and delete the same excessive amount over and over again. No-op if
+   * the size was never calculated yet or {@code bytes} is not positive; the reported size never
+   * goes below zero. The next {@link #refresh()} replaces the adjusted value with a real
+   * measurement anyway.
+   */
+  public void subtractFreedBytes(long bytes) {
+    if (bytes <= 0) {
+      return;
+    }
+    Snapshot current;
+    do {
+      current = snapshotRef.get();
+      if (current == null) {
+        return;
+      }
+    } while (!snapshotRef.compareAndSet(
+        current,
+        new Snapshot(Math.max(0, current.getSizeBytes() - bytes), current.getAsOfMillis())));
+  }
+
+  /**
    * Recursively sums sizes of all files in the logs directory. Missing directory is reported as
    * zero-size. Visible for tests
    */

@@ -143,6 +143,63 @@ public class StoredLogsSizeCacheTest {
   }
 
   @Test
+  public void testSubtractFreedBytesAdjustsSnapshotWithoutRecalculation() throws IOException {
+    // Given: 10 bytes on disk, snapshot taken at T0
+    Path logsDir = tempDir.resolve("log-data");
+    Files.createDirectories(logsDir);
+    write(logsDir.resolve("a.txt"), 10);
+    StoredLogsSizeCache cache = new StoredLogsSizeCache(logsDir.toString(), () -> T0);
+    cache.refresh();
+
+    // When: a consumer deletes the files and reports the bytes it freed
+    Files.delete(logsDir.resolve("a.txt"));
+    cache.subtractFreedBytes(7);
+
+    // Then: the snapshot reflects the freed bytes without a directory re-walk
+    // and keeps the "as of" moment of the underlying measurement
+    StoredLogsSizeCache.Snapshot ret = cache.get();
+    assertEquals(3, ret.getSizeBytes());
+    assertEquals(T0, ret.getAsOfMillis());
+  }
+
+  @Test
+  public void testSubtractFreedBytesDoesNotGoBelowZero() throws IOException {
+    // Given: snapshot of 10 bytes
+    Path logsDir = tempDir.resolve("log-data");
+    Files.createDirectories(logsDir);
+    write(logsDir.resolve("a.txt"), 10);
+    StoredLogsSizeCache cache = new StoredLogsSizeCache(logsDir.toString(), () -> T0);
+    cache.refresh();
+
+    // When: more bytes are reported freed than the snapshot holds
+    cache.subtractFreedBytes(100);
+
+    // Then: the reported size floors at zero instead of going negative
+    assertEquals(0, cache.get().getSizeBytes());
+  }
+
+  @Test
+  public void testSubtractFreedBytesIsNoOpBeforeFirstCalculationAndForNonPositiveValues()
+      throws IOException {
+    // Given: 4 bytes on disk, size never calculated yet
+    Path logsDir = tempDir.resolve("log-data");
+    Files.createDirectories(logsDir);
+    write(logsDir.resolve("a.txt"), 4);
+    StoredLogsSizeCache cache = new StoredLogsSizeCache(logsDir.toString(), () -> T0);
+
+    // When: freed bytes are reported before any get()/refresh() call
+    cache.subtractFreedBytes(2);
+
+    // Then: there was nothing cached to adjust, so the first get() reports the real size
+    assertEquals(4, cache.get().getSizeBytes());
+
+    // ...and non-positive values are ignored
+    cache.subtractFreedBytes(0);
+    cache.subtractFreedBytes(-5);
+    assertEquals(4, cache.get().getSizeBytes());
+  }
+
+  @Test
   public void testScheduledRefreshAnnotationRunsEveryFiveMinutesFromStartup() throws Exception {
     // When/Then: fixedRate of 5 minutes with no initial delay
     Scheduled annotation =

@@ -262,7 +262,8 @@ Log message text is stored as one gzip-compressed JSONL file per trace under
 `logdata.storage.base-path` (default `log-data`); the database keeps the span rows and exception
 tables that the Web UI queries.
 
-A scheduled task runs every 10 minutes and applies two clean-up passes:
+A scheduled task runs every `maintenance.cleanup.interval-seconds` seconds (code default `60`,
+shipped `application.properties` sets the same value) and applies two clean-up passes:
 
 * **Size pass** - while the storage folder occupies more than `maintenance.max-logs-size`, the
   oldest traces are deleted until the folder is back under the limit. The value is a human-readable
@@ -272,7 +273,22 @@ A scheduled task runs every 10 minutes and applies two clean-up passes:
   ago are deleted. The code default is 45 days; the startup check rejects values below 1 day.
 
 Both passes delete whole traces: all span rows of the trace, its exception instance rows and its
-stored log file(s). Clean-up failures are logged as warnings and never stop the application.
+stored log file(s). They are built to keep up with ingestion: traces are deleted in batched pages
+of 500 with a single `DELETE` query per table per page, the size pass starts from the cached
+folder size (re-calculated every 5 minutes, see the metrics endpoint) instead of re-scanning the
+folder on every run, reports the bytes it freed back to that cache (so the next run does not
+delete the same over-the-limit amount again), and a short `fixedDelay` between runs (never
+overlapping) bounds how far the backlog can grow. Every run logs the deleted traces/sec and freed
+bytes/sec rates.
+
+Clean-up failures are logged as warnings and never stop the application. A failure to delete the
+log file(s) of one trace does not affect the other traces of the run; files of traces that are
+already gone from the database are removed by an orphan sweep (aged files whose trace ids have no
+rows left, bounded per run), so the size cap stays enforceable.
+
+The clean-up task and the 5-minute folder size re-calculation share Spring's scheduler:
+`spring.task.scheduling.pool.size` (the shipped `application.properties` sets `2`) keeps the size
+recalculation from serializing with a running clean-up pass.
 
 ### Ingestion server configuration
 

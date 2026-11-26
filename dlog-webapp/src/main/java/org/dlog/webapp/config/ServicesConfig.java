@@ -44,6 +44,7 @@ public class ServicesConfig {
       SpanRowService spanRowService,
       LogLinesIoService logLinesIoService,
       ExceptionInstanceRowService exceptionInstanceRowService,
+      StoredLogsSizeCache storedLogsSizeCache,
       @Value("${maintenance.cleanup.maxage-days:45}") int maxAgeDays,
       @Value("${logdata.storage.base-path}") String basePath,
       @Value("${maintenance.max-logs-size}") String maxLogsSize) {
@@ -51,6 +52,7 @@ public class ServicesConfig {
         spanRowService,
         exceptionInstanceRowService,
         logLinesIoService,
+        storedLogsSizeCache,
         Duration.ofDays(maxAgeDays),
         HumanReadableSize.humanReadableSizeToByteCount(maxLogsSize),
         basePath);
