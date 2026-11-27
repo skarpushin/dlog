@@ -25,3 +25,4 @@ hs_err_pid*
 /dlog-resilience/dependency-reduced-pom.xml
 /run-dlog-locally/dlog-resilience-reference.jsonl
 /run-dlog-locally/dlog-throughput-reference.jsonl
+/.junie/plans/**

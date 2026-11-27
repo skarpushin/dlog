@@ -4,9 +4,9 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>org.dlog</groupId>
+        <groupId>com.github.skarpushin</groupId>
         <artifactId>dlog-parent</artifactId>
-        <version>0.12.0-SNAPSHOT</version>
+        <version>1.0.0</version>
         <relativePath>../dlog-parent</relativePath>
     </parent>
     <artifactId>dlog-resilience</artifactId>
@@ -20,7 +20,7 @@
 
     <dependencies>
         <dependency>
-            <groupId>org.dlog</groupId>
+            <groupId>com.github.skarpushin</groupId>
             <artifactId>dlog-client</artifactId>
         </dependency>
         <dependency>
@@ -73,7 +73,7 @@
                                 <!-- Keep log4j-core's plugin index only; DLogAppender is found via
                                      the packages attribute of log4j2.xml at runtime -->
                                 <filter>
-                                    <artifact>org.dlog:dlog-client</artifact>
+                                    <artifact>com.github.skarpushin:dlog-client</artifact>
                                     <excludes>
                                         <exclude>META-INF/org/apache/logging/log4j/core/config/plugins/Log4j2Plugins.dat</exclude>
                                     </excludes>

@@ -3,8 +3,9 @@ package org.dlog.resilience;
 /**
  * Command-line parameters for a verification run, with sensible defaults.
  *
- * <p>Arguments are accepted as {@code --key value} or {@code --key=value}. See {@link #usage()} for
- * the full list of supported keys. Verification connects to the DLog Web UI (not the Netty inbound
+ * <p>Arguments are accepted as {@code --key value} or {@code --key=value}. See
+ * {@link GeneratorConfig#usage()} for the full list of supported keys. Verification connects to the
+ * DLog Web UI (not the Netty inbound
  * server): it logs into the Web UI with {@code --user}/{@code --password} and fetches every trace
  * listed in the reference file through the Web UI's JSON API.
  */

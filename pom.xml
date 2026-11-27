@@ -4,9 +4,9 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/maven-v4_0_0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>org.dlog</groupId>
+    <groupId>com.github.skarpushin</groupId>
     <artifactId>dlog</artifactId>
-    <version>0.12.0-SNAPSHOT</version>
+    <version>1.0.0</version>
     <packaging>pom</packaging>
 
     <name>DLog</name>
@@ -15,6 +15,7 @@
         <module>dlog-parent</module>
         <module>dlog-shared</module>
         <module>dlog-client</module>
+        <module>dlog-bom</module>
         <module>dlog-webapp</module>
         <module>dlog-e2e</module>
         <module>dlog-resilience</module>

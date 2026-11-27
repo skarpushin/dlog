@@ -47,6 +47,7 @@ As of now it has facilities only for **Java + Spring** applications.
 |---|---|
 | `dlog-client` | Client library that Java Spring applications embed to send logs to a DLog server (see **Client Java Spring Applications**) |
 | `dlog-shared` | Shared code/APIs for Distributed Logging |
+| `dlog-bom` | Bill of Materials - import it into `dependencyManagement` to align all DLog client artifacts to one version (see **Client Java Spring Applications**) |
 | `dlog-webapp` | DLog backend and WebUI that stores and serves the logs (see **DLog Backend and WebUI installation / configuration**) |
 | `dlog-resilience` | Command-line executable JAR for resilience and throughput testing (see **Resilience testing**) |
 | `dlog-e2e` | End-to-end tests of client, server, persistence, authentication and UI (see **End-to-end tests**) |
@@ -401,16 +402,75 @@ That is the application (s) that will send logs to DLog.
 
 <dependencies>
     <dependency>
-        <groupId>org.dlog</groupId>
+        <groupId>com.github.skarpushin</groupId>
         <artifactId>dlog-client</artifactId>
-        <version>0.6.3</version>
+        <version>1.0.0</version>
     </dependency>
 </dependencies>
 ```
 
-**NOTE**: You can check-out latest published version here **TBD:maven central link**
+or, for Gradle:
 
-### Step 1.1: When using `spring-boot-dependencies` in dependencyManagement
+```groovy
+
+implementation 'com.github.skarpushin:dlog-client:1.0.0'
+```
+
+**NOTE**: You can check-out latest published version here: https://central.sonatype.com/artifact/com.github.skarpushin/dlog-client
+
+### Step 1.1: Alternative: import the `dlog-bom` into `dependencyManagement`
+
+Instead of pinning the version of every DLog artifact you depend on, you can import `dlog-bom` into the
+`dependencyManagement` section - it aligns all DLog artifacts (`dlog-client`, `dlog-shared`) to a single
+version:
+
+```xml
+
+<dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>com.github.skarpushin</groupId>
+            <artifactId>dlog-bom</artifactId>
+            <version>1.0.0</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+    </dependencies>
+</dependencyManagement>
+```
+
+and then declare dependencies without versions:
+
+```xml
+
+<dependencies>
+    <dependency>
+        <groupId>com.github.skarpushin</groupId>
+        <artifactId>dlog-client</artifactId>
+    </dependency>
+</dependencies>
+```
+
+or, for Gradle (requires the `io.spring.dependency-management` plugin):
+
+```groovy
+
+dependencyManagement {
+    imports {
+        mavenBom 'com.github.skarpushin:dlog-bom:1.0.0'
+    }
+}
+
+dependencies {
+    implementation 'com.github.skarpushin:dlog-client'
+}
+```
+
+**NOTE**: The BOM manages only the DLog artifacts themselves. Versions of third-party libraries used by
+`dlog-client` (like netty) still come from whatever manages your dependencies - see the section below if
+you use `spring-boot-dependencies`.
+
+### Step 1.2: When using `spring-boot-dependencies` in dependencyManagement
 
 When using `spring-boot-dependencies` in dependencyManagement you might bump into jar hell
 problem where pulled dependency versions are significantly older than needed. In that case you need to manually

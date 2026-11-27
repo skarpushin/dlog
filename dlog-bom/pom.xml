@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.github.skarpushin</groupId>
+        <artifactId>dlog-parent</artifactId>
+        <version>1.0.0</version>
+        <relativePath>../dlog-parent</relativePath>
+    </parent>
+    <artifactId>dlog-bom</artifactId>
+    <packaging>pom</packaging>
+    <name>dlog-bom</name>
+    <description>Bill of Materials (BOM) for Distributed Logging client libraries</description>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.github.skarpushin</groupId>
+                <artifactId>dlog-shared</artifactId>
+                <version>1.0.0</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.skarpushin</groupId>
+                <artifactId>dlog-client</artifactId>
+                <version>1.0.0</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>flatten-maven-plugin</artifactId>
+                <configuration>
+                    <!-- the inherited oss mode drops <dependencyManagement> from the flattened pom,
+                         while keeping it is exactly what a BOM must publish. Managed versions are
+                         written as literals because the bom mode does not resolve ${project.version} -->
+                    <flattenMode>bom</flattenMode>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>

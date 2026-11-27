@@ -5,14 +5,37 @@
 
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>org.dlog</groupId>
-    <version>0.12.0-SNAPSHOT</version>
+    <groupId>com.github.skarpushin</groupId>
+    <version>1.0.0</version>
     <artifactId>dlog-parent</artifactId>
     <packaging>pom</packaging>
     <name>dlog-parent</name>
 
-    <url>https://tbd.com</url>
+    <url>https://github.com/skarpushin/dlog</url>
     <description>Distributed Logging Microservice</description>
+
+    <licenses>
+        <license>
+            <name>The Apache Software License, Version 2.0</name>
+            <url>http://www.apache.org/licenses/LICENSE-2.0</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+
+    <developers>
+        <developer>
+            <id>skarpushin</id>
+            <name>Sergey Karpushin</name>
+            <email>sergey.v.karpushin@gmail.com</email>
+            <url>https://github.com/skarpushin</url>
+        </developer>
+    </developers>
+
+    <scm>
+        <url>https://github.com/skarpushin/dlog</url>
+        <connection>scm:git:git://github.com/skarpushin/dlog</connection>
+        <developerConnection>scm:git:ssh://github.com:skarpushin/dlog.git</developerConnection>
+    </scm>
 
     <properties>
         <modular-name>parent</modular-name>
@@ -61,12 +84,12 @@
             </dependency>
 
             <dependency>
-                <groupId>org.dlog</groupId>
+                <groupId>com.github.skarpushin</groupId>
                 <artifactId>dlog-shared</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
-                <groupId>org.dlog</groupId>
+                <groupId>com.github.skarpushin</groupId>
                 <artifactId>dlog-client</artifactId>
                 <version>${project.version}</version>
             </dependency>
@@ -125,7 +148,125 @@
                     </includes>
                 </configuration>
             </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.4.2</version>
+                <executions>
+                    <execution>
+                        <id>attach-test-jar</id>
+                        <goals>
+                            <goal>test-jar</goal>
+                        </goals>
+                        <!-- do not attach empty -tests.jar for modules without tests (pom-packaged modules) -->
+                        <configuration>
+                            <skipIfEmpty>true</skipIfEmpty>
+                        </configuration>
+                    </execution>
+                </executions>
+                <configuration>
+                    <archive>
+                        <manifestEntries>
+                            <Automatic-Module-Name>org.dlog.${modular-name}</Automatic-Module-Name>
+                        </manifestEntries>
+                    </archive>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>flatten-maven-plugin</artifactId>
+                <version>1.7.0</version>
+                <configuration>
+                    <flattenMode>oss</flattenMode>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>flatten</id>
+                        <phase>process-resources</phase>
+                        <goals>
+                            <goal>flatten</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>flatten.clean</id>
+                        <phase>clean</phase>
+                        <goals>
+                            <goal>clean</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <id>release</id>
+            <activation>
+                <activeByDefault>false</activeByDefault>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.sonatype.central</groupId>
+                        <artifactId>central-publishing-maven-plugin</artifactId>
+                        <version>0.8.0</version>
+                        <extensions>true</extensions>
+                        <configuration>
+                            <publishingServerId>central</publishingServerId>
+                            <autoPublish>true</autoPublish>
+                            <waitUntil>published</waitUntil>
+                            <excludeArtifacts>
+                                <excludeArtifact>dlog</excludeArtifact>
+                                <excludeArtifact>dlog-webapp</excludeArtifact>
+                                <excludeArtifact>dlog-e2e</excludeArtifact>
+                                <excludeArtifact>dlog-resilience</excludeArtifact>
+                            </excludeArtifacts>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-gpg-plugin</artifactId>
+                        <version>3.2.7</version>
+                        <executions>
+                            <execution>
+                                <id>sign-artifacts</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>sign</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-source-plugin</artifactId>
+                        <version>3.3.1</version>
+                        <executions>
+                            <execution>
+                                <id>attach-sources</id>
+                                <goals>
+                                    <goal>jar-no-fork</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-javadoc-plugin</artifactId>
+                        <version>3.11.2</version>
+                        <executions>
+                            <execution>
+                                <id>attach-javadocs</id>
+                                <goals>
+                                    <goal>jar</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 
 </project>
