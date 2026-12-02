@@ -52,15 +52,26 @@ public class DLogConfigNettyMethods {
         "DLogAppender.INSTANCE is null which means that your current log4j configuration is not using this logger. "
             + "Either add this logger to you logging configuration OR do not attempt to initialize DLog config");
 
-    LogEventDataMapper logEventDataMapper =
-        new LogEventDataMapperNoTraceIdFixImpl(
-            new LogEventDataMapperImpl(microserviceExecutionInfo),
-            DLogContextHolder.getStrategy().getdLogContextFactory().getTraceIdGenerator());
+    LogEventDataMapper logEventDataMapper = buildLogEventDataMapper(microserviceExecutionInfo);
 
     DLogAppender.INSTANCE.setLogEventDataAdapterFactory(new LogEventDataAdapterFactoryLog4j2Impl());
     DLogAppender.INSTANCE.setLogEventSender(logEventSender);
     DLogAppender.INSTANCE.setLogEventDataMapper(logEventDataMapper);
 
     DLogAppender.INSTANCE.enable();
+  }
+
+  /**
+   * Builds the standard event mapper, shared by the Log4j2 and Logback wiring helpers, so wire
+   * events look the same regardless of the logging backend.
+   *
+   * @param microserviceExecutionInfo describes the running microservice; included into every event
+   * @return mapper producing wire events from adapted logging events
+   */
+  public static LogEventDataMapper buildLogEventDataMapper(
+      MicroserviceExecutionInfo microserviceExecutionInfo) {
+    return new LogEventDataMapperNoTraceIdFixImpl(
+        new LogEventDataMapperImpl(microserviceExecutionInfo),
+        DLogContextHolder.getStrategy().getdLogContextFactory().getTraceIdGenerator());
   }
 }

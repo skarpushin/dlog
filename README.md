@@ -41,6 +41,11 @@ quick and easy access to logs, no BS.
 
 As of now it has facilities only for **Java + Spring** applications.
 
+Both major logging backends are supported for event delivery: **Log4j2** (the `DLogAppender` plugin) and
+**Logback** (the default Spring Boot logging stack, the `DLogAppenderLogback` appender). Both share the same
+async batching dispatch core and expose the same configuration fields; only the logging configuration file
+differs (see **Client Java Spring Applications**).
+
 ## Project modules
 
 | Module | Purpose |
@@ -51,6 +56,7 @@ As of now it has facilities only for **Java + Spring** applications.
 | `dlog-webapp` | DLog backend and WebUI that stores and serves the logs (see **DLog Backend and WebUI installation / configuration**) |
 | `dlog-resilience` | Command-line executable JAR for resilience and throughput testing (see **Resilience testing**) |
 | `dlog-e2e` | End-to-end tests of client, server, persistence, authentication and UI (see **End-to-end tests**) |
+| `dlog-e2e-logback` | End-to-end test of the Logback client appender against a real server (see **End-to-end tests**) |
 | `run-dlog-locally` | Scripts and Docker stack to run DLog locally (see **Running DLog locally with Docker**) |
 
 # Running DLog locally with Docker
@@ -368,7 +374,8 @@ Server ingestion and persistence:
 * Newly persisted events become visible to queries within about 2 seconds: span index updates and
   file flushes are deferred to amortize writes.
 
-Client-side tunables (public fields of `DLogAppender`, wired as described in
+Client-side tunables (public fields of the `DLogAppender` (Log4j2) or `DLogAppenderLogback` (Logback)
+appenders - both share the same async dispatch core and are wired as described in
 **Client Java Spring Applications**):
 
 * `tooManyPendingMessagesThreshold` (`20000`) - when more events than this are pending dispatch,
@@ -404,7 +411,7 @@ That is the application (s) that will send logs to DLog.
     <dependency>
         <groupId>com.github.skarpushin</groupId>
         <artifactId>dlog-client</artifactId>
-        <version>1.0.0</version>
+        <version>1.1.0</version>
     </dependency>
 </dependencies>
 ```
@@ -431,7 +438,7 @@ version:
         <dependency>
             <groupId>com.github.skarpushin</groupId>
             <artifactId>dlog-bom</artifactId>
-            <version>1.0.0</version>
+            <version>1.1.0</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>
@@ -745,6 +752,68 @@ Use this appender as any other appender:
 **NOTE**: For local development you might want to introduce alternative logging configuration
 which will be more verbose when writing to console
 
+### Step 5 (alternative): If your application uses Logback (Spring Boot's default)
+
+Spring Boot applications log through Logback by default. In that case skip the Log4j2 configuration above
+and declare the DLog appender in `logback.xml` instead:
+
+```xml
+
+<configuration>
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <appender name="dlog" class="org.dlog.client.appender.logback.DLogAppenderLogback"/>
+
+    <root level="info">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="dlog"/>
+    </root>
+</configuration>
+```
+
+The appender is instantiated by Logback during configuration initialization (earlier than Spring beans are
+created), so it starts buffering events immediately and delivers them once the sender is wired. Inject the
+dependencies with the Logback-specific helper (everything else - servlet filter, `MicroserviceExecutionInfo`,
+trace propagation - stays exactly the same):
+
+```java
+
+@Bean
+@Profile("dlog")
+LogEventSender logEventSender(
+        @Value("${dlog.server.host}") String host,
+        @Value("${dlog.server.port}") int port,
+        @Value("${dlog.server.user}") String user,
+        @Value("${dlog.server.password}") String password,
+        MicroserviceExecutionInfo microserviceExecutionInfo) {
+
+    return DLogConfigLogbackMethods.buildNettySender(
+            host, port, user, password, microserviceExecutionInfo);
+}
+
+/** This bean allows you to keep an eye on pending messages queue size */
+@Bean
+@Profile("dlog")
+DLogAppenderHealthIndicator dLogAppenderHealthIndicator() {
+    return new DLogAppenderHealthIndicator(DLogAppenderLogback.INSTANCE);
+}
+
+@Bean
+@Profile("!dlog")
+String disableDLog() {
+    // NOTE: DLog must be explicitly disabled if it is not needed
+    DLogAppenderLogback.INSTANCE.disable();
+    return "ok";
+}
+```
+
+**NOTE**: `DLogAppenderHealthIndicator` accepts either backend: call it without arguments for the Log4j2
+`DLogAppender.INSTANCE`, or pass any appender implementing `LogEventBufferMetrics` (both appenders do).
+
 ## How to Define custom Span
 
 During usual handling of requests you won't need to do this manually. But in cases when you spawn new threads or do some
@@ -835,6 +904,16 @@ mvn -pl dlog-e2e -am test
 
 The MariaDB scenario authenticates with the DLog database user tables. The PostgreSQL scenario logs
 in through the disposable OIDC realm in Keycloak.
+
+The `dlog-e2e-logback` module proves the Logback client appender (`DLogAppenderLogback`, used by
+applications whose slf4j backend is Logback, Spring Boot's default). It binds slf4j to Logback only
+(the `dlog-e2e` classpath must stay Log4j2-only), logs through a real `LoggerContext` over the Netty
+pipeline to a real server, and verifies that message, level, MDC context and the exception chain
+land in the database and the line storage files. It starts a disposable MariaDB container only:
+
+```text
+mvn -pl dlog-e2e-logback -am test
+```
 
 # Resilience testing
 

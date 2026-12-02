@@ -6,7 +6,8 @@ import java.util.List;
 import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.util.ReadOnlyStringMap;
 import org.dlog.client.appender.api.LogEventDataAdapter;
-import org.dlog.client.code.log4j2.LoggerContextPropagatorLog4j2Impl;
+import org.dlog.client.appender.impl.StackTraceRows;
+import org.dlog.client.code.api.DLogContextKeys;
 import org.dlog.shared.dto.ExceptionDescription;
 import org.dlog.shared.dto.StackTraceRow;
 
@@ -36,17 +37,17 @@ public class LogEventDataAdapterLog4j2Impl implements LogEventDataAdapter {
 
   @Override
   public String getTraceId() {
-    return contextData.getValue(LoggerContextPropagatorLog4j2Impl.DLOG_TRACE_ID);
+    return contextData.getValue(DLogContextKeys.DLOG_TRACE_ID);
   }
 
   @Override
   public String getParentSpanId() {
-    return contextData.getValue(LoggerContextPropagatorLog4j2Impl.DLOG_PARENT_SPAN_ID);
+    return contextData.getValue(DLogContextKeys.DLOG_PARENT_SPAN_ID);
   }
 
   @Override
   public String getSpanId() {
-    return contextData.getValue(LoggerContextPropagatorLog4j2Impl.DLOG_SPAN_ID);
+    return contextData.getValue(DLogContextKeys.DLOG_SPAN_ID);
   }
 
   @Override
@@ -61,17 +62,17 @@ public class LogEventDataAdapterLog4j2Impl implements LogEventDataAdapter {
 
   @Override
   public String getAction() {
-    return contextData.getValue(LoggerContextPropagatorLog4j2Impl.DLOG_ACTION);
+    return contextData.getValue(DLogContextKeys.DLOG_ACTION);
   }
 
   @Override
   public String getUser() {
-    return contextData.getValue(LoggerContextPropagatorLog4j2Impl.DLOG_USER);
+    return contextData.getValue(DLogContextKeys.DLOG_USER);
   }
 
   @Override
   public String getIp() {
-    return contextData.getValue(LoggerContextPropagatorLog4j2Impl.DLOG_IP);
+    return contextData.getValue(DLogContextKeys.DLOG_IP);
   }
 
   @Override
@@ -91,7 +92,7 @@ public class LogEventDataAdapterLog4j2Impl implements LogEventDataAdapter {
       ExceptionDescription exc = new ExceptionDescription();
       exc.setExceptionClass(thrown.getClass().getName());
       exc.setMessage(thrown.getMessage());
-      exc.setStackTrace(buildStackTrace(thrown.getStackTrace()));
+      exc.setStackTrace(StackTraceRows.fromJavaStackTrace(thrown.getStackTrace()));
       ret.add(exc);
 
       // x.
@@ -99,20 +100,5 @@ public class LogEventDataAdapterLog4j2Impl implements LogEventDataAdapter {
     }
 
     return ret.toArray(EXCEPTION_DESCRIPTION_ARRAY_TYPE);
-  }
-
-  private StackTraceRow[] buildStackTrace(StackTraceElement[] stackTrace) {
-    List<StackTraceRow> ret = new ArrayList<>();
-    for (StackTraceElement el : stackTrace) {
-      StackTraceRow row = new StackTraceRow();
-      row.setClassName(el.getClassName());
-      row.setMethodName(el.getMethodName());
-      row.setFileName(el.getFileName());
-      row.setLineNumber(el.getLineNumber());
-      row.setModuleName(el.getModuleName());
-      row.setModuleVersion(el.getModuleVersion());
-      ret.add(row);
-    }
-    return ret.toArray(STACK_TRACE_ROW_ARRAY_TYPE);
   }
 }

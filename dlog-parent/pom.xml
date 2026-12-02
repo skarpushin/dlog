@@ -6,7 +6,7 @@
     <modelVersion>4.0.0</modelVersion>
 
     <groupId>com.github.skarpushin</groupId>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <artifactId>dlog-parent</artifactId>
     <packaging>pom</packaging>
     <name>dlog-parent</name>
@@ -220,6 +220,7 @@
                                 <excludeArtifact>dlog</excludeArtifact>
                                 <excludeArtifact>dlog-webapp</excludeArtifact>
                                 <excludeArtifact>dlog-e2e</excludeArtifact>
+                                <excludeArtifact>dlog-e2e-logback</excludeArtifact>
                                 <excludeArtifact>dlog-resilience</excludeArtifact>
                             </excludeArtifacts>
                         </configuration>

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.github.skarpushin</groupId>
+        <artifactId>dlog-parent</artifactId>
+        <version>1.1.0</version>
+        <relativePath>../dlog-parent</relativePath>
+    </parent>
+
+    <artifactId>dlog-e2e-logback</artifactId>
+    <name>dlog-e2e-logback</name>
+    <description>Docker-backed end-to-end test proving the Logback client appender against a real DLog server</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.github.skarpushin</groupId>
+            <artifactId>dlog-webapp</artifactId>
+            <version>${project.version}</version>
+            <exclusions>
+                <!-- The test JVM must bind slf4j to Logback only: dlog-webapp ships the Log4j2
+                     slf4j provider transitively (spring-boot-starter-log4j2), and two providers
+                     on one classpath bind non-deterministically. -->
+                <exclusion>
+                    <groupId>org.apache.logging.log4j</groupId>
+                    <artifactId>log4j-slf4j2-impl</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>com.github.skarpushin</groupId>
+            <artifactId>dlog-client</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>mariadb</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <profiles>
+        <!-- Mirrors the "app-jar" profile of dlog-webapp (activated by
+             run-dlog-locally/rebuild-and-redeploy.sh via -Papp-jar): there dlog-webapp's
+             main artifact becomes the Spring Boot fat jar, whose classes nested under
+             BOOT-INF/ cannot be used for test compilation, so the e2e tests are skipped
+             in this mode. Default builds (IDE "clean,package", plain "mvn package")
+             compile and run against the thin jar. -->
+        <profile>
+            <id>app-jar</id>
+            <properties>
+                <maven.test.skip>true</maven.test.skip>
+            </properties>
+        </profile>
+    </profiles>
+</project>
