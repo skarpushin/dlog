@@ -8,6 +8,7 @@ import java.time.Duration;
 import org.dlog.client.appender.api.LogEventDataAdapter;
 import org.dlog.client.appender.api.LogEventDataMapper;
 import org.dlog.client.code.api.TraceIdGenerator;
+import org.dlog.shared.Actions;
 import org.dlog.shared.dto.LogEventData;
 import org.springframework.util.StringUtils;
 
@@ -61,7 +62,7 @@ public class LogEventDataMapperNoTraceIdFixImpl implements LogEventDataMapper {
     ret.setSpanId(ret.getTraceId());
 
     if (!StringUtils.hasText(ret.getAction())) {
-      ret.setAction("no TraceID: " + threadName);
+      ret.setAction(Actions.NO_TRACE_ID_PREFIX + " " + threadName);
     }
 
     return ret;

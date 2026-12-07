@@ -18,6 +18,7 @@ public class SpanRow implements HasId<String> {
   private String userId;
   private String ip;
   private boolean hasException;
+  private boolean noTraceId;
 
   @Override
   public String getId() {
@@ -123,5 +124,13 @@ public class SpanRow implements HasId<String> {
 
   public void setTraceId(String traceId) {
     this.traceId = traceId;
+  }
+
+  public boolean isNoTraceId() {
+    return noTraceId;
+  }
+
+  public void setNoTraceId(boolean noTraceId) {
+    this.noTraceId = noTraceId;
   }
 }

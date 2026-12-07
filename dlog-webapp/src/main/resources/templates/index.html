@@ -112,6 +112,10 @@
         <input type="checkbox" th:checked="${showNonRootSpans}" id="show-non-root-spans"
                name="show-non-root-spans">
 
+        <label for="show-no-trace-id">Show no traceId:</label>
+        <input type="checkbox" th:checked="${showNoTraceId}" id="show-no-trace-id"
+               name="show-no-trace-id">
+
         <label for="only-exceptions">Exceptions only:</label>
         <input type="checkbox" th:checked="${onlyExceptions}" id="only-exceptions"
                name="only-exceptions">
@@ -147,8 +151,8 @@
     <tr>
         <th class="min-width">Timestamp</th>
         <th class="min-width">TraceId</th>
-        <th class="min-width">ParentId</th>
-        <th class="min-width">SpanId</th>
+        <th class="min-width" th:if="${showNonRootSpans}">ParentId</th>
+        <th class="min-width" th:if="${showNonRootSpans}">SpanId</th>
         <th class="min-width">User</th>
         <th class="min-width">Service</th>
         <th class="min-width">Exc</th>
@@ -167,13 +171,13 @@
                 1231231
             </a>
         </td>
-        <td class="min-width">
+        <td class="min-width" th:if="${showNonRootSpans}">
             <a th:unless="${dto.row.parentSpanId == null}" th:href="@{/span/{spanId}(spanId=${dto.row.parentSpanId},recursive=true)}"
                th:text="${dto.row.parentSpanId}">
                 1231231
             </a>
         </td>
-        <td class="min-width">
+        <td class="min-width" th:if="${showNonRootSpans}">
             <a th:href="@{/span/{spanId}(spanId=${dto.row.id})}" th:text="${dto.row.id}">
                 1231231
             </a>

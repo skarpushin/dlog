@@ -21,7 +21,7 @@ class DatabaseMigrationConfigTest {
   private static final String MASTER_CHANGELOG = "db/changelog/db.changelog-master.yaml";
 
   @Test
-  void masterChangelogParsesSingleInitialChangeset() throws Exception {
+  void masterChangelogParsesAllChangesets() throws Exception {
     ResourceAccessor resourceAccessor = new ClassLoaderResourceAccessor();
 
     DatabaseChangeLog changeLog =
@@ -29,13 +29,14 @@ class DatabaseMigrationConfigTest {
             .getParser(MASTER_CHANGELOG, resourceAccessor)
             .parse(MASTER_CHANGELOG, new ChangeLogParameters(), resourceAccessor);
 
-    assertEquals(1, changeLog.getChangeSets().size());
+    assertEquals(2, changeLog.getChangeSets().size());
   }
 
   @Test
-  void masterChangelogIncludesSingleSchemaFile() throws IOException {
+  void masterChangelogIncludesSchemaFilesInOrder() throws IOException {
     String master = readMasterResource();
-    List<String> includes = List.of("changes/001-create-schema.yaml");
+    List<String> includes =
+        List.of("changes/001-create-schema.yaml", "changes/002-add-no-trace-id.yaml");
 
     int previousPosition = -1;
     for (String include : includes) {

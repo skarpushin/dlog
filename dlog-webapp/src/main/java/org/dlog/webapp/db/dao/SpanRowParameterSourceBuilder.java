@@ -23,6 +23,7 @@ public class SpanRowParameterSourceBuilder implements ParameterSourceBuilder<Spa
     ret.addValue("user_id", spanRow.getUserId());
     ret.addValue("ip", spanRow.getIp());
     ret.addValue("has_exception", spanRow.isHasException());
+    ret.addValue("no_trace_id", spanRow.isNoTraceId());
     return ret;
   }
 }

@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.Stack;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -73,6 +74,7 @@ public class IndexController {
       @RequestParam(name = "action", required = false) String filterByAction,
       @RequestParam(name = "show-non-root-spans", required = false) boolean showNonRootSpans,
       @RequestParam(name = "only-exceptions", required = false) boolean onlyExceptions,
+      @RequestParam(name = "show-no-trace-id", required = false) boolean showNoTraceId,
       @RequestParam(name = "log-contains", required = false) String filterByLogContains,
       @RequestParam(name = "offset", required = false) Integer offset,
       @RequestParam(name = "max", required = false) Integer max) {
@@ -91,6 +93,7 @@ public class IndexController {
         filterByAction,
         showNonRootSpans,
         onlyExceptions,
+        showNoTraceId,
         fromDateTime,
         tillDateTime,
         filterByLogContains);
@@ -105,6 +108,7 @@ public class IndexController {
             filterByAction,
             showNonRootSpans,
             onlyExceptions,
+            showNoTraceId,
             filterByLogContains));
 
     Query<String, SpanRow> q =
@@ -114,6 +118,7 @@ public class IndexController {
             filterByAction,
             showNonRootSpans,
             onlyExceptions,
+            showNoTraceId,
             fromDateTime,
             tillDateTime);
 
@@ -158,6 +163,7 @@ public class IndexController {
       String filterByAction,
       boolean showNonRootSpans,
       boolean onlyExceptions,
+      boolean showNoTraceId,
       LocalDateTime fromDateTime,
       LocalDateTime tillDateTime) {
     Query<String, SpanRow> q = spanRowService.query();
@@ -176,6 +182,9 @@ public class IndexController {
 
     if (!showNonRootSpans) {
       q.eq(SpanRow::getParentSpanId, "");
+    }
+    if (!showNoTraceId) {
+      q.eq(SpanRow::isNoTraceId, false);
     }
     if (StringUtils.hasText(filterByUser)) {
       String trimmedUser = filterByUser.trim();
@@ -206,6 +215,7 @@ public class IndexController {
       String filterByAction,
       boolean showNonRootSpans,
       boolean onlyExceptions,
+      boolean showNoTraceId,
       LocalDateTime fromDateTime,
       LocalDateTime tillDateTime,
       String filterByLogContains) {
@@ -218,6 +228,7 @@ public class IndexController {
     model.addAttribute("filterByAction", filterByAction);
     model.addAttribute("showNonRootSpans", showNonRootSpans);
     model.addAttribute("onlyExceptions", onlyExceptions);
+    model.addAttribute("showNoTraceId", showNoTraceId);
     model.addAttribute("filterByLogContains", filterByLogContains);
   }
 
@@ -261,9 +272,14 @@ public class IndexController {
 
     response.setContentType("text/plain; charset=UTF-8");
     response.setCharacterEncoding("UTF-8");
-    PrintWriter out = response.getWriter();
+    PrintWriter out = new PrintWriterSkipNulls(response.getWriter());
 
-    renderTrace(traceId, new PrintWriterSkipNulls(out));
+    // Headers of all spans of this trace, then the log lines
+    for (SpanRow spanRow : spanRowService.query().eq(SpanRow::getTraceId, traceId).findAll()) {
+      outSpanHeader(spanRow, out);
+    }
+
+    renderTrace(traceId, out);
   }
 
   private void renderTrace(String traceId, PrintWriter out) {
@@ -296,6 +312,14 @@ public class IndexController {
       return;
     }
 
+    // Headers of the spans actually being displayed: this span only, or this and all child spans
+    for (SpanRow spanRow : spans) {
+      if (!recursive && !spanId.equals(spanRow.getId())) {
+        continue;
+      }
+      outSpanHeader(spanRow, out);
+    }
+
     logLinesIoService.pump(
         traceId,
         event -> {
@@ -312,6 +336,68 @@ public class IndexController {
           outLine(event, out);
           return true;
         });
+  }
+
+  /** Prints a header describing the given SpanRow before its log lines. */
+  private void outSpanHeader(SpanRow spanRow, PrintWriter out) {
+    out.print("Trace ID: " + spanRow.getTraceId());
+    if (!Objects.equals(spanRow.getId(), spanRow.getTraceId())) {
+      out.print(", Span ID: " + spanRow.getId());
+      if (StringUtils.hasText(spanRow.getParentSpanId())
+          && !Objects.equals(spanRow.getId(), spanRow.getParentSpanId())) {
+        out.print(", Child of: " + spanRow.getParentSpanId());
+      }
+    }
+    out.println();
+
+    out.println("  action:          " + spanRow.getAction());
+    out.println(
+        "  user ID:         "
+            + (spanRow.getUserId() == null ? "<not specified>" : spanRow.getUserId()));
+    out.println("  user IP:         " + spanRow.getIp());
+    out.println("  Started At:      " + formatTimestamp(spanRow.getStartedAt()));
+    out.println(
+        "  Finished At:     "
+            + formatTimestamp(spanRow.getFinishedAt())
+            + " ("
+            + formatDuration(spanRow.getFinishedAt() - spanRow.getStartedAt())
+            + ")");
+
+    out.println("  node IP / Name:  " + spanRow.getNodeIp() + " / " + spanRow.getNodeName());
+    out.println("  Service:         " + spanRow.getServiceName());
+    out.println("  Service version: " + spanRow.getServiceVersion());
+
+    out.println();
+  }
+
+  private static String formatTimestamp(long timestamp) {
+    return DATE_TIME_W_SECONDS_FORMAT.format(
+        Instant.ofEpochMilli(timestamp).atZone(TZ).toLocalDateTime());
+  }
+
+  /** Formats the given duration in a human readable form, e.g. "1h 2m 3s 456ms". */
+  private static String formatDuration(long durationMillis) {
+    long millis = durationMillis % 1000;
+    long seconds = durationMillis / 1000 % 60;
+    long minutes = durationMillis / 60_000 % 60;
+    long hours = durationMillis / 3_600_000;
+    StringBuilder ret = new StringBuilder();
+    if (hours > 0) {
+      ret.append(hours).append("h ");
+    }
+    if (minutes > 0) {
+      ret.append(minutes).append("m ");
+    }
+    if (seconds > 0) {
+      ret.append(seconds).append("s ");
+    }
+    if (millis > 0) {
+      ret.append(millis).append("ms");
+    }
+    if (ret.isEmpty()) {
+      return "0ms";
+    }
+    return ret.toString().trim();
   }
 
   private List<SpanRow> findThisAndChildSpans(String spanId) {
@@ -525,6 +611,7 @@ public class IndexController {
       String filterByAction,
       boolean showNonRootSpans,
       boolean onlyExceptions,
+      boolean showNoTraceId,
       String filterByLogContains) {
     StringBuilder sb = new StringBuilder();
     if (StringUtils.hasText(fromDateTimeStr)) {
@@ -549,6 +636,9 @@ public class IndexController {
     }
     if (onlyExceptions) {
       sb.append("&only-exceptions=true");
+    }
+    if (showNoTraceId) {
+      sb.append("&show-no-trace-id=true");
     }
     if (StringUtils.hasText(filterByLogContains)) {
       sb.append("&log-contains=")

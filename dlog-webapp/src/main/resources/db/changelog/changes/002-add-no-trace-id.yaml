@@ -1,0 +1,23 @@
+databaseChangeLog:
+  - changeSet:
+      id: 002-add-no-trace-id
+      author: dlog
+      changes:
+        - addColumn:
+            tableName: spans
+            columns:
+              - column:
+                  name: no_trace_id
+                  type: boolean
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: spans
+            indexName: idx_no_trace_id
+            columns:
+              - column:
+                  name: no_trace_id
+              - column:
+                  name: finished_at
+                  descending: true

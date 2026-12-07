@@ -12,6 +12,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.dlog.shared.Actions;
 import org.dlog.shared.dto.ExceptionDescription;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.dto.StackTraceRow;
@@ -526,6 +527,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
         ret.setUserId(dto.getUser());
         ret.setIp(dto.getIp());
         ret.setHasException(isHasException(dto));
+        ret.setNoTraceId(isNoTraceId(dto));
         ret = spanRowService.create(ret);
         spanUpdates.put(ret.getId(), ret);
       } catch (Exception e) {
@@ -535,6 +537,10 @@ public class LogsPersistServiceImpl implements LogsPersistService {
 
     private boolean isHasException(LogEventData dto) {
       return dto.getExceptionsChain() != null && dto.getExceptionsChain().length > 0;
+    }
+
+    private static boolean isNoTraceId(LogEventData dto) {
+      return dto.getAction() != null && dto.getAction().startsWith(Actions.NO_TRACE_ID_PREFIX);
     }
 
     private void refreshSpan(SpanRow row, LogEventData dto) {
@@ -591,6 +597,10 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       }
       if (!to.isHasException() && isHasException(from)) {
         to.setHasException(true);
+        isChanged = true;
+      }
+      if (!to.isNoTraceId() && isNoTraceId(from)) {
+        to.setNoTraceId(true);
         isChanged = true;
       }
       return isChanged;
