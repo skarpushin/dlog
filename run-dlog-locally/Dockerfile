@@ -1,9 +1,17 @@
 FROM amazoncorretto:17.0.17-alpine3.22
 LABEL maintainer="sergey.v.karpushin@gmail.com"
 
+# DLOG_VERSION is stamped by release-to-dockerhub.sh; labels are shown on Docker Hub
+ARG DLOG_VERSION
+LABEL org.opencontainers.image.title="dlog" \
+      org.opencontainers.image.description="DLog - Distributed Logging backend and WebUI" \
+      org.opencontainers.image.version=${DLOG_VERSION} \
+      org.opencontainers.image.source=https://github.com/skarpushin/dlog \
+      org.opencontainers.image.licenses=Apache-2.0
+
 COPY "inputs/*" "/tmp/inputs/"
 
-ARG HOST_UID
+ARG HOST_UID=1000
 
 RUN adduser -u $HOST_UID --disabled-password --gecos "" java && \
     mv /tmp/inputs/* /home/java/ && \

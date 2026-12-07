@@ -187,6 +187,67 @@ docker compose up -d           # start again without rebuilding
 - **`app.jar` inside image is read-only**: by design (`chmod 0500`); log data is
   written to the `log-data` volume.
 
+## Deploying from the Docker Hub image
+
+The DLog WebUI image is published to Docker Hub (`skarpushin/dlog`) - you don't have to build
+it yourself. It contains the backend only; PostgreSQL runs as a separate `postgres` container.
+Point a `docker-compose.yml` at the published image:
+
+```yaml
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      TZ: UTC
+      POSTGRES_DB: dlog
+      POSTGRES_USER: dlog
+      POSTGRES_PASSWORD: pwd1
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dlog -d dlog"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    image: skarpushin/dlog:<version>
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      TZ: UTC
+      SPRING_PROFILES_ACTIVE: db-postgresql,login-database
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/dlog
+      SPRING_DATASOURCE_USERNAME: dlog
+      SPRING_DATASOURCE_PASSWORD: pwd1
+    ports:
+      - "8080:8080"   # Web UI
+      - "4223:4223"   # log ingestion
+    volumes:
+      - log_data:/home/java/log-data   # stored (compressed) logs
+
+volumes:
+  db_data:
+  log_data:
+```
+
+```bash
+docker pull skarpushin/dlog:<version>
+docker compose up -d
+```
+
+Notes:
+
+* pick `<version>` from https://hub.docker.com/r/skarpushin/dlog/tags; `latest` tracks the
+  newest release
+* the database schema (`users`/`authorities`, log index tables) is created by Liquibase on
+  first startup; to log in with `login-database` you then need to seed an admin user the same
+  way `rebuild-and-redeploy.sh` does (`INSERT INTO users ... / authorities ...`), or use the
+  `login-oidc` profile instead (see **DLog Backend and WebUI installation / configuration**)
+* the image runs as a non-root `java` user (uid 1000); log data goes to the `log-data` volume
+* how the image is built and published: see `run-dlog-locally/DEVOPS-DOCKERHUB.md`
+
 # DLog Backend and WebUI installation / configuration
 
 ## Login profile

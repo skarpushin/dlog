@@ -103,3 +103,11 @@ settings.xml example:
 * https://central.sonatype.com/artifact/com.github.skarpushin/dlog-bom shows the BOM
 * From a clean machine: `mvn dependency:get -Dartifact=com.github.skarpushin:dlog-client:<version>`
   resolves
+
+### Web UI docker image
+
+Publishing the DLog WebUI docker image to Docker Hub (`skarpushin/dlog`) is a separate and
+independent release process, documented in `run-dlog-locally/DEVOPS-DOCKERHUB.md` (automated
+by `run-dlog-locally/release-to-dockerhub.sh`). It is deliberately not part of the checklist
+above: a Maven Central release may include only client-side changes that do not affect the
+Web UI, and the docker image may be released without publishing any Maven artifact.
