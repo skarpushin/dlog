@@ -1,5 +1,6 @@
 package org.dlog.webapp.controllers;
 
+import org.dlog.webapp.config.DLogRoles;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
@@ -9,7 +10,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.summerb.security.api.Roles;
 
 @RestController
-@Secured({Roles.ROLE_ADMIN})
+@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
 public class ActionsController {
   private final SpanRowService spanRowService;
   private final LogLinesIoService logLinesIoService;

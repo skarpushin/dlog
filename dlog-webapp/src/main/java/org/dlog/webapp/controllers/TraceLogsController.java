@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.dlog.webapp.config.DLogRoles;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,7 +33,7 @@ import org.summerb.security.api.Roles;
  * is detected with a cheap probe pass before the response body is streamed.
  */
 @Controller
-@Secured({Roles.ROLE_ADMIN})
+@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
 public class TraceLogsController {
   private final Logger log = LoggerFactory.getLogger(getClass());
 

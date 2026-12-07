@@ -95,4 +95,78 @@ class LoginSecurityConfigTest {
         authorities.stream()
             .noneMatch(authority -> authority.getAuthority().equals(Roles.ROLE_ADMIN)));
   }
+
+  @Test
+  void oidcDlogGroupIsMappedToApplicationDlogRoleButNotAdminRole() {
+    OidcUserAuthority oidcAuthority = mock(OidcUserAuthority.class);
+    when(oidcAuthority.getAuthority()).thenReturn("OIDC_USER");
+    when(oidcAuthority.getAttributes()).thenReturn(Map.of("groups", List.of("DLOG")));
+
+    Collection<? extends GrantedAuthority> authorities =
+        new OidcLoginConfig()
+            .oidcAuthoritiesMapper("groups")
+            .mapAuthorities(List.of(oidcAuthority));
+
+    assertTrue(
+        authorities.stream()
+            .anyMatch(authority -> authority.getAuthority().equals(DLogRoles.ROLE_DLOG)));
+    assertTrue(
+        authorities.stream()
+            .noneMatch(authority -> authority.getAuthority().equals(Roles.ROLE_ADMIN)));
+  }
+
+  @Test
+  void oidcRoleDlogGroupIsMappedToApplicationDlogRoleCaseInsensitively() {
+    OidcUserAuthority oidcAuthority = mock(OidcUserAuthority.class);
+    when(oidcAuthority.getAuthority()).thenReturn("OIDC_USER");
+    when(oidcAuthority.getAttributes()).thenReturn(Map.of("groups", List.of("role_dlog")));
+
+    Collection<? extends GrantedAuthority> authorities =
+        new OidcLoginConfig()
+            .oidcAuthoritiesMapper("groups")
+            .mapAuthorities(List.of(oidcAuthority));
+
+    assertTrue(
+        authorities.stream()
+            .anyMatch(authority -> authority.getAuthority().equals(DLogRoles.ROLE_DLOG)));
+  }
+
+  @Test
+  void oidcGroupHoldingBothRolesYieldsBothApplicationRoles() {
+    OidcUserAuthority oidcAuthority = mock(OidcUserAuthority.class);
+    when(oidcAuthority.getAuthority()).thenReturn("OIDC_USER");
+    when(oidcAuthority.getAttributes())
+        .thenReturn(Map.of("groups", List.of("ADMIN", "ROLE_DLOG")));
+
+    Collection<? extends GrantedAuthority> authorities =
+        new OidcLoginConfig()
+            .oidcAuthoritiesMapper("groups")
+            .mapAuthorities(List.of(oidcAuthority));
+
+    assertTrue(
+        authorities.stream()
+            .anyMatch(authority -> authority.getAuthority().equals(Roles.ROLE_ADMIN)));
+    assertTrue(
+        authorities.stream()
+            .anyMatch(authority -> authority.getAuthority().equals(DLogRoles.ROLE_DLOG)));
+  }
+
+  @Test
+  void oidcViewerGroupIsMappedToNeitherApplicationRole() {
+    OidcUserAuthority oidcAuthority = mock(OidcUserAuthority.class);
+    when(oidcAuthority.getAuthority()).thenReturn("OIDC_USER");
+    when(oidcAuthority.getAttributes()).thenReturn(Map.of("groups", List.of("VIEWER")));
+
+    Collection<? extends GrantedAuthority> authorities =
+        new OidcLoginConfig()
+            .oidcAuthoritiesMapper("groups")
+            .mapAuthorities(List.of(oidcAuthority));
+
+    assertTrue(
+        authorities.stream()
+            .noneMatch(authority -> authority.getAuthority().equals(Roles.ROLE_ADMIN)));
+    assertTrue(
+        authorities.stream()
+            .noneMatch(authority -> authority.getAuthority().equals(DLogRoles.ROLE_DLOG)));
+  }
 }

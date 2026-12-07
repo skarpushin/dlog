@@ -122,7 +122,7 @@ class DLogWebUiE2ETest {
         WebDriver driver = createWebDriver(selenium);
         try {
           String traceId = logClientEvent(nettyPort, app.jdbcTemplate());
-          openUiAndLogin(driver, app.port());
+          openUiAndLogin(driver, app.port(), oidc ? "e2e-dlog" : "e2e-admin");
           String page = driver.findElement(By.tagName("body")).getText();
           assertTrue(page.contains("e2e-service"), "The UI should show the client event service");
           assertTrue(page.contains(traceId), "The UI should show the client event trace");
@@ -223,7 +223,7 @@ class DLogWebUiE2ETest {
         page.contains("e2e-service"), "The exceptions page should list the affected service");
   }
 
-  private void openUiAndLogin(WebDriver driver, int appPort) {
+  private void openUiAndLogin(WebDriver driver, int appPort, String username) {
     driver.get("http://" + UI_HOST + ":" + appPort + "/");
     WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(30));
     try {
@@ -246,7 +246,7 @@ class DLogWebUiE2ETest {
       driver.findElement(By.cssSelector("a[href*='/oauth2/authorization/']")).click();
       wait.until(webDriver -> webDriver.findElements(By.name("username")).size() > 0);
     }
-    driver.findElement(By.name("username")).sendKeys("e2e-admin");
+    driver.findElement(By.name("username")).sendKeys(username);
     driver.findElement(By.name("password")).sendKeys(DB_PASSWORD);
     driver.findElement(By.cssSelector("button[type='submit'], input[type='submit']")).click();
     try {

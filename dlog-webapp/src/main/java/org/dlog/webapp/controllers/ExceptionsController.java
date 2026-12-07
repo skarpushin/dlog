@@ -8,6 +8,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.dlog.webapp.config.DLogRoles;
 import org.dlog.webapp.db.ExceptionOccurrenceReportItem;
 import org.dlog.webapp.db.dao.AffectedString;
 import org.dlog.webapp.db.dao.ExceptionCount;
@@ -25,7 +26,7 @@ import org.summerb.security.api.Roles;
 import org.summerb.utils.easycrud.api.dto.Top;
 
 @Controller
-@Secured({Roles.ROLE_ADMIN})
+@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
 public class ExceptionsController {
   private final ExceptionHashRowService exceptionHashRowService;
   private final ExceptionInstanceRowService exceptionInstanceRowService;

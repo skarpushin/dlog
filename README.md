@@ -255,16 +255,21 @@ Notes:
 DLog Web App keeps authorization independent from the authentication provider. Activate exactly one
 of the following Spring profiles when running the application:
 
+The whole WebUI is accessible to users granted either `ROLE_ADMIN` or `ROLE_DLOG`. Prefer the
+dedicated `ROLE_DLOG` when the authentication provider allows granular permissions configuration
+and the wide admin role would be inappropriate.
+
 * `login-database` - Spring Security form login backed by the DLog database. The database upgrade
   creates the standard `users` and `authorities` tables used by `JdbcUserDetailsManager`. Store
   passwords using the delegating password encoder format (for example, `{bcrypt}...`) and grant
-  access by inserting `ROLE_ADMIN` into `authorities`.
+  access by inserting `ROLE_ADMIN` (or the more granular `ROLE_DLOG`) into `authorities`.
 * `login-oidc` - OAuth 2.0/OIDC browser login. Configure a client registration using Spring Boot's
   `spring.security.oauth2.client.registration` and `spring.security.oauth2.client.provider` properties.
   The login callback URL is `/login/oauth2/code/{registrationId}`. Claims named `groups`,
-  `cognito:groups`, or `roles` containing `ADMIN` or `ROLE_ADMIN` are mapped to `ROLE_ADMIN`.
+  `cognito:groups`, or `roles` containing `ADMIN` or `ROLE_ADMIN` are mapped to `ROLE_ADMIN`;
+  claims containing `DLOG` or `ROLE_DLOG` are mapped to `ROLE_DLOG`.
 
-For example, an OIDC deployment can be started with:
+For example, an OIDC deployment backed by Amazon Cognito can be started with:
 
 ```text
 --spring.profiles.active=secrets,login-oidc
@@ -286,11 +291,73 @@ spring:
             scope: openid,profile,email
         provider:
           cognito:
-            issuer-uri: https://cognito-idp.example/your-user-pool
+            issuer-uri: https://cognito-idp.<region>.amazonaws.com/<user-pool-id>
 ```
 
 Do not activate both login profiles. The application fails during security-chain construction if
 more than one login configuration is active.
+
+### Using Amazon Cognito (AWS) as the OIDC provider
+
+An Amazon Cognito user pool can act as the OIDC provider, so that the same people who use the AWS
+Console to access and configure AWS services can also access DLog WebUI - governed by a Cognito
+group rather than the wide admin role:
+
+1. Create (or reuse) a Cognito user pool in the region where you run DLog and add a hosted UI
+   domain to it.
+2. Create a user pool group for DLog users. Members of the `DLOG` group (case-insensitive;
+   `ROLE_DLOG` is accepted too) are granted `ROLE_DLOG` and can use the whole WebUI; the group
+   names `ADMIN` and `ROLE_ADMIN` grant `ROLE_ADMIN` instead. Any other group name grants no DLog
+   role.
+3. Add the people who should get DLog access as users of the pool and make them members of that
+   group. Cognito users are separate from AWS Console identities (IAM or IAM Identity Center
+   users), so grant DLog access to the same people who administer your AWS account; when Console
+   access is managed with AWS IAM Identity Center, it can be federated with the pool so engineers
+   sign in to both with the same credentials - see the next section.
+4. Create a confidential app client with a client secret, the `Authorization code grant` flow and
+   the `openid`, `profile` and `email` scopes. Register the DLog callback URL
+   `https://<dlog-host>/login/oauth2/code/cognito` as an allowed callback URL - the last path
+   segment must match the `cognito` registration id in the YAML above; plain `http://localhost:...`
+   is allowed for local trials.
+
+Then start the application with the `login-oidc` profile and the configuration shown above. The
+user pool issuer URI has the form `https://cognito-idp.<region>.amazonaws.com/<user-pool-id>`.
+Group membership is read from the `cognito:groups` claim which Cognito adds to the ID token; the
+claim names to inspect are configurable with the `dlog.security.oidc.group-claims` property
+(default `groups,cognito:groups,roles`) - add a custom claim name there if your identity provider
+carries group membership in a different claim.
+
+### Using AWS IAM Identity Center as the identity source
+
+AWS IAM Identity Center (formerly AWS SSO) cannot serve as the OIDC provider the same way Cognito
+does: it does not act as an OIDC issuer for custom web applications. Its application federation is
+SAML 2.0 based, and the OAuth 2.0/OIDC endpoints it exposes are intended for AWS-managed clients
+(AWS CLI, SDKs and similar tools), which obtain scoped access tokens to call AWS APIs on behalf of
+a user - not ID tokens for browser sign-in. The supported setup keeps Cognito as the OIDC provider
+configured above and federates IAM Identity Center into the pool as a SAML identity provider, so
+engineers sign in to DLog with the same credentials they use for the AWS access portal:
+
+1. Complete the Cognito-side preparation from the previous section: user pool with a hosted UI
+   domain, the `DLOG` group and a confidential app client with the DLog callback URL.
+2. In IAM Identity Center, add the application: open Applications, the Customer managed tab and
+   choose Add application, "I have an application I want to set up", SAML 2.0. Download the IAM
+   Identity Center SAML metadata file shown on the application configuration page and provide
+   Cognito's service provider values as the application metadata: the ACS URL
+   `https://<domain-prefix>.auth.<region>.amazoncognito.com/saml2/idpresponse` and the
+   application SAML audience `urn:amazon:cognito:sp:<user-pool-id>`.
+3. Assign the users and groups who may use DLog to that application (Assigned users). This
+   assignment is what limits who can sign in: IAM Identity Center application attribute mappings
+   cover user attributes such as `email`, not group names, so group membership cannot be passed
+   to the pool through the assertion.
+4. In the Cognito pool, add an identity provider of type SAML using the downloaded IAM Identity
+   Center metadata, map the SAML `email` attribute to the pool `email` attribute and allow the
+   new provider in the app client (Allowed identity providers).
+
+Users then sign in to DLog through the Cognito hosted UI and are redirected to their IAM Identity
+Center sign-in page. Cognito creates their pool profile at the first sign-in; add that profile to
+the `DLOG` group and the `cognito:groups` claim of the ID token carries it - DLog then grants
+`ROLE_DLOG` (or `ROLE_ADMIN` for the `ADMIN`/`ROLE_ADMIN` group names) without any change to the
+configuration above.
 
 ## Database profile
 

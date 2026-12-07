@@ -1,5 +1,6 @@
 package org.dlog.webapp.config;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
@@ -33,7 +34,7 @@ public class OidcLoginConfig {
       Set<GrantedAuthority> mappedAuthorities = new HashSet<>(authorities);
       for (GrantedAuthority authority : authorities) {
         if (authority instanceof OidcUserAuthority oidcAuthority) {
-          addAdminAuthorityIfPresent(oidcAuthority.getAttributes(), claims, mappedAuthorities);
+          addRolesIfPresent(oidcAuthority.getAttributes(), claims, mappedAuthorities);
         }
       }
       return mappedAuthorities;
@@ -49,18 +50,29 @@ public class OidcLoginConfig {
                     userInfo -> userInfo.userAuthoritiesMapper(authoritiesMapper)));
   }
 
-  private static void addAdminAuthorityIfPresent(
+  private static void addRolesIfPresent(
       Map<String, Object> attributes,
       List<String> groupClaims,
       Set<GrantedAuthority> mappedAuthorities) {
-    boolean isAdmin =
-        groupClaims.stream()
-            .map(attributes::get)
-            .flatMap(value -> asValues(value).stream())
-            .anyMatch(OidcLoginConfig::isAdminRole);
-    if (isAdmin) {
-      mappedAuthorities.add(new SimpleGrantedAuthority(Roles.ROLE_ADMIN));
+    for (GrantedAuthority role : rolesToGrantIfPresent(attributes, groupClaims)) {
+      mappedAuthorities.add(role);
     }
+  }
+
+  private static Collection<GrantedAuthority> rolesToGrantIfPresent(
+      Map<String, Object> attributes, List<String> groupClaims) {
+    List<GrantedAuthority> ret = new ArrayList<>();
+    for (String claim : groupClaims) {
+      for (Object value : asValues(attributes.get(claim))) {
+        if (isAdminRole(value)) {
+          ret.add(new SimpleGrantedAuthority(Roles.ROLE_ADMIN));
+        }
+        if (isDlogRole(value)) {
+          ret.add(new SimpleGrantedAuthority(DLogRoles.ROLE_DLOG));
+        }
+      }
+    }
+    return ret;
   }
 
   private static Collection<?> asValues(Object value) {
@@ -74,9 +86,20 @@ public class OidcLoginConfig {
   }
 
   private static boolean isAdminRole(Object role) {
+    return matchesAnyOf(role, Roles.ROLE_ADMIN, "ADMIN", "ROLE_ADMIN");
+  }
+
+  private static boolean isDlogRole(Object role) {
+    return matchesAnyOf(role, DLogRoles.ROLE_DLOG, "DLOG", "ROLE_DLOG");
+  }
+
+  private static boolean matchesAnyOf(Object role, String... expectedValues) {
     String normalizedRole = String.valueOf(role).trim();
-    return normalizedRole.equalsIgnoreCase(Roles.ROLE_ADMIN)
-        || normalizedRole.equalsIgnoreCase("ADMIN")
-        || normalizedRole.equalsIgnoreCase("ROLE_ADMIN");
+    for (String expectedValue : expectedValues) {
+      if (normalizedRole.equalsIgnoreCase(expectedValue)) {
+        return true;
+      }
+    }
+    return false;
   }
 }

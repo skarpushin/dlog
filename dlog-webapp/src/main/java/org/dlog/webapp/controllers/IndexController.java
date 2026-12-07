@@ -22,6 +22,7 @@ import java.util.stream.Collectors;
 import org.dlog.shared.dto.ExceptionDescription;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.dto.StackTraceRow;
+import org.dlog.webapp.config.DLogRoles;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
@@ -46,7 +47,7 @@ import org.summerb.utils.easycrud.api.dto.PaginatedList;
  * develop som modern UI for it. For now (MVP phase) this seem to be sufficient.
  */
 @Controller
-@Secured({Roles.ROLE_ADMIN})
+@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
 public class IndexController {
   private final Logger log = LoggerFactory.getLogger(getClass());
   public static final ZoneId TZ = ZoneId.of("Europe/Moscow");

@@ -57,6 +57,26 @@
           "temporary": false
         }
       ]
+    },
+    {
+      "username": "e2e-dlog",
+      "enabled": true,
+      "email": "e2e-dlog@example.test",
+      "emailVerified": true,
+      "firstName": "DLog",
+      "lastName": "Dlog",
+      "attributes": {
+        "roles": [
+          "DLOG"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "dlog-e2e-password",
+          "temporary": false
+        }
+      ]
     }
   ]
 }
