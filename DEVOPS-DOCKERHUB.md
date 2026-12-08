@@ -6,7 +6,7 @@ https://hub.docker.com/r/skarpushin/dlog. The image contains the backend
 The image is database-agnostic: no database is part of it - the deployer runs their own
 database container, and both PostgreSQL and MySQL/MariaDB are supported (see
 "Supported databases" below and the "Deploying from the Docker Hub image" section in
-README.md).
+README-server.md).
 
 **This is an independent, manual release process.** It does not have to run together with the
 Maven Central release (see `DEVOPS-maven.md` in the repo root): a Central release may include only
@@ -90,7 +90,7 @@ representative supported database.
      `amazoncorretto:17.0.17-alpine3.22`, non-root `java` user with uid 1000). The build bakes
      `inputs/netty-config.json` into the image at `/home/java/netty-config.json` - the default
      log-ingestion config (ingestion port 4223, demo user `client` / `123`) that deployments
-     override at run time as described in README.md, "Customizing the log ingestion config
+     override at run time as described in README-server.md, "Customizing the log ingestion config
      (netty-config.json)"
    * verify that the config was actually baked in: after the build the script checks for
      `/home/java/netty-config.json` inside the image and fails when it is missing (which would
@@ -119,9 +119,9 @@ representative supported database.
    docker pull skarpushin/dlog:<version>
    ```
 
-   and deploy it with the compose snippet from README.md ("Deploying from the Docker Hub
+   and deploy it with the compose snippet from README-server.md ("Deploying from the Docker Hub
    image"); log in and send logs with the client tool to make sure the pipeline works.
-   The README snippet uses PostgreSQL; verifying the MySQL/MariaDB path is the same
+   The README-server snippet uses PostgreSQL; verifying the MySQL/MariaDB path is the same
    procedure with a `mariadb` (or `mysql`) `db` service and the two database environment
    variables from "Supported databases" above.
 

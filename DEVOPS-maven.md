@@ -7,7 +7,7 @@ namespace `com.github.skarpushin`. Only four artifacts are published:
 * `com.github.skarpushin:dlog-shared`
 * `com.github.skarpushin:dlog-client`
 * `com.github.skarpushin:dlog-bom` - Bill of Materials that manages versions of `dlog-client` and
-  `dlog-shared` for client applications (see README **Client Java Spring Applications**)
+  `dlog-shared` for client applications (see README-client.md, **Client Java Spring Applications**)
 
 `dlog-webapp`, `dlog-e2e`, `dlog-resilience` and the root `dlog` aggregator are excluded from
 publishing (see the `excludeArtifacts` section of the `release` profile in `dlog-parent/pom.xml`).
@@ -107,7 +107,7 @@ settings.xml example:
 ### Web UI docker image
 
 Publishing the DLog WebUI docker image to Docker Hub (`skarpushin/dlog`) is a separate and
-independent release process, documented in `run-dlog-locally/DEVOPS-DOCKERHUB.md` (automated
+independent release process, documented in `DEVOPS-DOCKERHUB.md` in the repo root (automated
 by `run-dlog-locally/release-to-dockerhub.sh`). It is deliberately not part of the checklist
 above: a Maven Central release may include only client-side changes that do not affect the
 Web UI, and the docker image may be released without publishing any Maven artifact.

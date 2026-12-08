@@ -146,7 +146,7 @@ echo "==> Staging $APP_JAR into $SCRIPT_DIR/inputs/"
 cp -f "$APP_JAR" "$SCRIPT_DIR/inputs/app.jar"
 
 # The Dockerfile COPYs everything in inputs/, baking inputs/netty-config.json into the
-# image as the deployer-facing default log-ingestion config (see README.md, "Customizing
+# image as the deployer-facing default log-ingestion config (see README-server.md, "Customizing
 # the log ingestion config (netty-config.json)"). Fail fast here rather than publishing an
 # image without it - with no config file at all the app starts the ingestion server wide
 # open on port 4223 with no users.
@@ -166,7 +166,7 @@ docker build \
   "$SCRIPT_DIR"
 
 # Verify the ingestion config was actually baked in (it is the deployer-facing default that
-# README.md documents runtime overrides for). The image has no ENTRYPOINT, so the arguments
+# README-server.md documents runtime overrides for). The image has no ENTRYPOINT, so the arguments
 # simply override CMD.
 echo "==> Verifying netty-config.json is baked into the image"
 if ! docker run --rm "$IMAGE:$VERSION" ls /home/java/netty-config.json >/dev/null 2>&1; then
@@ -246,7 +246,7 @@ if [ "$SMOKE_TEST" = "1" ]; then
 
   # Prove the documented end-user override works: a config mounted anywhere plus the
   # NETTY_SERVER_CONFIG_FILELOCATION env var (Spring relaxed binding for
-  # netty.server.config.file-location) - see README.md, "Customizing the log ingestion
+  # netty.server.config.file-location) - see README-server.md, "Customizing the log ingestion
   # config (netty-config.json)". Shares the throwaway db (its schema is already applied)
   # and runs on host port SMOKE_WEB_PORT + 1.
   CUSTOM_CFG_DIR="$(mktemp -d)"
@@ -336,8 +336,8 @@ if [ "$PUSH" = "1" ]; then
  Image:        $IMAGE:$VERSION (+ latest)
  Tags page:    https://hub.docker.com/r/$IMAGE/tags
  Verify:       docker pull $IMAGE:$VERSION
- Deploy:       see README.md, "Deploying from the Docker Hub image"
- Runbook:      $SCRIPT_DIR/RELEASE-DOCKERHUB.md
+ Deploy:       see README-server.md, "Deploying from the Docker Hub image"
+ Runbook:      $SCRIPT_DIR/../DEVOPS-DOCKERHUB.md
 ============================================================
 EOF
 else
