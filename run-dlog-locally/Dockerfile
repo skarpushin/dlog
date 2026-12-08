@@ -9,6 +9,11 @@ LABEL org.opencontainers.image.title="dlog" \
       org.opencontainers.image.source=https://github.com/skarpushin/dlog \
       org.opencontainers.image.licenses=Apache-2.0
 
+# Everything in inputs/ is copied into the image, including inputs/netty-config.json,
+# which ends up as /home/java/netty-config.json next to app.jar (WORKDIR). That baked-in
+# file is the deployer-facing default of the log-ingestion server (port 4223, demo user
+# client/123); deployments customize it at run time - see README.md,
+# "Deploying from the Docker Hub image" > "Customizing the log ingestion config".
 COPY "inputs/*" "/tmp/inputs/"
 
 ARG HOST_UID=1000

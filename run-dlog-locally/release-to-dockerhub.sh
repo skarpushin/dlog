@@ -4,7 +4,7 @@
 # This is a standalone, manual release process: it is independent of the Maven
 # Central release (see "DEVOPS-maven.md" in the repo root) and can be run on its own
 # whenever the Web UI needs to be published. The runbook around this script is
-# RELEASE-DOCKERHUB.md next to it.
+# DEVOPS-DOCKERHUB.md in the repo root.
 #
 # Usage:
 #   ./release-to-dockerhub.sh <VERSION> [--skip-maven] [--no-smoke-test] [--no-push]
@@ -21,7 +21,8 @@
 #
 # Environment overrides (optional, may also be placed in .env next to this script):
 #   DLOG_IMAGE        Docker Hub repository to publish to (default: skarpushin/dlog)
-#   SMOKE_WEB_PORT    host port used by the smoke test web app (default: 18080)
+#   SMOKE_WEB_PORT    host port used by the smoke test web app (default: 18080). The
+#                     config-override smoke check uses the next port (SMOKE_WEB_PORT + 1)
 #   SMOKE_DB_PORT     host port used by the smoke test PostgreSQL (default: 19002)
 set -euo pipefail
 
@@ -33,6 +34,8 @@ SMOKE_WEB_PORT="${SMOKE_WEB_PORT:-18080}"
 SMOKE_DB_PORT="${SMOKE_DB_PORT:-19002}"
 SMOKE_PROJECT="dlog-release-smoke"
 SMOKE_APP="$SMOKE_PROJECT-app"
+SMOKE_APP_CUSTOM="$SMOKE_PROJECT-app-custom"
+CUSTOM_CFG_DIR=""
 
 # --- 1. Parse and validate arguments ------------------------------------------
 SKIP_MAVEN=0
@@ -142,6 +145,17 @@ fi
 echo "==> Staging $APP_JAR into $SCRIPT_DIR/inputs/"
 cp -f "$APP_JAR" "$SCRIPT_DIR/inputs/app.jar"
 
+# The Dockerfile COPYs everything in inputs/, baking inputs/netty-config.json into the
+# image as the deployer-facing default log-ingestion config (see README.md, "Customizing
+# the log ingestion config (netty-config.json)"). Fail fast here rather than publishing an
+# image without it - with no config file at all the app starts the ingestion server wide
+# open on port 4223 with no users.
+if [ ! -f "$SCRIPT_DIR/inputs/netty-config.json" ]; then
+  echo "ERROR: $SCRIPT_DIR/inputs/netty-config.json not found - it is baked into the" >&2
+  echo "       image as the default log-ingestion config. Restore it from git." >&2
+  exit 1
+fi
+
 # --- 6. Build the image ----------------------------------------------------------
 echo "==> Building $IMAGE:$VERSION (+ latest), HOST_UID=1000"
 docker build \
@@ -151,10 +165,24 @@ docker build \
   -t "$IMAGE:latest" \
   "$SCRIPT_DIR"
 
+# Verify the ingestion config was actually baked in (it is the deployer-facing default that
+# README.md documents runtime overrides for). The image has no ENTRYPOINT, so the arguments
+# simply override CMD.
+echo "==> Verifying netty-config.json is baked into the image"
+if ! docker run --rm "$IMAGE:$VERSION" ls /home/java/netty-config.json >/dev/null 2>&1; then
+  echo "ERROR: /home/java/netty-config.json is not baked into $IMAGE:$VERSION." >&2
+  echo "       inputs/netty-config.json is missing from the build context." >&2
+  exit 1
+fi
+
 # --- 7. Smoke test the exact image that is about to be pushed --------------------
 cleanup_smoke() {
   docker rm -f "$SMOKE_APP" >/dev/null 2>&1 || true
+  docker rm -f "$SMOKE_APP_CUSTOM" >/dev/null 2>&1 || true
   docker compose -p "$SMOKE_PROJECT" -f "$SCRIPT_DIR/docker-compose.yml" down -v --remove-orphans >/dev/null 2>&1 || true
+  if [ -n "$CUSTOM_CFG_DIR" ]; then
+    rm -rf "$CUSTOM_CFG_DIR"
+  fi
 }
 
 if [ "$SMOKE_TEST" = "1" ]; then
@@ -204,7 +232,81 @@ if [ "$SMOKE_TEST" = "1" ]; then
     echo "       Check the app logs: docker logs $SMOKE_APP" >&2
     exit 1
   fi
+  # The Netty ingestion server starts during Spring context startup, so by the time the
+  # health endpoint responds the listening line is in the logs. Assert that the baked
+  # config is the one actually in use.
+  echo "==> Smoke test: verifying the baked config is in use (ingestion on 4223)"
+  if ! docker logs "$SMOKE_APP" 2>&1 | grep -q ":4223"; then
+    echo "ERROR: smoke test failed - the app did not start the ingestion server on 4223." >&2
+    echo "       The baked /home/java/netty-config.json was probably not picked up." >&2
+    echo "       Check the app logs: docker logs $SMOKE_APP" >&2
+    exit 1
+  fi
   echo "==> Smoke test passed (image reports healthy against a real PostgreSQL)"
+
+  # Prove the documented end-user override works: a config mounted anywhere plus the
+  # NETTY_SERVER_CONFIG_FILELOCATION env var (Spring relaxed binding for
+  # netty.server.config.file-location) - see README.md, "Customizing the log ingestion
+  # config (netty-config.json)". Shares the throwaway db (its schema is already applied)
+  # and runs on host port SMOKE_WEB_PORT + 1.
+  CUSTOM_CFG_DIR="$(mktemp -d)"
+  cat > "$CUSTOM_CFG_DIR/netty-config.json" <<JSON
+{
+  "serverBindingConfig": {
+    "port": 4224
+  },
+  "restrictedToIps": [],
+  "users": [
+    {
+      "name": "smoke",
+      "password": "custom",
+      "restrictedToIps": []
+    }
+  ]
+}
+JSON
+  chmod 644 "$CUSTOM_CFG_DIR/netty-config.json"  # the image runs as the non-root java user
+
+  CUSTOM_WEB_PORT=$((SMOKE_WEB_PORT + 1))
+  echo "==> Smoke test: starting override container (ingestion on 4224 via NETTY_SERVER_CONFIG_FILELOCATION, host port $CUSTOM_WEB_PORT)"
+  docker run -d --name "$SMOKE_APP_CUSTOM" \
+    --network "${SMOKE_PROJECT}_default" \
+    -p "127.0.0.1:$CUSTOM_WEB_PORT:8080" \
+    -e TZ=UTC \
+    -e SPRING_PROFILES_ACTIVE=db-postgresql,login-database \
+    -e SPRING_DATASOURCE_URL="jdbc:postgresql://db:5432/dlog" \
+    -e SPRING_DATASOURCE_USERNAME=dlog \
+    -e SPRING_DATASOURCE_PASSWORD=pwd1 \
+    -e NETTY_SERVER_CONFIG_FILELOCATION=/config/netty-config.json \
+    -v "$CUSTOM_CFG_DIR/netty-config.json:/config/netty-config.json:ro" \
+    "$IMAGE:$VERSION" >/dev/null
+
+  READY=0
+  for _ in $(seq 1 120); do
+    if curl -fsS -o /dev/null "http://127.0.0.1:$CUSTOM_WEB_PORT/actuator/health" 2>/dev/null; then
+      READY=1
+      break
+    fi
+    sleep 1
+  done
+  if [ "$READY" != "1" ]; then
+    echo "ERROR: smoke test failed - override container did not become healthy in time." >&2
+    echo "       Check the app logs: docker logs $SMOKE_APP_CUSTOM" >&2
+    exit 1
+  fi
+  if ! docker logs "$SMOKE_APP_CUSTOM" 2>&1 | grep -q ":4224"; then
+    echo "ERROR: smoke test failed - override container did not listen on 4224." >&2
+    echo "       The NETTY_SERVER_CONFIG_FILELOCATION override did not take effect." >&2
+    echo "       Check the app logs: docker logs $SMOKE_APP_CUSTOM" >&2
+    exit 1
+  fi
+  if docker logs "$SMOKE_APP_CUSTOM" 2>&1 | grep -q ":4223"; then
+    echo "ERROR: smoke test failed - override container also bound the baked 4223" >&2
+    echo "       (e.g. the mounted config was unreadable and the app fell back to defaults)." >&2
+    echo "       Check the app logs: docker logs $SMOKE_APP_CUSTOM" >&2
+    exit 1
+  fi
+  echo "==> Smoke test passed (custom netty-config.json override works)"
 
   cleanup_smoke
   trap - EXIT

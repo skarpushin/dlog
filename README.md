@@ -163,6 +163,11 @@ Set these environment variables (or put them into a `.env` file next to
 | `HOST_DB_PORT` | `9002` | host port for PostgreSQL |
 | `DLOG_DB_PASSWORD` | `pwd1` | PostgreSQL password for user `dlog` |
 
+Note that `inputs/netty-config.json` (the log-ingestion config) is baked into the image at
+build time: to change ingestion settings locally, edit that file and re-run
+`rebuild-and-redeploy.sh`, or mount an alternative config as described in
+**Deploying from the Docker Hub image** below.
+
 ## Lifecycle commands
 
 Run from this folder (`run-dlog-locally`):
@@ -247,6 +252,46 @@ Notes:
   `login-oidc` profile instead (see **DLog Backend and WebUI installation / configuration**)
 * the image runs as a non-root `java` user (uid 1000); log data goes to the `log-data` volume
 * how the image is built and published: see `run-dlog-locally/DEVOPS-DOCKERHUB.md`
+
+### Customizing the log ingestion config (netty-config.json)
+
+The published image ships with a default log-ingestion config baked in at
+`/home/java/netty-config.json`: the ingestion server listens on port `4223` and accepts the
+demo ingestion user `client` / `123` (the same credentials the local stack uses, see
+**Send logs from a client**). Change these before exposing port `4223` - anyone holding the
+baked-in demo credentials can submit logs into your deployment. The file format is described
+in **Ingestion server configuration**.
+
+Two ways to customize it - pick one:
+
+1. **Mount your own file over the baked-in one** (simplest, no environment variables needed):
+
+   ```yaml
+   services:
+     app:
+       # ... everything else as above
+       volumes:
+         - log_data:/home/java/log-data
+         - ./netty-config.json:/home/java/netty-config.json:ro
+   ```
+
+2. **Mount it anywhere and point the application at it** with the
+   `NETTY_SERVER_CONFIG_FILELOCATION` environment variable (Spring Boot relaxed binding for
+   the `netty.server.config.file-location` property):
+
+   ```yaml
+   services:
+     app:
+       # ... everything else as above
+       environment:
+         NETTY_SERVER_CONFIG_FILELOCATION: /config/netty-config.json
+       volumes:
+         - ./netty-config.json:/config/netty-config.json:ro
+   ```
+
+The config file is read once at application startup, so restart the container after changing
+it (`docker compose up -d --force-recreate app`). When the file is missing or malformed the
+startup behavior is described in **Ingestion server configuration**.
 
 # DLog Backend and WebUI installation / configuration
 
@@ -455,8 +500,12 @@ listening on port `4223` with no restrictions and no users, while a malformed fi
 | `users[].name`, `users[].password` | Credentials a client authenticates with |
 | `users[].restrictedToIps` | Optional per-user IP whitelist; empty means any IP |
 
-The local stack ships this file as `run-dlog-locally/inputs/netty-config.json` - see
-**Running DLog locally with Docker**.
+Both the local stack and the published Docker Hub image ship this file baked in at
+`/home/java/netty-config.json` inside the container: the local stack builds it from
+`run-dlog-locally/inputs/netty-config.json` (see **Running DLog locally with Docker**), and
+deployments from the published image override it at run time as described in
+**Deploying from the Docker Hub image** - the baked-in default carries the demo ingestion
+user `client` / `123` and should be replaced before exposing the ingestion port.
 
 ### Limits
 
