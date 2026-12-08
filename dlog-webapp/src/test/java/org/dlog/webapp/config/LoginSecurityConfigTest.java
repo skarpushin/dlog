@@ -135,8 +135,7 @@ class LoginSecurityConfigTest {
   void oidcGroupHoldingBothRolesYieldsBothApplicationRoles() {
     OidcUserAuthority oidcAuthority = mock(OidcUserAuthority.class);
     when(oidcAuthority.getAuthority()).thenReturn("OIDC_USER");
-    when(oidcAuthority.getAttributes())
-        .thenReturn(Map.of("groups", List.of("ADMIN", "ROLE_DLOG")));
+    when(oidcAuthority.getAttributes()).thenReturn(Map.of("groups", List.of("ADMIN", "ROLE_DLOG")));
 
     Collection<? extends GrantedAuthority> authorities =
         new OidcLoginConfig()

@@ -12,6 +12,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Objects;
@@ -36,6 +37,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.summerb.easycrud.query.OrderBy;
 import org.summerb.easycrud.query.Query;
 import org.summerb.easycrud.tools.EasyCrudDtoUtils;
 import org.summerb.security.api.Roles;
@@ -59,10 +61,13 @@ public class IndexController {
 
   private final SpanRowService spanRowService;
   private final LogLinesIoService logLinesIoService;
+  private final OrderBy orderByStartedAt;
 
   public IndexController(SpanRowService spanRowService, LogLinesIoService logLinesIoService) {
     this.spanRowService = spanRowService;
     this.logLinesIoService = logLinesIoService;
+
+    orderByStartedAt = spanRowService.orderBy(SpanRow::getStartedAt).asc();
   }
 
   @GetMapping("/")
@@ -276,7 +281,8 @@ public class IndexController {
     PrintWriter out = new PrintWriterSkipNulls(response.getWriter());
 
     // Headers of all spans of this trace, then the log lines
-    for (SpanRow spanRow : spanRowService.query().eq(SpanRow::getTraceId, traceId).findAll()) {
+    for (SpanRow spanRow :
+        spanRowService.query().eq(SpanRow::getTraceId, traceId).findAll(orderByStartedAt)) {
       outSpanHeader(spanRow, out);
     }
 
@@ -313,6 +319,9 @@ public class IndexController {
       return;
     }
 
+    // Traversal above is depth-first, so sort flat to get headers in chronological order
+    spans.sort(Comparator.comparingLong(SpanRow::getStartedAt));
+
     // Headers of the spans actually being displayed: this span only, or this and all child spans
     for (SpanRow spanRow : spans) {
       if (!recursive && !spanId.equals(spanRow.getId())) {
@@ -341,15 +350,17 @@ public class IndexController {
 
   /** Prints a header describing the given SpanRow before its log lines. */
   private void outSpanHeader(SpanRow spanRow, PrintWriter out) {
-    out.print("Trace ID: " + spanRow.getTraceId());
-    if (!Objects.equals(spanRow.getId(), spanRow.getTraceId())) {
-      out.print(", Span ID: " + spanRow.getId());
+    if (Objects.equals(spanRow.getId(), spanRow.getTraceId())) {
+      out.println("Trace ID: " + spanRow.getTraceId());
+    } else {
       if (StringUtils.hasText(spanRow.getParentSpanId())
-          && !Objects.equals(spanRow.getId(), spanRow.getParentSpanId())) {
-        out.print(", Child of: " + spanRow.getParentSpanId());
+          && Objects.equals(spanRow.getTraceId(), spanRow.getParentSpanId())) {
+        // Child the 1st level child
+        out.println("Child Span ID: " + spanRow.getId());
+      } else {
+        out.println("Span ID: " + spanRow.getId() + ", Child of: " + spanRow.getParentSpanId());
       }
     }
-    out.println();
 
     out.println("  action:          " + spanRow.getAction());
     out.println(
@@ -416,7 +427,7 @@ public class IndexController {
    */
   private List<SpanRow> resolveChildrenUsingParentIdOnly(String spanId) {
     List<SpanRow> directChildren =
-        spanRowService.query().eq(SpanRow::getParentSpanId, spanId).findAll();
+        spanRowService.query().eq(SpanRow::getParentSpanId, spanId).findAll(orderByStartedAt);
     if (directChildren.isEmpty()) {
       return Collections.emptyList();
     }
@@ -433,7 +444,7 @@ public class IndexController {
             .query()
             .eq(SpanRow::getTraceId, traceId)
             .notIn(SpanRow::getId, EasyCrudDtoUtils.enumerateIds(directChildren))
-            .findAll();
+            .findAll(orderByStartedAt);
     if (all.isEmpty()) {
       return directChildren;
     }
@@ -455,7 +466,7 @@ public class IndexController {
             .query()
             .eq(SpanRow::getTraceId, spanRow.getTraceId())
             .ne(SpanRow::getId, spanRow.getId())
-            .findAll();
+            .findAll(orderByStartedAt);
 
     if (all.isEmpty()) {
       return ret;

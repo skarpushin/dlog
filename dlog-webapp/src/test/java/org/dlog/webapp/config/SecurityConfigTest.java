@@ -31,8 +31,8 @@ import org.springframework.web.servlet.handler.HandlerMappingIntrospector;
 import org.summerb.security.api.Roles;
 
 /**
- * Verifies the real {@link SecurityConfig} filter chain: both {@code ROLE_ADMIN} and
- * {@code ROLE_DLOG} are allowed to access the WebUI, while regular users and anonymous requests are
+ * Verifies the real {@link SecurityConfig} filter chain: both {@code ROLE_ADMIN} and {@code
+ * ROLE_DLOG} are allowed to access the WebUI, while regular users and anonymous requests are
  * rejected. Probe controller stands in for the actuator endpoints which are not registered in this
  * minimal context, but their paths are guarded by the same {@code requestMatchers} rules.
  */
@@ -47,7 +47,8 @@ class SecurityConfigTest {
   @BeforeAll
   static void setUpContext() {
     applicationContext.setServletContext(new MockServletContext());
-    applicationContext.register(SecurityConfig.class, ProbeController.class, TestWebMvcConfig.class);
+    applicationContext.register(
+        SecurityConfig.class, ProbeController.class, TestWebMvcConfig.class);
     applicationContext.refresh();
   }
 

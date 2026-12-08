@@ -187,53 +187,62 @@ class IndexControllerIntegrationTest {
       IndexController controller = ctx.getBean(IndexController.class);
       cleanLogDataTables(jdbcTemplate(ctx));
 
+      // Canonical client shape: root span id == trace id, its child references the trace id and
+      // the grandchild references the child span id. Monotonic event times keep startedAt order.
       String traceId = "th" + dbCode + "1";
-      String rootSpan = "rh" + dbCode + "1";
       String childSpan = "ch" + dbCode + "1";
-      LogEventData root = event(traceId, rootSpan, "parent action", "root message");
+      String grandchildSpan = "gc" + dbCode + "1";
+      LogEventData root = event(traceId, traceId, "parent action", "root message");
       LogEventData child = event(traceId, childSpan, "child action", "child message");
-      child.setParentSpanId(rootSpan);
+      child.setParentSpanId(traceId);
+      LogEventData grandchild =
+          event(traceId, grandchildSpan, "grandchild action", "grandchild message");
+      grandchild.setParentSpanId(childSpan);
       persister.persist(root);
       persister.persist(child);
+      persister.persist(grandchild);
 
       // Trace view: headers of all spans of the trace, each listing all SpanRow fields.
       // Log lines are only readable after the deferred close of the trace stream, so poll.
       String traceView = renderWhenReady(controller, "/trace/" + traceId, "child message", null);
       assertTrue(traceView.contains("Trace ID: " + traceId));
-      assertTrue(traceView.contains("Span ID: " + rootSpan));
-      assertTrue(traceView.contains("Span ID: " + childSpan));
-      assertTrue(traceView.contains("Child of: " + rootSpan));
-      assertHeaderFields(traceView, traceId, rootSpan);
+      assertTrue(traceView.contains("Child Span ID: " + childSpan));
+      assertTrue(traceView.contains("Span ID: " + grandchildSpan + ", Child of: " + childSpan));
+      assertHeaderFields(traceView);
       assertTrue(traceView.contains("action:          parent action"));
       assertTrue(traceView.contains("action:          child action"));
+      assertTrue(traceView.contains("action:          grandchild action"));
       assertTrue(traceView.contains("user ID:         <not specified>"));
       assertTrue(traceView.contains("root message"), "log lines must follow the headers");
       assertTrue(traceView.contains("child message"));
+      assertTrue(traceView.contains("grandchild message"));
 
       // Span view (non-recursive): header of this span only
-      String spanView = renderWhenReady(controller, "/span/" + rootSpan, "root message", "false");
-      assertTrue(spanView.contains("Span ID: " + rootSpan));
-      assertFalse(spanView.contains("Span ID: " + childSpan), "child header must not be rendered");
+      String spanView = renderWhenReady(controller, "/span/" + traceId, "root message", "false");
+      assertTrue(spanView.contains("Trace ID: " + traceId));
+      assertFalse(spanView.contains("Child Span ID: "), "child header must not be rendered");
       assertFalse(spanView.contains("Child of: "), "root span has no parent span");
-      assertHeaderFields(spanView, traceId, rootSpan);
+      assertHeaderFields(spanView);
       assertTrue(spanView.contains("root message"));
       assertFalse(spanView.contains("child message"), "child lines must not be rendered");
+      assertFalse(
+          spanView.contains("grandchild message"), "grandchild lines must not be rendered");
 
       // Span view (recursive): headers of this and child spans
       String spanRecursiveView =
-          renderWhenReady(controller, "/span/" + rootSpan, "child message", "true");
-      assertTrue(spanRecursiveView.contains("Span ID: " + rootSpan));
-      assertTrue(spanRecursiveView.contains("Span ID: " + childSpan));
-      assertTrue(spanRecursiveView.contains("Child of: " + rootSpan));
-      assertHeaderFields(spanRecursiveView, traceId, rootSpan);
+          renderWhenReady(controller, "/span/" + traceId, "grandchild message", "true");
+      assertTrue(spanRecursiveView.contains("Trace ID: " + traceId));
+      assertTrue(spanRecursiveView.contains("Child Span ID: " + childSpan));
+      assertTrue(
+          spanRecursiveView.contains("Span ID: " + grandchildSpan + ", Child of: " + childSpan));
+      assertHeaderFields(spanRecursiveView);
       assertTrue(spanRecursiveView.contains("root message"));
       assertTrue(spanRecursiveView.contains("child message"));
+      assertTrue(spanRecursiveView.contains("grandchild message"));
     }
   }
 
-  private static void assertHeaderFields(String view, String traceId, String spanId) {
-    assertTrue(view.contains("Trace ID: " + traceId));
-    assertTrue(view.contains("Span ID: " + spanId));
+  private static void assertHeaderFields(String view) {
     assertTrue(view.contains("action:          "));
     assertTrue(view.contains("user ID:         "));
     assertTrue(view.contains("user IP:         "));
