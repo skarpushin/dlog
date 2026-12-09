@@ -137,9 +137,10 @@ representative supported database.
   version - never overwrite a published one.
 * **Version mismatch with the poms**: flip the versions in the pom files first (see the
   checklist above).
-* **Smoke test timeout**: check the app container logs while the smoke test resources are
-  still up (`docker logs dlog-release-smoke-app`). Most often it is a database connection
-  problem or busy ports - change ports via `SMOKE_WEB_PORT` / `SMOKE_DB_PORT`.
+* **Smoke test failure**: the script prints the last log lines of the failing container
+  itself (the throwaway smoke containers are removed when it exits). Most often it is a
+  database connection problem or busy ports - change ports via `SMOKE_WEB_PORT` /
+  `SMOKE_DB_PORT`.
 * **Stale jar**: if `app.jar` does not contain the PostgreSQL driver, the build was stale -
   run the script without `--skip-maven`.
 * **"Already published" pre-check missed an existing tag**: the check is best effort; if

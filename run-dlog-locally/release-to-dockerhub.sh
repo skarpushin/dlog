@@ -135,7 +135,11 @@ if [ ! -f "$APP_JAR" ]; then
   echo "ERROR: $APP_JAR not found. Run the script without --skip-maven" >&2
   exit 1
 fi
-if ! unzip -l "$APP_JAR" 2>/dev/null | grep -q "postgresql"; then
+# Searched off a captured listing, not through a pipe: under `set -o pipefail` the early exit
+# of `grep -q` kills the still-writing producer with SIGPIPE and the pipeline reports 141
+# although the check passed. The same applies to the `docker logs` checks of the smoke test.
+APP_JAR_LISTING="$(unzip -l "$APP_JAR" 2>/dev/null || true)"
+if ! grep -q "postgresql" <<<"$APP_JAR_LISTING"; then
   echo "ERROR: $APP_JAR does not contain the PostgreSQL driver." >&2
   echo "       It is probably stale - run the script without --skip-maven" >&2
   exit 1
@@ -185,6 +189,28 @@ cleanup_smoke() {
   fi
 }
 
+# Never pipe `docker logs` into `grep -q` under `set -o pipefail`: grep exits on the first
+# match and kills the still-writing `docker logs` with SIGPIPE, so the pipeline reports 141
+# although the line was found (it did so intermittently for the 4224 check). Capture the
+# logs first and search the captured text.
+container_logs() {
+  docker logs "$1" 2>&1 || true
+}
+
+# The smoke containers are removed on exit, so a failed check prints the log tail itself -
+# a "docker logs <name>" hint would be of no use afterwards. Extra arguments are hint lines.
+fail_smoke() {
+  local container="$1" message="$2"
+  shift 2
+  echo "ERROR: smoke test failed - $message" >&2
+  for hint in "$@"; do
+    echo "       $hint" >&2
+  done
+  echo "       Last log lines of $container (the smoke containers are removed on exit):" >&2
+  docker logs --tail 40 "$container" 2>&1 | sed 's/^/         | /' >&2 || true
+  exit 1
+}
+
 if [ "$SMOKE_TEST" = "1" ]; then
   trap cleanup_smoke EXIT
 
@@ -228,19 +254,16 @@ if [ "$SMOKE_TEST" = "1" ]; then
     sleep 1
   done
   if [ "$READY" != "1" ]; then
-    echo "ERROR: smoke test failed - $IMAGE:$VERSION did not become healthy in time." >&2
-    echo "       Check the app logs: docker logs $SMOKE_APP" >&2
-    exit 1
+    fail_smoke "$SMOKE_APP" "$IMAGE:$VERSION did not become healthy in time."
   fi
   # The Netty ingestion server starts during Spring context startup, so by the time the
   # health endpoint responds the listening line is in the logs. Assert that the baked
   # config is the one actually in use.
   echo "==> Smoke test: verifying the baked config is in use (ingestion on 4223)"
-  if ! docker logs "$SMOKE_APP" 2>&1 | grep -q ":4223"; then
-    echo "ERROR: smoke test failed - the app did not start the ingestion server on 4223." >&2
-    echo "       The baked /home/java/netty-config.json was probably not picked up." >&2
-    echo "       Check the app logs: docker logs $SMOKE_APP" >&2
-    exit 1
+  APP_LOGS="$(container_logs "$SMOKE_APP")"
+  if ! grep -q ":4223" <<<"$APP_LOGS"; then
+    fail_smoke "$SMOKE_APP" "the app did not start the ingestion server on 4223." \
+      "The baked /home/java/netty-config.json was probably not picked up."
   fi
   echo "==> Smoke test passed (image reports healthy against a real PostgreSQL)"
 
@@ -290,21 +313,16 @@ JSON
     sleep 1
   done
   if [ "$READY" != "1" ]; then
-    echo "ERROR: smoke test failed - override container did not become healthy in time." >&2
-    echo "       Check the app logs: docker logs $SMOKE_APP_CUSTOM" >&2
-    exit 1
+    fail_smoke "$SMOKE_APP_CUSTOM" "override container did not become healthy in time."
   fi
-  if ! docker logs "$SMOKE_APP_CUSTOM" 2>&1 | grep -q ":4224"; then
-    echo "ERROR: smoke test failed - override container did not listen on 4224." >&2
-    echo "       The NETTY_SERVER_CONFIG_FILELOCATION override did not take effect." >&2
-    echo "       Check the app logs: docker logs $SMOKE_APP_CUSTOM" >&2
-    exit 1
+  CUSTOM_LOGS="$(container_logs "$SMOKE_APP_CUSTOM")"
+  if ! grep -q ":4224" <<<"$CUSTOM_LOGS"; then
+    fail_smoke "$SMOKE_APP_CUSTOM" "override container did not listen on 4224." \
+      "The NETTY_SERVER_CONFIG_FILELOCATION override did not take effect."
   fi
-  if docker logs "$SMOKE_APP_CUSTOM" 2>&1 | grep -q ":4223"; then
-    echo "ERROR: smoke test failed - override container also bound the baked 4223" >&2
-    echo "       (e.g. the mounted config was unreadable and the app fell back to defaults)." >&2
-    echo "       Check the app logs: docker logs $SMOKE_APP_CUSTOM" >&2
-    exit 1
+  if grep -q ":4223" <<<"$CUSTOM_LOGS"; then
+    fail_smoke "$SMOKE_APP_CUSTOM" "override container also bound the baked 4223" \
+      "(e.g. the mounted config was unreadable and the app fell back to defaults)."
   fi
   echo "==> Smoke test passed (custom netty-config.json override works)"
 
