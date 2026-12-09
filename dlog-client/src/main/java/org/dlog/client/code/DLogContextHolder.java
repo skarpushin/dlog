@@ -7,6 +7,7 @@ import javax.annotation.Nullable;
 import org.dlog.client.code.api.DLogContextHolderStrategy;
 import org.dlog.client.code.api.LogSpan;
 import org.dlog.client.code.dto.DLogContext;
+import org.dlog.client.code.dto.DLogInputParameters;
 import org.dlog.client.code.impl.DLogContextFactoryImpl;
 import org.dlog.client.code.impl.DLogContextHolderStrategyThreadLocalImpl;
 import org.dlog.client.code.impl.TraceIdGeneratorAlphaNumericImpl;
@@ -125,6 +126,47 @@ public class DLogContextHolder {
   @Nonnull
   public static LogSpan nestedSpan(LogSpan parentSpan) {
     return getStrategy().nestedSpan(parentSpan);
+  }
+
+  /**
+   * Opens a nested span based only on traceId and parentSpanId (e.g. received from HTTP headers of
+   * an incoming request or from a message/event envelope). The ID of the new span is generated
+   * automatically, so the created span becomes a child of the (possibly remote) span with given
+   * parentSpanId, still belonging to the same trace with given traceId.
+   *
+   * @return a new span that is child to provided parentSpanId within provided traceId. You must
+   *     close this span once you've done. Best use it together with try-with-resources
+   * @throws IllegalArgumentException in case argument is invalid
+   */
+  @Nonnull
+  public static LogSpan nestedSpan(String traceId, String parentSpanId) {
+    Preconditions.checkNotNull(traceId, "traceId required");
+    Preconditions.checkNotNull(parentSpanId, "parentSpanId required");
+
+    DLogInputParameters inputParameters = new DLogInputParameters();
+    inputParameters.setTraceId(traceId);
+    inputParameters.setParentSpanId(parentSpanId);
+
+    DLogContextHolderStrategy currentStrategy = getStrategy();
+    DLogContext context = currentStrategy.getdLogContextFactory().createNested(inputParameters);
+    return currentStrategy.spanFromContext(context);
+  }
+
+  /**
+   * Opens a nested span based only on traceId and parentSpanId (e.g. received from HTTP headers of
+   * an incoming request or from a message/event envelope). The ID of the new span is generated
+   * automatically, so the created span becomes a child of the (possibly remote) span with given
+   * parentSpanId, still belonging to the same trace with given traceId.
+   *
+   * @return a new span that is child to provided parentSpanId within provided traceId. You must
+   *     close this span once you've done. Best use it together with try-with-resources
+   * @throws IllegalArgumentException in case argument is invalid
+   */
+  @Nonnull
+  public static LogSpan nestedSpan(String traceId, String parentSpanId, String actionName) {
+    LogSpan ret = nestedSpan(traceId, parentSpanId);
+    ret.setAction(actionName);
+    return ret;
   }
 
   /**

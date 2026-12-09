@@ -428,6 +428,16 @@ try(LogSpan ignored = DLogContextHolder.newSpan("custom action name")){
 // !!! WARNING !!! Span will be closed as soon as execution leaves `try` block, `catch` is NOT covered by the same span
 ```
 
+When you receive correlation data from outside (e.g. `X-DLog-TraceID` / `X-DLog-ParentSpanID` headers of an incoming
+request, or an event/message envelope), you can continue that trace by opening a nested span based only on the
+received `traceId` and `parentSpanId`. The ID of the new span is generated automatically:
+
+```java
+try(LogSpan ignored = DLogContextHolder.nestedSpan(receivedTraceId, receivedParentSpanId, "custom action name")){
+        // ... your code goes here
+        }
+```
+
 ## Auto-creation of LogSpan for @Scheduled methods
 
 If your application uses `@EnableScheduling`, make sure to wrap executions to automatically create LogSpans.

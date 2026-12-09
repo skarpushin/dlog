@@ -225,8 +225,7 @@ class IndexControllerIntegrationTest {
       assertHeaderFields(spanView);
       assertTrue(spanView.contains("root message"));
       assertFalse(spanView.contains("child message"), "child lines must not be rendered");
-      assertFalse(
-          spanView.contains("grandchild message"), "grandchild lines must not be rendered");
+      assertFalse(spanView.contains("grandchild message"), "grandchild lines must not be rendered");
 
       // Span view (recursive): headers of this and child spans
       String spanRecursiveView =
