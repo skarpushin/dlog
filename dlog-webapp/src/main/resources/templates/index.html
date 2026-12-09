@@ -78,6 +78,82 @@
             font-weight: bolder;
         }
 
+        #filter-help {
+            align-self: center;
+            margin: 5px 10px;
+            height: 26px;
+            padding: 2px 11px;
+            border: none;
+            border-radius: 50%;
+            color: #F2E9E4;
+            background-color: #4A4E69;
+            font-weight: bold;
+            font-size: 1em;
+            cursor: pointer;
+        }
+
+        #filter-help-overlay {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            z-index: 1000;
+            background-color: rgba(34, 34, 59, 0.6);
+        }
+
+        #filter-help-overlay.open {
+            display: block;
+        }
+
+        .help-dialog {
+            position: relative;
+            max-width: 680px;
+            max-height: calc(100% - 120px);
+            margin: 60px auto;
+            padding: 14px 22px 20px;
+            overflow-y: auto;
+            border-radius: 6px;
+            background-color: #F2E9E4;
+            color: #22223B;
+            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+            font-size: 0.95em;
+        }
+
+        .help-dialog h2 {
+            margin: 0 0 8px;
+            font-size: 1.25em;
+        }
+
+        .help-dialog dt {
+            margin-top: 10px;
+            font-weight: bold;
+        }
+
+        .help-dialog dd {
+            margin: 2px 0 0;
+        }
+
+        .help-dialog code {
+            padding: 1px 4px;
+            border-radius: 3px;
+            background-color: #E0E5DF;
+        }
+
+        .help-dialog .help-close {
+            position: absolute;
+            top: 6px;
+            right: 8px;
+            padding: 2px 6px;
+            border: none;
+            background: none;
+            color: #4A4E69;
+            font-size: 1.4em;
+            line-height: 1;
+            cursor: pointer;
+        }
+
     </style>
 </head>
 <body>
@@ -93,6 +169,9 @@
 
 <div id="filter">
     <form action="#" th:action="@{/}" method="get">
+        <button type="button" id="filter-help" aria-haspopup="dialog"
+                title="What do these filters mean?">?</button>
+
         <label for="from-datetime">From:</label>
         <input class="chars_16" type="text" th:value="${fromDateTime}" id="from-datetime" name="from-datetime">
 
@@ -125,6 +204,52 @@
 
         <input type="submit" value="Apply Filter">
     </form>
+</div>
+
+<div id="filter-help-overlay" role="dialog" aria-modal="true" aria-labelledby="filter-help-title">
+    <div class="help-dialog">
+        <button type="button" class="help-close" aria-label="Close help">&times;</button>
+        <h2 id="filter-help-title">Filter fields reference</h2>
+        <p>All filters are combined (AND): a span is listed only when it matches every active
+            filter. Results are ordered by finish time, newest first.</p>
+        <dl>
+            <dt>From / Till</dt>
+            <dd>Date and time in format <code>yyyy-MM-dd HH:mm</code>, for example
+                <code>2024-01-31 23:59</code>. Interpreted in the same timezone as displayed
+                timestamps. Selects spans whose finish time falls in the given
+                range, inclusive on both ends. A value in any other format is rejected.</dd>
+
+            <dt>User</dt>
+            <dd>Exact match of user id or client IP (not a substring). Enter <code>*</code> to see
+                all spans that have any user.</dd>
+
+            <dt>Service</dt>
+            <dd>Exact match of the service name.</dd>
+
+            <dt>Action</dt>
+            <dd>Matches actions containing the entered text (substring match).</dd>
+
+            <dt>Show spans</dt>
+            <dd>Unchecked - only root spans are listed, one row per trace. Checked - child spans
+                are included in the results as well.</dd>
+
+            <dt>Show no traceId</dt>
+            <dd>Unchecked - spans without trace id are hidden. Checked - such spans are shown.</dd>
+
+            <dt>Exceptions only</dt>
+            <dd>Checked - only spans that recorded an exception are listed.</dd>
+
+            <dt>Log contains</dt>
+            <dd>Case-insensitive search inside trace log content: log messages, exception classes
+                and messages, stack traces. A span matches when any event of its trace contains
+                the text. At least 4 characters are required, otherwise the filter is ignored.
+                Slower than the other filters and disables pagination while active.<br />
+                When adding such filter, make sure to add as many filters as possible (service, action, user, etc..)
+                because there is no full-text index, search is done via reading all logs and performing sub-string search so it is
+                better to narrow scope as much as possible before running such search.
+            </dd>
+        </dl>
+    </div>
 </div>
 
 <div class="totals">
@@ -213,5 +338,30 @@
     </span>
 </div>
 
+<script>
+    (function () {
+        const overlay = document.getElementById('filter-help-overlay');
+        function toggleHelp(show) {
+            overlay.classList.toggle('open', show);
+        }
+        document.getElementById('filter-help').addEventListener('click', function () {
+            toggleHelp(true);
+        });
+        overlay.querySelector('.help-close').addEventListener('click', function () {
+            toggleHelp(false);
+        });
+        // click on the backdrop outside the dialog closes the popup
+        overlay.addEventListener('click', function (event) {
+            if (event.target === overlay) {
+                toggleHelp(false);
+            }
+        });
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') {
+                toggleHelp(false);
+            }
+        });
+    })();
+</script>
 </body>
 </html>
