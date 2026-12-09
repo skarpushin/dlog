@@ -25,7 +25,7 @@ public class TraceIdGeneratorAlphaNumericImpl implements TraceIdGenerator {
   @Override
   public String generate() {
     StringBuilder ret = new StringBuilder();
-    while (ret.length() < 8) {
+    while (ret.length() < length) {
       int next = random.nextInt(alphabet.length());
       ret.append(alphabet.charAt(next));
     }
