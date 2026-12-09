@@ -8,8 +8,10 @@ import org.dlog.webapp.db.dao.ExceptionInstanceRowService;
 import org.dlog.webapp.db.dao.SpanRowDao;
 import org.dlog.webapp.db.dao.SpanRowDaoImpl;
 import org.dlog.webapp.db.dao.SpanRowParameterSourceBuilder;
+import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.LogsPersistService;
+import org.dlog.webapp.logs_persister.impl.ExceptionHashCalculatorImpl;
 import org.dlog.webapp.logs_persister.impl.LogLinesIoServiceFileBasedImpl;
 import org.dlog.webapp.logs_persister.impl.LogsPersistServiceImpl;
 import org.dlog.webapp.metrics.IndexDbSizeProvider;
@@ -82,6 +84,11 @@ public class ServicesConfig {
   }
 
   @Bean
+  ExceptionHashCalculator exceptionHashCalculator() {
+    return new ExceptionHashCalculatorImpl();
+  }
+
+  @Bean
   LogsPersistService logsPersistService(
       SpanRowService spanRowService,
       LogLinesIoService logLinesIoService,
@@ -89,6 +96,7 @@ public class ServicesConfig {
       ExceptionHashRowService exceptionHashRowService,
       ExceptionInstanceRowService exceptionInstanceRowService,
       LogEventsRateCounter logEventsRateCounter,
+      ExceptionHashCalculator exceptionHashCalculator,
       @Value("${logs-persist.shards:4}") int persistShards) {
     return new LogsPersistServiceImpl(
         spanRowService,
@@ -97,6 +105,7 @@ public class ServicesConfig {
         exceptionHashRowService,
         exceptionInstanceRowService,
         logEventsRateCounter,
+        exceptionHashCalculator,
         persistShards);
   }
 

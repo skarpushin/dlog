@@ -33,6 +33,7 @@ import org.dlog.webapp.db.dao.SpanRowDao;
 import org.dlog.webapp.db.dao.SpanRowDaoImpl;
 import org.dlog.webapp.db.dao.SpanRowParameterSourceBuilder;
 import org.dlog.webapp.db.rows.ExceptionHashRow;
+import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
@@ -363,13 +364,19 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
     }
 
     @Bean
+    ExceptionHashCalculator exceptionHashCalculator() {
+      return new ExceptionHashCalculatorImpl();
+    }
+
+    @Bean
     LogsPersistService logsPersistService(
         SpanRowService spanRowService,
         LogLinesIoService logLinesIoService,
         SpanRowDao spanRowDao,
         ExceptionHashRowService exceptionHashRowService,
         ExceptionInstanceRowService exceptionInstanceRowService,
-        LogEventsRateCounter logEventsRateCounter) {
+        LogEventsRateCounter logEventsRateCounter,
+        ExceptionHashCalculator exceptionHashCalculator) {
       return new LogsPersistServiceImpl(
           spanRowService,
           logLinesIoService,
@@ -377,6 +384,7 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
           exceptionHashRowService,
           exceptionInstanceRowService,
           logEventsRateCounter,
+          exceptionHashCalculator,
           2);
     }
   }
@@ -497,13 +505,14 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
   }
 
   /**
-   * Mirrors production hash calculation (SHA-256 hex over exception class + stack frames, without
-   * messages) so tests can assert on the exact hash value.
+   * Mirrors production hash calculation (SHA-256 hex over normalized exception class + normalized
+   * stack frames, without messages) so tests can assert on the exact hash value.
    */
   private static String expectedHash(String exceptionClass) throws Exception {
-    StringBuilder src = new StringBuilder(exceptionClass);
+    StringBuilder src =
+        new StringBuilder(ExceptionHashCalculatorImpl.stripDynamicNameFragments(exceptionClass));
     for (StackTraceRow frame : stackFrames()) {
-      src.append(frame);
+      src.append(ExceptionHashCalculatorImpl.stripDynamicNameFragments(frame.toString()));
     }
     MessageDigest md = MessageDigest.getInstance("SHA-256");
     byte[] digest = md.digest(src.toString().getBytes(StandardCharsets.UTF_8));

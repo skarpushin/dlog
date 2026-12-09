@@ -3,9 +3,6 @@ package org.dlog.webapp.logs_persister.impl;
 import com.google.common.base.Preconditions;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -23,6 +20,7 @@ import org.dlog.webapp.db.dao.SpanRowDao;
 import org.dlog.webapp.db.rows.ExceptionHashRow;
 import org.dlog.webapp.db.rows.ExceptionInstanceRow;
 import org.dlog.webapp.db.rows.SpanRow;
+import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
@@ -63,6 +61,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
   private final ExceptionHashRowService exceptionHashRowService;
   private final ExceptionInstanceRowService exceptionInstanceRowService;
   private final LogEventsRateCounter logEventsRateCounter;
+  private final ExceptionHashCalculator exceptionHashCalculator;
   private final Shard[] shards;
 
   /**
@@ -100,6 +99,26 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       ExceptionInstanceRowService exceptionInstanceRowService,
       LogEventsRateCounter logEventsRateCounter,
       int shards) {
+    this(
+        spanRowService,
+        logLinesIoService,
+        spanRowDao,
+        exceptionHashRowService,
+        exceptionInstanceRowService,
+        logEventsRateCounter,
+        new ExceptionHashCalculatorImpl(),
+        shards);
+  }
+
+  public LogsPersistServiceImpl(
+      SpanRowService spanRowService,
+      LogLinesIoService logLinesIoService,
+      SpanRowDao spanRowDao,
+      ExceptionHashRowService exceptionHashRowService,
+      ExceptionInstanceRowService exceptionInstanceRowService,
+      LogEventsRateCounter logEventsRateCounter,
+      ExceptionHashCalculator exceptionHashCalculator,
+      int shards) {
     Preconditions.checkArgument(shards >= 1, "shards must be >= 1");
     this.spanRowService = spanRowService;
     this.logLinesIoService = logLinesIoService;
@@ -107,6 +126,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     this.exceptionHashRowService = exceptionHashRowService;
     this.exceptionInstanceRowService = exceptionInstanceRowService;
     this.logEventsRateCounter = logEventsRateCounter;
+    this.exceptionHashCalculator = exceptionHashCalculator;
 
     this.shards = new Shard[shards];
     for (int i = 0; i < shards; i++) {
@@ -420,8 +440,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       }
 
       try {
-        // Build hash source WITHOUT messages: exception classes + stack trace rows
-        StringBuilder hashSrc = new StringBuilder();
+        // Examples use the raw, as-seen names so they stay human-readable
         StringBuilder stackTraceExample = new StringBuilder();
         StringBuilder messageChainExample = new StringBuilder();
 
@@ -431,20 +450,6 @@ public class LogsPersistServiceImpl implements LogsPersistService {
           }
           String exClass = ex.getExceptionClass();
           String exMsg = ex.getMessage();
-
-          // For hash (no messages)
-          if (exClass != null) {
-            hashSrc.append(exClass);
-          } else {
-            hashSrc.append("<null>");
-          }
-          if (ex.getStackTrace() != null) {
-            for (StackTraceRow row : ex.getStackTrace()) {
-              if (row != null) {
-                hashSrc.append(row);
-              }
-            }
-          }
 
           // For examples (with messages)
           if (exClass != null || exMsg != null) {
@@ -476,7 +481,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
         }
 
         ExceptionHashRow ret = new ExceptionHashRow();
-        ret.setExceptionHash(calculateHash(hashSrc));
+        ret.setExceptionHash(exceptionHashCalculator.calculateExceptionHash(exceptionsChain));
         ret.setStackTraceExample(stackTraceExample.toString());
         ret.setMessageChainExample(messageChainExample.toString());
         ret.setLastSeenAt(event.getTimeStamp());
@@ -496,19 +501,6 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       } else {
         return ex.getExceptionClass().substring(lastDot + 1);
       }
-    }
-
-    private static String calculateHash(StringBuilder hashSrc) throws NoSuchAlgorithmException {
-      // Compute SHA-256 hash hex
-      MessageDigest md = MessageDigest.getInstance("SHA-256");
-      byte[] digest = md.digest(hashSrc.toString().getBytes(StandardCharsets.UTF_8));
-      StringBuilder hex = new StringBuilder(digest.length * 2);
-      for (byte b : digest) {
-        String h = Integer.toHexString(b & 0xFF);
-        if (h.length() == 1) hex.append('0');
-        hex.append(h);
-      }
-      return hex.toString();
     }
 
     private void createNewSpan(LogEventData dto) {
