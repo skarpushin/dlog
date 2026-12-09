@@ -28,12 +28,14 @@ import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.utils.PrintWriterSkipNulls;
+import org.dlog.webapp.utils.TimeZones;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.access.annotation.Secured;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.util.StringUtils;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -52,7 +54,6 @@ import org.summerb.utils.easycrud.api.dto.PaginatedList;
 @Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
 public class IndexController {
   private final Logger log = LoggerFactory.getLogger(getClass());
-  public static final ZoneId TZ = ZoneId.of("Europe/Moscow");
 
   private static final DateTimeFormatter DATE_TIME_FORMAT =
       DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
@@ -73,6 +74,7 @@ public class IndexController {
   @GetMapping("/")
   public String index(
       Model model,
+      @CookieValue(name = TimeZones.COOKIE_NAME, required = false) String timezoneCookie,
       @RequestParam(name = "from-datetime", required = false) String fromDateTimeStr,
       @RequestParam(name = "till-datetime", required = false) String tillDateTimeStr,
       @RequestParam(name = "user", required = false) String filterByUser,
@@ -86,6 +88,7 @@ public class IndexController {
       @RequestParam(name = "max", required = false) Integer max) {
 
     log.info("Query for index");
+    ZoneId tz = TimeZones.resolve(timezoneCookie);
 
     LocalDateTime fromDateTime = parseFromDateTime(fromDateTimeStr);
     LocalDateTime tillDateTime = parseTillDateTime(tillDateTimeStr);
@@ -126,7 +129,8 @@ public class IndexController {
             onlyExceptions,
             showNoTraceId,
             fromDateTime,
-            tillDateTime);
+            tillDateTime,
+            tz);
 
     log.info("Before query");
     PaginatedList<SpanRow> spans;
@@ -135,7 +139,7 @@ public class IndexController {
     } else {
       spans = findInContents(q, filterByLogContains);
     }
-    SpansResponseDto resultDto = buildSpansResponseDto(spans);
+    SpansResponseDto resultDto = buildSpansResponseDto(spans, tz);
     log.info("After query");
 
     model.addAttribute("result", resultDto);
@@ -171,18 +175,19 @@ public class IndexController {
       boolean onlyExceptions,
       boolean showNoTraceId,
       LocalDateTime fromDateTime,
-      LocalDateTime tillDateTime) {
+      LocalDateTime tillDateTime,
+      ZoneId tz) {
     Query<String, SpanRow> q = spanRowService.query();
 
     if (fromDateTime != null) {
       long from =
-          fromDateTime.atZone(TZ).withZoneSameInstant(ZoneOffset.UTC).toEpochSecond() * 1000;
+          fromDateTime.atZone(tz).withZoneSameInstant(ZoneOffset.UTC).toEpochSecond() * 1000;
       q.ge(SpanRow::getFinishedAt, from);
     }
 
     if (tillDateTime != null) {
       long till =
-          tillDateTime.atZone(TZ).withZoneSameInstant(ZoneOffset.UTC).toEpochSecond() * 1000;
+          tillDateTime.atZone(tz).withZoneSameInstant(ZoneOffset.UTC).toEpochSecond() * 1000;
       q.le(SpanRow::getFinishedAt, till);
     }
 
@@ -252,29 +257,30 @@ public class IndexController {
     return null;
   }
 
-  private SpansResponseDto buildSpansResponseDto(PaginatedList<SpanRow> spans) {
+  private SpansResponseDto buildSpansResponseDto(PaginatedList<SpanRow> spans, ZoneId tz) {
     SpansResponseDto ret = new SpansResponseDto();
-    ret.setTimezone(TZ);
+    ret.setTimezone(tz);
     ret.setTotalResults(spans.getTotalResults());
     ret.setPagerParams(spans.getPagerParams());
-    ret.setItems(spans.getItems().stream().map(this::toSpanDto).collect(Collectors.toList()));
+    ret.setItems(spans.getItems().stream().map(x -> toSpanDto(x, tz)).collect(Collectors.toList()));
     return ret;
   }
 
-  private SpanDto toSpanDto(SpanRow spanRow) {
+  private static SpanDto toSpanDto(SpanRow spanRow, ZoneId tz) {
     SpanDto ret = new SpanDto();
     ret.setRow(spanRow);
-    ret.setTimestamp(
-        Instant.ofEpochMilli(spanRow.getFinishedAt())
-            .atZone(TZ)
-            .format(DATE_TIME_W_SECONDS_FORMAT));
+    ret.setTimestamp(formatTimestamp(spanRow.getFinishedAt(), tz));
     return ret;
   }
 
   @GetMapping("/trace/{traceId}")
-  public void getTrace(@PathVariable("traceId") String traceId, HttpServletResponse response)
+  public void getTrace(
+      @PathVariable("traceId") String traceId,
+      HttpServletResponse response,
+      @CookieValue(name = TimeZones.COOKIE_NAME, required = false) String timezoneCookie)
       throws Exception {
     Preconditions.checkArgument(StringUtils.hasText(traceId), "Trace ID required");
+    ZoneId tz = TimeZones.resolve(timezoneCookie);
 
     response.setContentType("text/plain; charset=UTF-8");
     response.setCharacterEncoding("UTF-8");
@@ -283,17 +289,17 @@ public class IndexController {
     // Headers of all spans of this trace, then the log lines
     for (SpanRow spanRow :
         spanRowService.query().eq(SpanRow::getTraceId, traceId).findAll(orderByStartedAt)) {
-      outSpanHeader(spanRow, out);
+      outSpanHeader(spanRow, out, tz);
     }
 
-    renderTrace(traceId, out);
+    renderTrace(traceId, out, tz);
   }
 
-  private void renderTrace(String traceId, PrintWriter out) {
+  private void renderTrace(String traceId, PrintWriter out, ZoneId tz) {
     logLinesIoService.pump(
         traceId,
         event -> {
-          outLine(event, out);
+          outLine(event, out, tz);
           return true;
         });
   }
@@ -302,9 +308,11 @@ public class IndexController {
   public void getSpan(
       @PathVariable("spanId") String spanId,
       HttpServletResponse response,
-      @RequestParam(name = "recursive", defaultValue = "false") boolean recursive)
+      @RequestParam(name = "recursive", defaultValue = "false") boolean recursive,
+      @CookieValue(name = TimeZones.COOKIE_NAME, required = false) String timezoneCookie)
       throws Exception {
     Preconditions.checkArgument(StringUtils.hasText(spanId), "Span ID required");
+    ZoneId tz = TimeZones.resolve(timezoneCookie);
 
     response.setContentType("text/plain; charset=UTF-8");
     response.setCharacterEncoding("UTF-8");
@@ -327,7 +335,7 @@ public class IndexController {
       if (!recursive && !spanId.equals(spanRow.getId())) {
         continue;
       }
-      outSpanHeader(spanRow, out);
+      outSpanHeader(spanRow, out, tz);
     }
 
     logLinesIoService.pump(
@@ -343,13 +351,13 @@ public class IndexController {
             }
           }
 
-          outLine(event, out);
+          outLine(event, out, tz);
           return true;
         });
   }
 
   /** Prints a header describing the given SpanRow before its log lines. */
-  private void outSpanHeader(SpanRow spanRow, PrintWriter out) {
+  private void outSpanHeader(SpanRow spanRow, PrintWriter out, ZoneId tz) {
     if (Objects.equals(spanRow.getId(), spanRow.getTraceId())) {
       out.println("Trace ID: " + spanRow.getTraceId());
     } else {
@@ -367,10 +375,10 @@ public class IndexController {
         "  user ID:         "
             + (spanRow.getUserId() == null ? "<not specified>" : spanRow.getUserId()));
     out.println("  user IP:         " + spanRow.getIp());
-    out.println("  Started At:      " + formatTimestamp(spanRow.getStartedAt()));
+    out.println("  Started At:      " + formatTimestamp(spanRow.getStartedAt(), tz));
     out.println(
         "  Finished At:     "
-            + formatTimestamp(spanRow.getFinishedAt())
+            + formatTimestamp(spanRow.getFinishedAt(), tz)
             + " ("
             + formatDuration(spanRow.getFinishedAt() - spanRow.getStartedAt())
             + ")");
@@ -382,9 +390,9 @@ public class IndexController {
     out.println();
   }
 
-  private static String formatTimestamp(long timestamp) {
+  private static String formatTimestamp(long timestamp, ZoneId tz) {
     return DATE_TIME_W_SECONDS_FORMAT.format(
-        Instant.ofEpochMilli(timestamp).atZone(TZ).toLocalDateTime());
+        Instant.ofEpochMilli(timestamp).atZone(tz).toLocalDateTime());
   }
 
   /** Formats the given duration in a human readable form, e.g. "1h 2m 3s 456ms". */
@@ -491,11 +499,11 @@ public class IndexController {
     }
   }
 
-  private void outLine(LogEventData event, PrintWriter os) {
+  private void outLine(LogEventData event, PrintWriter os, ZoneId tz) {
     try {
       os.print(
           DATE_TIME_W_SECONDS_FORMAT.format(
-              Instant.ofEpochMilli(event.getTimeStamp()).atZone(TZ).toLocalDateTime()));
+              Instant.ofEpochMilli(event.getTimeStamp()).atZone(tz).toLocalDateTime()));
       os.print("  ");
       padRight(5, event.getSeverity(), os);
       os.print("  ");

@@ -164,7 +164,16 @@
         <a th:href="@{/exceptions}" style="color:#E0E5DF;margin-right:12px;text-decoration:none;">Exceptions</a>
         <a th:href="@{/metrics}" style="color:#E0E5DF;margin-right:12px;text-decoration:none;">Metrics</a>
     </div>
-    <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
+    <div style="display:flex;align-items:center;">
+        <label for="timezone-select" style="font-size: 0.9em; opacity: 0.8; margin-right: 6px;">Timezone:</label>
+        <select id="timezone-select" style="margin-right: 12px;">
+            <option th:each="zone : ${availableTimeZones}"
+                    th:value="${zone}"
+                    th:text="${zone}"
+                    th:selected="${zone == tz.id}"></option>
+        </select>
+        <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
+    </div>
 </div>
 
 <div id="filter">
@@ -360,6 +369,15 @@
             if (event.key === 'Escape') {
                 toggleHelp(false);
             }
+        });
+    })();
+
+    (function () {
+        document.getElementById('timezone-select').addEventListener('change', function () {
+            // store the choice for one year, then re-render with the selected timezone
+            document.cookie = 'timezone=' + encodeURIComponent(this.value)
+                + ';path=/;max-age=31536000;SameSite=Lax';
+            window.location.reload();
         });
     })();
 </script>

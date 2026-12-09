@@ -43,7 +43,7 @@
 <div class="block" th:if="${row}">
     <h3>Last seen at</h3>
     <div th:text="${T(java.time.Instant).ofEpochMilli(row.lastSeenAt)
-    .atZone(T(org.dlog.webapp.controllers.IndexController).TZ)
+    .atZone(tz)
     .format(T(org.dlog.webapp.controllers.IndexController).DATE_TIME_W_SECONDS_FORMAT)}">0
     </div>
 
@@ -71,7 +71,7 @@
         </tr>
         <tr th:each="r : ${instances}">
             <td class="min-width" th:text="${T(java.time.Instant).ofEpochMilli(r.seenAt)
-            .atZone(T(org.dlog.webapp.controllers.IndexController).TZ)
+            .atZone(tz)
             .format(T(org.dlog.webapp.controllers.IndexController).DATE_TIME_W_SECONDS_FORMAT)}">0</td>
             <td class="min-width"><a th:href="@{/trace/{traceId}(traceId=${r.traceId})}" th:text="${r.traceId}">trace</a></td>
             <td class="min-width"><a th:href="@{/span/{spanId}(spanId=${r.spanId})}" th:text="${r.spanId}">span</a></td>

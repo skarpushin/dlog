@@ -2,6 +2,7 @@ package org.dlog.webapp.controllers;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.InvocationTargetException;
@@ -12,6 +13,9 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
@@ -36,6 +40,7 @@ import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.dlog.webapp.logs_persister.impl.LogLinesIoServiceFileBasedImpl;
 import org.dlog.webapp.logs_persister.impl.LogsPersistServiceImpl;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
+import org.dlog.webapp.utils.TimeZones;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -162,14 +167,14 @@ class IndexControllerIntegrationTest {
           event(markedTrace, "io" + dbCode + "1", Actions.NO_TRACE_ID_PREFIX + " worker-3", "hey"));
 
       // Default: only the regular span is listed
-      SpansResponseDto defaultResult = queryIndex(controller, false);
+      SpansResponseDto defaultResult = queryIndex(controller, false, null);
       assertEquals(1, defaultResult.getTotalResults(), "marked span must be hidden by default");
       assertEquals(
           List.of(normalTrace),
           defaultResult.getItems().stream().map(x -> x.getRow().getTraceId()).toList());
 
       // Filter on: both spans are listed (list is ordered by finishedAt desc, compare unordered)
-      SpansResponseDto filteredResult = queryIndex(controller, true);
+      SpansResponseDto filteredResult = queryIndex(controller, true, null);
       assertEquals(2, filteredResult.getTotalResults(), "filter must reveal the marked span");
       assertEquals(
           Set.of(normalTrace, markedTrace),
@@ -204,7 +209,8 @@ class IndexControllerIntegrationTest {
 
       // Trace view: headers of all spans of the trace, each listing all SpanRow fields.
       // Log lines are only readable after the deferred close of the trace stream, so poll.
-      String traceView = renderWhenReady(controller, "/trace/" + traceId, "child message", null);
+      String traceView =
+          renderWhenReady(controller, "/trace/" + traceId, "child message", null, null);
       assertTrue(traceView.contains("Trace ID: " + traceId));
       assertTrue(traceView.contains("Child Span ID: " + childSpan));
       assertTrue(traceView.contains("Span ID: " + grandchildSpan + ", Child of: " + childSpan));
@@ -218,7 +224,8 @@ class IndexControllerIntegrationTest {
       assertTrue(traceView.contains("grandchild message"));
 
       // Span view (non-recursive): header of this span only
-      String spanView = renderWhenReady(controller, "/span/" + traceId, "root message", "false");
+      String spanView =
+          renderWhenReady(controller, "/span/" + traceId, "root message", "false", null);
       assertTrue(spanView.contains("Trace ID: " + traceId));
       assertFalse(spanView.contains("Child Span ID: "), "child header must not be rendered");
       assertFalse(spanView.contains("Child of: "), "root span has no parent span");
@@ -229,7 +236,7 @@ class IndexControllerIntegrationTest {
 
       // Span view (recursive): headers of this and child spans
       String spanRecursiveView =
-          renderWhenReady(controller, "/span/" + traceId, "grandchild message", "true");
+          renderWhenReady(controller, "/span/" + traceId, "grandchild message", "true", null);
       assertTrue(spanRecursiveView.contains("Trace ID: " + traceId));
       assertTrue(spanRecursiveView.contains("Child Span ID: " + childSpan));
       assertTrue(
@@ -239,6 +246,47 @@ class IndexControllerIntegrationTest {
       assertTrue(spanRecursiveView.contains("child message"));
       assertTrue(spanRecursiveView.contains("grandchild message"));
     }
+  }
+
+  /**
+   * The timestamp of the index listing is rendered in the timezone of the {@code timezone} cookie:
+   * absent cookie means UTC (the default), {@code Europe/Berlin} cookie shifts the rendering by the
+   * Berlin offset.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void indexTimestampsRenderInTimezoneFromCookie(String db, String profile, String dbCode) {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      LogsPersistService persister = ctx.getBean(LogsPersistService.class);
+      IndexController controller = ctx.getBean(IndexController.class);
+      cleanLogDataTables(jdbcTemplate(ctx));
+
+      persister.persist(event("tz" + dbCode + "1", "tz" + dbCode + "1", "tz action", "hey"));
+
+      // No cookie: default UTC is reported and used for rendering
+      SpansResponseDto utcResult = queryIndex(controller, false, null);
+      assertEquals(TimeZones.DEFAULT_ZONE, utcResult.getTimezone(), "no cookie must mean UTC");
+      SpanDto utcDto = utcResult.getItems().get(0);
+      assertEquals(
+          formatIn(utcDto.getRow().getFinishedAt(), TimeZones.DEFAULT_ZONE),
+          utcDto.getTimestamp(),
+          "no cookie must render the timestamp in UTC");
+
+      // Europe/Berlin cookie: reported zone and rendering follow the cookie
+      SpansResponseDto berlinResult = queryIndex(controller, false, "Europe/Berlin");
+      assertEquals(ZoneId.of("Europe/Berlin"), berlinResult.getTimezone());
+      SpanDto berlinDto = berlinResult.getItems().get(0);
+      assertEquals(
+          formatIn(berlinDto.getRow().getFinishedAt(), ZoneId.of("Europe/Berlin")),
+          berlinDto.getTimestamp(),
+          "Europe/Berlin cookie must render the timestamp in Berlin time");
+      assertNotEquals(utcDto.getTimestamp(), berlinDto.getTimestamp());
+    }
+  }
+
+  private static String formatIn(long epochMillis, ZoneId zone) {
+    return DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")
+        .format(Instant.ofEpochMilli(epochMillis).atZone(zone).toLocalDateTime());
   }
 
   private static void assertHeaderFields(String view) {
@@ -254,10 +302,23 @@ class IndexControllerIntegrationTest {
     assertTrue(view.indexOf("Finished At:") < view.indexOf("message"));
   }
 
-  private static SpansResponseDto queryIndex(IndexController controller, boolean showNoTraceId) {
+  private static SpansResponseDto queryIndex(
+      IndexController controller, boolean showNoTraceId, String timezoneCookie) {
     Model model = new ExtendedModelMap();
     controller.index(
-        model, null, null, null, null, null, false, false, showNoTraceId, null, null, null);
+        model,
+        timezoneCookie,
+        null,
+        null,
+        null,
+        null,
+        null,
+        false,
+        false,
+        showNoTraceId,
+        null,
+        null,
+        null);
     return (SpansResponseDto) model.getAttribute("result");
   }
 
@@ -265,11 +326,16 @@ class IndexControllerIntegrationTest {
    * Polls rendering until the expected log line is readable (deferred stream close) or deadline.
    */
   private static String renderWhenReady(
-      IndexController controller, String path, String expected, String recursive) throws Exception {
+      IndexController controller,
+      String path,
+      String expected,
+      String recursive,
+      String timezoneCookie)
+      throws Exception {
     long deadline = System.currentTimeMillis() + 5_000;
     String ret = "";
     while (System.currentTimeMillis() < deadline) {
-      ret = render(controller, path, recursive);
+      ret = render(controller, path, recursive, timezoneCookie);
       if (ret.contains(expected)) {
         return ret;
       }
@@ -279,14 +345,18 @@ class IndexControllerIntegrationTest {
         "expected '" + expected + "' in " + path + " view within deadline, got: " + ret);
   }
 
-  private static String render(IndexController controller, String path, String recursive)
+  private static String render(
+      IndexController controller, String path, String recursive, String timezoneCookie)
       throws Exception {
     MockHttpServletResponse response = new MockHttpServletResponse();
     if (path.startsWith("/trace/")) {
-      controller.getTrace(path.substring("/trace/".length()), response);
+      controller.getTrace(path.substring("/trace/".length()), response, timezoneCookie);
     } else {
       controller.getSpan(
-          path.substring("/span/".length()), response, Boolean.parseBoolean(recursive));
+          path.substring("/span/".length()),
+          response,
+          Boolean.parseBoolean(recursive),
+          timezoneCookie);
     }
     response.flushBuffer();
     return response.getContentAsString();

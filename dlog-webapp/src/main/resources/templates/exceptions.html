@@ -117,7 +117,7 @@
         <td th:text="${#strings.setJoin(item.affectedServices, ', ')}"></td>
         <td class="min-width"
             th:text="${T(java.time.Instant).ofEpochMilli(item.row.lastSeenAt)
-                        .atZone(T(org.dlog.webapp.controllers.IndexController).TZ)
+                        .atZone(tz)
                         .format(T(org.dlog.webapp.controllers.IndexController).DATE_TIME_W_SECONDS_FORMAT)}">0
         </td>
     </tr>

@@ -16,9 +16,11 @@ import org.dlog.webapp.db.dao.ExceptionHashRowService;
 import org.dlog.webapp.db.dao.ExceptionInstanceRowService;
 import org.dlog.webapp.db.rows.ExceptionHashRow;
 import org.dlog.webapp.db.rows.ExceptionInstanceRow;
+import org.dlog.webapp.utils.TimeZones;
 import org.springframework.security.access.annotation.Secured;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -40,9 +42,11 @@ public class ExceptionsController {
 
   @GetMapping("/exceptions")
   public String exceptionsPage(
-      Model model, @RequestParam(name = "tf", required = false) String timeframeCode) {
+      Model model,
+      @RequestParam(name = "tf", required = false) String timeframeCode,
+      @CookieValue(name = TimeZones.COOKIE_NAME, required = false) String timezoneCookie) {
     Timeframe tf = Timeframe.fromCode(timeframeCode);
-    long since = calculateSince(System.currentTimeMillis(), tf);
+    long since = calculateSince(System.currentTimeMillis(), tf, TimeZones.resolve(timezoneCookie));
 
     // Loading
     List<ExceptionCount> exceptionIdsCounts = exceptionInstanceRowService.getExceptionCounts(since);
@@ -88,9 +92,10 @@ public class ExceptionsController {
   public String exceptionInfo(
       Model model,
       @PathVariable("id") long id,
-      @RequestParam(name = "tf", required = false) String timeframeCode) {
+      @RequestParam(name = "tf", required = false) String timeframeCode,
+      @CookieValue(name = TimeZones.COOKIE_NAME, required = false) String timezoneCookie) {
     Timeframe tf = Timeframe.fromCode(timeframeCode);
-    long since = calculateSince(System.currentTimeMillis(), tf);
+    long since = calculateSince(System.currentTimeMillis(), tf, TimeZones.resolve(timezoneCookie));
 
     ExceptionHashRow row = exceptionHashRowService.findById(id);
     if (row == null) {
@@ -116,15 +121,14 @@ public class ExceptionsController {
     return "exception-info";
   }
 
-  private long calculateSince(long nowMillis, Timeframe tf) {
+  private long calculateSince(long nowMillis, Timeframe tf, ZoneId tz) {
     return switch (tf) {
       case LAST_HOUR -> nowMillis - 60L * 60_000L;
       case TODAY -> {
-        LocalDate today =
-            Instant.ofEpochMilli(nowMillis).atZone(ZoneId.of("Europe/Moscow")).toLocalDate();
+        LocalDate today = Instant.ofEpochMilli(nowMillis).atZone(tz).toLocalDate();
         yield today
             .atStartOfDay()
-            .atZone(ZoneId.of("Europe/Moscow"))
+            .atZone(tz)
             .withZoneSameInstant(ZoneOffset.UTC)
             .toInstant()
             .toEpochMilli();
