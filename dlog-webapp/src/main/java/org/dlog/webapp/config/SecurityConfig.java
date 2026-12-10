@@ -1,15 +1,26 @@
 package org.dlog.webapp.config;
 
+import java.util.Collections;
 import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.MediaType;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.savedrequest.HttpSessionRequestCache;
+import org.springframework.security.web.savedrequest.RequestCache;
+import org.springframework.security.web.util.matcher.AndRequestMatcher;
+import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
+import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestHeaderRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
+import org.springframework.web.accept.HeaderContentNegotiationStrategy;
 import org.summerb.security.api.Roles;
 
 @Configuration
@@ -45,5 +56,44 @@ public class SecurityConfig {
     }
 
     return http.build();
+  }
+
+  /**
+   * Overrides Spring Security's default request cache so that tool probe requests (most notably
+   * Chrome DevTools' {@code /.well-known/appspecific/com.chrome.devtools.json}) are never
+   * remembered as "initially requested page". Otherwise such a probe arriving with an expired
+   * session replaces the actually requested page, and after a successful login the user is
+   * redirected to the probe URL (404) instead of the page they asked for.
+   */
+  @Bean
+  RequestCache requestCache() {
+    HttpSessionRequestCache requestCache = new HttpSessionRequestCache();
+    requestCache.setRequestMatcher(savedRequestMatcher());
+    return requestCache;
+  }
+
+  /** Replicates Spring Security's default saved-request matcher, plus a probe-path exclusion. */
+  private RequestMatcher savedRequestMatcher() {
+    RequestMatcher get =
+        new AntPathRequestMatcher("/**", "GET"); // CSRF is enabled in filterChain()
+    RequestMatcher notWellKnown =
+        new NegatedRequestMatcher(new AntPathRequestMatcher("/.well-known/**"));
+    RequestMatcher notFavicon =
+        new NegatedRequestMatcher(new AntPathRequestMatcher("/**/favicon.*"));
+    RequestMatcher notXhr =
+        new NegatedRequestMatcher(
+            new RequestHeaderRequestMatcher("X-Requested-With", "XMLHttpRequest"));
+    RequestMatcher notJson = notMatchingMediaType(MediaType.APPLICATION_JSON);
+    RequestMatcher notMultipart = notMatchingMediaType(MediaType.MULTIPART_FORM_DATA);
+    RequestMatcher notTextEventStream = notMatchingMediaType(MediaType.TEXT_EVENT_STREAM);
+    return new AndRequestMatcher(
+        get, notWellKnown, notFavicon, notJson, notXhr, notMultipart, notTextEventStream);
+  }
+
+  private RequestMatcher notMatchingMediaType(MediaType mediaType) {
+    MediaTypeRequestMatcher mediaRequest =
+        new MediaTypeRequestMatcher(new HeaderContentNegotiationStrategy(), mediaType);
+    mediaRequest.setIgnoredMediaTypes(Collections.singleton(MediaType.ALL));
+    return new NegatedRequestMatcher(mediaRequest);
   }
 }
