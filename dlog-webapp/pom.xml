@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.github.skarpushin</groupId>
         <artifactId>dlog-parent</artifactId>
-        <version>1.3.0-SNAPSHOT</version>
+        <version>1.3.0</version>
         <relativePath>../dlog-parent</relativePath>
     </parent>
     <artifactId>dlog-webapp</artifactId>
