@@ -350,9 +350,9 @@ class IndexControllerIntegrationTest {
       throws Exception {
     MockHttpServletResponse response = new MockHttpServletResponse();
     if (path.startsWith("/trace/")) {
-      controller.getTrace(path.substring("/trace/".length()), response, timezoneCookie);
+      controller.getTraceRaw(path.substring("/trace/".length()), response, timezoneCookie);
     } else {
-      controller.getSpan(
+      controller.getSpanRaw(
           path.substring("/span/".length()),
           response,
           Boolean.parseBoolean(recursive),

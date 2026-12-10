@@ -17,6 +17,7 @@
         .min-width { width:1%; white-space:nowrap; }
         .block { background:#ffffff; margin:6px; padding:8px; border-radius:4px; }
         .mono { font-family: Consolas, monospace; white-space: pre-wrap; }
+        .no-instances-hint { padding: 6px 3px; color:#22223B; }
     </style>
 </head>
 <body>
@@ -28,14 +29,6 @@
     </div>
     <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
 </div>
-<div class="sub-menu">
-    <a th:classappend="${tf}=='30m' ? ' active'" th:href="@{|/exception/${row != null ? row.id : ''}?tf=30m|}">Last 30 minutes</a>
-    <a th:classappend="${tf}=='1h' ? ' active'" th:href="@{|/exception/${row != null ? row.id : ''}?tf=1h|}">Last hour</a>
-    <a th:classappend="${tf}=='today' ? ' active'" th:href="@{|/exception/${row != null ? row.id : ''}?tf=today|}">Today</a>
-    <a th:classappend="${tf}=='7d' ? ' active'" th:href="@{|/exception/${row != null ? row.id : ''}?tf=7d|}">Last 7 days</a>
-    <a th:classappend="${tf}=='30d' ? ' active'" th:href="@{|/exception/${row != null ? row.id : ''}?tf=30d|}">Last 30 days</a>
-</div>
-
 <div class="block" th:if="${error}">
     <strong th:text="${error}">Not found</strong>
 </div>
@@ -57,9 +50,23 @@
     <div class="mono" th:text="${row.stackTraceExample}">stack</div>
 </div>
 
-<div class="block" th:if="${instances}">
-    <h3>Occurrences</h3>
-    <table>
+<!-- the timeframe selector controls the occurrences list,
+     so it sits between the section header and its contents -->
+<th:block th:if="${row}">
+    <div class="block">
+        <h3>Occurrences</h3>
+        <div class="sub-menu">
+            <a th:classappend="${tf}=='30m' ? ' active'" th:href="@{|/exception/${row.id}?tf=30m|}">Last 30 minutes</a>
+            <a th:classappend="${tf}=='1h' ? ' active'" th:href="@{|/exception/${row.id}?tf=1h|}">Last hour</a>
+            <a th:classappend="${tf}=='today' ? ' active'" th:href="@{|/exception/${row.id}?tf=today|}">Today</a>
+            <a th:classappend="${tf}=='7d' ? ' active'" th:href="@{|/exception/${row.id}?tf=7d|}">Last 7 days</a>
+            <a th:classappend="${tf}=='30d' ? ' active'" th:href="@{|/exception/${row.id}?tf=30d|}">Last 30 days</a>
+        </div>
+
+        <div th:if="${#lists.isEmpty(instances)}" class="no-instances-hint">
+            No exception instances found within the selected timeframe.
+        </div>
+        <table th:unless="${#lists.isEmpty(instances)}">
         <tr>
             <th class="min-width">Seen at</th>
             <th class="min-width">TraceId</th>
@@ -81,7 +88,8 @@
             <td class="min-width" th:text="${r.action}">action</td>
         </tr>
     </table>
-</div>
+    </div>
+</th:block>
 
 </body>
 </html>

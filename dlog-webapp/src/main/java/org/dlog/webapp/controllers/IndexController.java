@@ -273,8 +273,68 @@ public class IndexController {
     return ret;
   }
 
+  /**
+   * HTML-based view of the trace contents. The timezone needed by the page is provided by {@code
+   * BaseControllerAdvice}.
+   */
   @GetMapping("/trace/{traceId}")
-  public void getTrace(
+  public String traceView(@PathVariable("traceId") String traceId, Model model) {
+    Preconditions.checkArgument(StringUtils.hasText(traceId), "Trace ID required");
+    model.addAttribute("traceId", traceId);
+    model.addAttribute("focusSpanId", null);
+    model.addAttribute("recursive", false);
+    model.addAttribute("action", resolveRootSpanAction(traceId));
+    return "trace";
+  }
+
+  /**
+   * HTML-based view of the span contents. Resolves the trace this span belongs to; when there is no
+   * SpanRow for the given id, falls back to spans referring to it as parent - mirroring the
+   * resolution logic of {@link #getSpanRaw(String, HttpServletResponse, boolean, String)}.
+   */
+  @GetMapping("/span/{spanId}")
+  public String spanView(
+      @PathVariable("spanId") String spanId,
+      @RequestParam(name = "recursive", defaultValue = "false") boolean recursive,
+      Model model) {
+    Preconditions.checkArgument(StringUtils.hasText(spanId), "Span ID required");
+    SpanRow spanRow = resolveSpanRow(spanId);
+    model.addAttribute("traceId", spanRow == null ? null : spanRow.getTraceId());
+    model.addAttribute("focusSpanId", spanId);
+    model.addAttribute("recursive", recursive);
+    model.addAttribute("action", spanRow == null ? null : spanRow.getAction());
+    model.addAttribute("focusUserId", spanRow == null ? null : spanRow.getUserId());
+    model.addAttribute("focusIp", spanRow == null ? null : spanRow.getIp());
+    return "trace";
+  }
+
+  private SpanRow resolveSpanRow(String spanId) {
+    SpanRow spanRow = spanRowService.findById(spanId);
+    if (spanRow != null) {
+      return spanRow;
+    }
+    // Fallback for case when there is no SpanRow for given ID, but spans refer to it as parent
+    List<SpanRow> directChildren =
+        spanRowService.query().eq(SpanRow::getParentSpanId, spanId).findAll(orderByStartedAt);
+    return directChildren.stream().findFirst().orElse(null);
+  }
+
+  private String resolveRootSpanAction(String traceId) {
+    // root spans store an empty string as parentSpanId; take the earliest one like the index does
+    return spanRowService
+        .query()
+        .eq(SpanRow::getTraceId, traceId)
+        .eq(SpanRow::getParentSpanId, "")
+        .findAll(orderByStartedAt)
+        .stream()
+        .map(SpanRow::getAction)
+        .filter(StringUtils::hasText)
+        .findFirst()
+        .orElse(null);
+  }
+
+  @GetMapping("/trace/{traceId}/raw")
+  public void getTraceRaw(
       @PathVariable("traceId") String traceId,
       HttpServletResponse response,
       @CookieValue(name = TimeZones.COOKIE_NAME, required = false) String timezoneCookie)
@@ -304,8 +364,8 @@ public class IndexController {
         });
   }
 
-  @GetMapping("/span/{spanId}")
-  public void getSpan(
+  @GetMapping("/span/{spanId}/raw")
+  public void getSpanRaw(
       @PathVariable("spanId") String spanId,
       HttpServletResponse response,
       @RequestParam(name = "recursive", defaultValue = "false") boolean recursive,

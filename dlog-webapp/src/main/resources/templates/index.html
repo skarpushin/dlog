@@ -45,6 +45,33 @@
             white-space: nowrap;
         }
 
+        /* filterable value text in the User/Service/Action/User IP columns: the hand
+           cursor is the only hint that clicking the value applies it as a filter.
+           The span wraps the text only, so the empty part of a wide cell stays inert */
+        td .filter-cell {
+            cursor: pointer;
+        }
+
+        /* icon to the left of traceId/spanId that opens the raw (plain text) view */
+        .raw-link {
+            display: inline-flex;
+            vertical-align: middle;
+            margin-right: 4px;
+            color: #4A4E69;
+            line-height: 0;
+        }
+
+        .raw-link:hover {
+            /* the icon is an external image, not a currentColor glyph: darken it via filter */
+            filter: brightness(0.6);
+        }
+
+        .raw-link img {
+            width: 14px;
+            height: 14px;
+            display: block;
+        }
+
         #filter {
             display: flex;
             flex-wrap: wrap;
@@ -421,30 +448,61 @@
             2023-01-01 13:13:13
         </td>
         <td class="min-width">
-            <a th:href="@{/trace/{traceId}(traceId=${dto.row.traceId})}" th:text="${dto.row.traceId}">
+            <a th:href="@{/trace/{traceId}/raw(traceId=${dto.row.traceId})}" class="raw-link"
+               title="Open raw view" aria-label="Open raw view">
+                <img th:src="@{/img/raw-view.svg}" alt="">
+            </a><a th:href="@{/trace/{traceId}(traceId=${dto.row.traceId})}" th:text="${dto.row.traceId}">
                 1231231
             </a>
         </td>
         <td class="min-width" th:if="${showNonRootSpans}">
-            <a th:unless="${dto.row.parentSpanId == null}" th:href="@{/span/{spanId}(spanId=${dto.row.parentSpanId},recursive=true)}"
+            <!-- root spans store an empty string as parentSpanId: hide both links then -->
+            <a th:unless="${#strings.isEmpty(dto.row.parentSpanId)}" class="raw-link"
+               th:href="@{/span/{spanId}/raw(spanId=${dto.row.parentSpanId},recursive=true)}"
+               title="Open raw view" aria-label="Open raw view">
+                <img th:src="@{/img/raw-view.svg}" alt="">
+            </a><a th:unless="${#strings.isEmpty(dto.row.parentSpanId)}" th:href="@{/span/{spanId}(spanId=${dto.row.parentSpanId},recursive=true)}"
                th:text="${dto.row.parentSpanId}">
                 1231231
             </a>
         </td>
         <td class="min-width" th:if="${showNonRootSpans}">
-            <a th:href="@{/span/{spanId}(spanId=${dto.row.id})}" th:text="${dto.row.id}">
+            <!-- root spans have spanId equal to traceId: hide both links then -->
+            <a th:unless="${dto.row.id == dto.row.traceId}" class="raw-link"
+               th:href="@{/span/{spanId}/raw(spanId=${dto.row.id})}"
+               title="Open raw view" aria-label="Open raw view">
+                <img th:src="@{/img/raw-view.svg}" alt="">
+            </a><a th:unless="${dto.row.id == dto.row.traceId}" th:href="@{/span/{spanId}(spanId=${dto.row.id})}" th:text="${dto.row.id}">
                 1231231
             </a>
         </td>
-        <td class="min-width" th:text="${dto.row.userId}">user.user@domain.com</td>
-        <td class="min-width" th:text="${dto.row.serviceName}">Some App</td>
+        <!-- the User filter matches user id or client IP: both cells target it.
+             Only the value text is clickable: the empty part of a wide cell stays inert -->
+        <td class="min-width"
+            th:with="filterable=${!#strings.isEmpty(dto.row.userId)}"><span
+                th:if="${filterable}" class="filter-cell" data-filter-for="user"
+                th:attr="data-filter-value=${dto.row.userId}"
+                th:text="${dto.row.userId}">user.user@domain.com</span></td>
+        <td class="min-width"
+            th:with="filterable=${!#strings.isEmpty(dto.row.serviceName)}"><span
+                th:if="${filterable}" class="filter-cell" data-filter-for="service"
+                th:attr="data-filter-value=${dto.row.serviceName}"
+                th:text="${dto.row.serviceName}">Some App</span></td>
         <td class="min-width">
             <a th:if="${dto.row.hasException}" href="javascript:void(0)" class="exc-link"
                th:attr="data-trace-id=${dto.row.traceId}"
                th:text="'Yes'">Yes</a>
         </td>
-        <td th:text="${dto.row.action}">bo:Presales import#117498</td>
-        <td class="min-width" th:text="${dto.row.ip}">123.123.123.123</td>
+        <td
+            th:with="filterable=${!#strings.isEmpty(dto.row.action)}"><span
+                th:if="${filterable}" class="filter-cell" data-filter-for="action"
+                th:attr="data-filter-value=${dto.row.action}"
+                th:text="${dto.row.action}">bo:Presales import#117498</span></td>
+        <td class="min-width"
+            th:with="filterable=${!#strings.isEmpty(dto.row.ip)}"><span
+                th:if="${filterable}" class="filter-cell" data-filter-for="user"
+                th:attr="data-filter-value=${dto.row.ip}"
+                th:text="${dto.row.ip}">123.123.123.123</span></td>
         <td class="min-width" th:text="${dto.row.nodeIp}">123.123.123.123</td>
         <td class="min-width" th:text="${dto.row.nodeName}">user.user@domain.com</td>
         <td class="min-width" th:text="${dto.row.serviceVersion}">asdasd-12312312</td>
@@ -601,6 +659,25 @@
             if (event.key === 'Escape') {
                 toggle(false);
             }
+        });
+    })();
+
+    (function () {
+        // clicking a filterable value replaces the matching filter with that value and
+        // applies the form, keeping every other filter as currently entered; the
+        // listener sits on the value span, so empty cell space does not react
+        const filterForm = document.querySelector('#filter form');
+        document.querySelectorAll('td .filter-cell').forEach(function (cell) {
+            cell.addEventListener('click', function () {
+                const input = document.getElementById(cell.getAttribute('data-filter-for'));
+                // the filter already holds this exact value: applying would reload the
+                // page without changing anything, so keep the current page as is
+                if (input.value === cell.getAttribute('data-filter-value')) {
+                    return;
+                }
+                input.value = cell.getAttribute('data-filter-value');
+                filterForm.requestSubmit();
+            });
         });
     })();
 

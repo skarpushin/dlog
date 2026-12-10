@@ -1,0 +1,1137 @@
+<!DOCTYPE HTML>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <title>Trace View</title>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #F2F2F2;
+        }
+
+        #titlebar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 12px;
+            background-color: #d1d9ff;
+            color: #000e2d;
+            font-size: 0.9em;
+        }
+
+        #titlebar .title-main {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 4px 12px;
+            font-size: 1.4em;
+            font-weight: bold;
+            word-break: break-all;
+        }
+
+        #titlebar .title-sub {
+            font-weight: normal;
+            color: #4A4E69;
+        }
+
+        #titlebar .title-action {
+            font-weight: normal;
+            font-size: 0.75em;
+            color: #4A4E69;
+        }
+
+        /* user id follows the action tone; the ip is pale like the span ids in the tree */
+        #titlebar .title-user {
+            font-weight: normal;
+            font-size: 0.75em;
+            color: #4A4E69;
+        }
+
+        #titlebar .title-user-ip {
+            font-weight: normal;
+            font-size: 0.75em;
+            color: #949aa7;
+        }
+
+        .raw-link {
+            display: inline-flex;
+            align-items: center;
+            color: #4A4E69;
+            line-height: 0;
+        }
+
+        .raw-link:hover {
+            /* the icon is an external image, not a currentColor glyph: darken it via filter */
+            filter: brightness(0.6);
+        }
+
+        .raw-link img {
+            width: 18px;
+            height: 18px;
+            display: block;
+        }
+
+        #fields-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 4px 14px;
+            padding: 6px 12px;
+            background-color: #22223B;
+            color: #F2E9E4;
+            font-size: 0.9em;
+        }
+
+        #fields-bar label {
+            cursor: pointer;
+        }
+
+        #fields-bar input {
+            cursor: pointer;
+        }
+
+        #events-status {
+            margin-left: auto;
+            opacity: 0.8;
+        }
+
+        #spans-panel {
+            margin: 6px 3px;
+            padding: 6px 10px;
+            border: 1px solid #ddd;
+            border-radius: 3px;
+            background-color: #fff;
+            font-size: 0.9em;
+        }
+
+        #spans-header {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 4px;
+        }
+
+        #spans-header button {
+            padding: 2px 10px;
+            border: 1px solid #4A4E69;
+            border-radius: 3px;
+            background-color: #F2E9E4;
+            color: #4A4E69;
+            cursor: pointer;
+        }
+
+        #spans-header button:hover {
+            background-color: #4A4E69;
+            color: #F2E9E4;
+        }
+
+        #spans-tree {
+            max-height: 180px;
+            overflow-y: auto;
+        }
+
+        .span-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 2px 4px;
+            transition: opacity 0.15s ease;
+        }
+
+        /* while a highlight is active the other span rows recede, so the
+           highlighted span row (whose label gets the highlight color) stands out */
+        #spans-tree.has-highlight .span-row {
+            opacity: 0.55;
+        }
+
+        .span-row.focused .span-label {
+            font-weight: bold;
+        }
+
+        .span-row input {
+            cursor: pointer;
+        }
+
+        /* the highlighted span row's label carries the same highlight color as its events */
+        .span-label {
+            word-break: break-word;
+            padding: 1px 6px;
+            border-radius: 3px;
+        }
+
+        .span-id {
+            color: #949aa7;
+            word-break: break-all;
+        }
+
+        .span-service {
+            color: #4A4E69;
+        }
+
+        /* user id follows the service color; the ip is pale like the span id */
+        .span-user {
+            color: #4A4E69;
+        }
+
+        .span-user-ip {
+            color: #949aa7;
+        }
+
+        .span-only,
+        .span-highlight {
+            color: #4A4E69;
+            text-decoration: underline;
+            text-decoration-style: dashed;
+            text-underline-offset: 3px;
+            cursor: pointer;
+        }
+
+        .span-only:hover,
+        .span-highlight:hover {
+            color: #22223B;
+        }
+
+        .span-highlight.is-active {
+            color: #22223B;
+            text-decoration-style: solid;
+        }
+
+        #notice {
+            margin: 6px 3px;
+            padding: 12px 16px;
+            border-radius: 3px;
+            background-color: #F2E9E4;
+            color: #22223B;
+            font-size: 0.95em;
+        }
+
+        #notice.hidden {
+            display: none;
+        }
+
+        #notice .notice-error {
+            color: #9b2226;
+        }
+
+        #notice a {
+            color: #4A4E69;
+            text-decoration: underline;
+            text-decoration-style: dashed;
+            text-underline-offset: 3px;
+        }
+
+        #events {
+            margin: 6px 3px 20px;
+        }
+
+        /* slight vertical distance between events so they are easy to tell apart */
+        .event {
+            margin: 0 3px 5px 3px;
+            padding: 6px 10px;
+            border-radius: 3px;
+            transition: opacity 0.15s ease, background-color 0.15s ease;
+        }
+
+        /* the message sits to the right of the header, top-aligned with it */
+        .event-main {
+            display: flex;
+            align-items: flex-start;
+            gap: 14px;
+        }
+
+        /* header fields are pale on purpose: the eye should focus on messages */
+        .event-header {
+            flex: 0 1 auto;
+            max-width: 50%;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px 14px;
+            color: #949aa7;
+            font-size: 0.85em;
+        }
+
+        .event-header:empty {
+            display: none;
+        }
+
+        /* a fixed slot keeps every severity occupying the same horizontal space:
+           min-width would not, because bold proportional values (ERROR, DEBUG) are
+           wider than 5ch and would grow the box while short ones were padded */
+        .event-header .f-severity {
+            font-weight: bold;
+            flex: 0 0 7ch;
+            white-space: nowrap;
+        }
+
+        .event-header .f-severity.is-error,
+        .event-header .f-severity.is-warn {
+            color: #b09297;
+        }
+
+        /* a fixed slot keeps every span id occupying the same horizontal space; ids
+           longer than the slot (configurable generator length) truncate to ellipsis
+           with the full value in the tooltip */
+        .event-header .f-spanid {
+            font-family: monospace;
+            flex: 0 0 10ch;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .event-message {
+            flex: 1 1 0;
+            min-width: 0;
+            font-family: monospace;
+            color: #22223B;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+
+        .event-exceptions {
+            margin-top: 6px;
+        }
+
+        .exception {
+            padding: 4px 0;
+            border-top: 1px dashed #ddd;
+        }
+
+        .exception-title {
+            font-family: monospace;
+            color: #9b2226;
+            word-break: break-word;
+        }
+
+        .exception-title .exc-details-link {
+            color: #4A4E69;
+            margin-left: 6px;
+            line-height: 0;
+            vertical-align: baseline;
+        }
+
+        .exception-title .exc-details-link:hover {
+            color: #22223B;
+        }
+
+        .exception-title .exc-details-link svg {
+            width: 14px;
+            height: 14px;
+        }
+
+        /* exception stack is styled like the regular message: same color, size and wrapping */
+        .exception-stack {
+            margin: 3px 0 0;
+            font-family: monospace;
+            color: #22223B;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+
+        .all-hidden-hint {
+            margin: 6px 3px;
+            padding: 12px 16px;
+            border-radius: 3px;
+            background-color: #F2E9E4;
+            color: #22223B;
+            font-size: 0.95em;
+        }
+    </style>
+</head>
+<body th:attr="data-trace-id=${traceId},data-focus-span-id=${focusSpanId},data-recursive=${recursive},data-tz=${tz.id}">
+
+<div class="menu" style="background:#4A4E69;color:#E0E5DF;padding:8px;display:flex;justify-content:space-between;align-items:center;">
+    <div>
+        <a th:href="@{/}" style="color:#E0E5DF;margin-right:12px;text-decoration:none;font-weight:bold;text-decoration:underline;">Traces</a>
+        <a th:href="@{/exceptions}" style="color:#E0E5DF;margin-right:12px;text-decoration:none;">Exceptions</a>
+        <a th:href="@{/metrics}" style="color:#E0E5DF;margin-right:12px;text-decoration:none;">Metrics</a>
+    </div>
+    <div style="display:flex;align-items:center;">
+        <label for="timezone-select" style="font-size: 0.9em; opacity: 0.8; margin-right: 6px;">Timezone:</label>
+        <select id="timezone-select" style="margin-right: 12px;">
+            <option th:each="zone : ${availableTimeZones}"
+                    th:value="${zone}"
+                    th:text="${zone}"
+                    th:selected="${zone == tz.id}"></option>
+        </select>
+        <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
+    </div>
+</div>
+
+<div id="titlebar">
+    <span class="title-main">
+        <span class="title-text">
+            <th:block th:if="${focusSpanId == null}">
+                Trace <span th:text="${traceId}">123</span>
+            </th:block>
+            <th:block th:if="${focusSpanId != null}">
+                Span <span th:text="${focusSpanId}">123</span>
+                <span class="title-sub">of trace <span th:text="${traceId}">123</span></span>
+                <span class="title-user" th:if="${!#strings.isEmpty(focusUserId)}" th:text="${focusUserId}">user.user@domain.com</span>
+                <span class="title-user-ip" th:if="${!#strings.isEmpty(focusIp)}" th:text="${focusIp}">10.0.0.1</span>
+            </th:block>
+        </span>
+        <span class="title-action" th:if="${action != null}" th:text="${action}">bo:Presales import#117498</span>
+        <a id="raw-link" class="raw-link"
+           th:href="${focusSpanId != null}
+                ? @{/span/{spanId}/raw(spanId=${focusSpanId},recursive=${recursive})}
+                : @{/trace/{traceId}/raw(traceId=${traceId})}"
+           title="Open raw view" aria-label="Open raw view">
+            <img th:src="@{/img/raw-view.svg}" alt="">
+        </a>
+    </span>
+</div>
+
+<div id="fields-bar">
+    <span>Show fields:</span>
+    <label><input type="checkbox" id="field-timestamp" checked> timestamp</label>
+    <label><input type="checkbox" id="field-severity" checked> severity</label>
+    <label><input type="checkbox" id="field-spanId" checked> spanId</label>
+    <label><input type="checkbox" id="field-service" checked> service</label>
+    <label><input type="checkbox" id="field-logger" checked> logger</label>
+    <span id="events-status"></span>
+</div>
+
+<div id="spans-panel" style="display:none;">
+    <div id="spans-header">
+        <b>Spans</b>
+        <span id="spans-count"></span>
+        <button type="button" id="show-all-spans" hidden>Show all</button>
+    </div>
+    <div id="spans-tree"></div>
+</div>
+
+<div id="notice" class="hidden"></div>
+
+<div id="events"></div>
+
+<script>
+    (function () {
+        document.getElementById('timezone-select').addEventListener('change', function () {
+            // store the choice for one year, then re-render with the selected timezone
+            document.cookie = 'timezone=' + encodeURIComponent(this.value)
+                + ';path=/;max-age=31536000;SameSite=Lax';
+            window.location.reload();
+        });
+    })();
+
+    (function () {
+        const body = document.body;
+        const traceId = body.getAttribute('data-trace-id');
+        const focusSpanId = body.getAttribute('data-focus-span-id') || null;
+        const recursive = body.getAttribute('data-recursive') === 'true';
+        let tz = body.getAttribute('data-tz') || 'UTC';
+
+        const noticeEl = document.getElementById('notice');
+        const eventsEl = document.getElementById('events');
+        const spansPanel = document.getElementById('spans-panel');
+        const spansTree = document.getElementById('spans-tree');
+        const spansCount = document.getElementById('spans-count');
+        const showAllButton = document.getElementById('show-all-spans');
+        const eventsStatus = document.getElementById('events-status');
+        const rawLink = document.getElementById('raw-link');
+
+        // a trace that needs more than this is refused: rendering would freeze an average PC
+        const MAX_EVENTS = 20000;
+        const MAX_BYTES = 32 * 1024 * 1024;
+
+        const HIGHLIGHT_COLOR = '#fff3bf';
+
+        const FIELDS_COOKIE = 'dlog-traceview-fields';
+        const FIELD_DEFAULTS = {timestamp: true, severity: true, spanId: true, service: true, logger: true};
+
+        let spans = [];
+        let events = [];
+        const spanById = {};
+        const childrenOf = {};
+        let roots = [];
+        let selected = new Set();
+        const exceptionsBySpan = {};
+        let fields = readFieldsCookie();
+
+        function escapeHtml(value) {
+            return String(value === null || value === undefined ? '' : value).replace(
+                /[&<>"']/g,
+                function (ch) {
+                    return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch];
+                });
+        }
+
+        function readFieldsCookie() {
+            const match = document.cookie.match(
+                new RegExp('(?:^|; )' + FIELDS_COOKIE + '=([^;]*)'));
+            if (!match) {
+                return Object.assign({}, FIELD_DEFAULTS);
+            }
+            try {
+                const parsed = JSON.parse(decodeURIComponent(match[1]));
+                const ret = {};
+                Object.keys(FIELD_DEFAULTS).forEach(function (name) {
+                    ret[name] = parsed[name] !== false;
+                });
+                return ret;
+            } catch (e) {
+                return Object.assign({}, FIELD_DEFAULTS);
+            }
+        }
+
+        function saveFieldsCookie() {
+            document.cookie = FIELDS_COOKIE + '=' + encodeURIComponent(JSON.stringify(fields))
+                + ';path=/;max-age=31536000;SameSite=Lax';
+        }
+
+        function makeFormatter(zone) {
+            return new Intl.DateTimeFormat('en-CA', {
+                timeZone: zone,
+                hourCycle: 'h23',
+                year: 'numeric', month: '2-digit', day: '2-digit',
+                hour: '2-digit', minute: '2-digit', second: '2-digit',
+                fractionalSecondDigits: 3
+            });
+        }
+
+        let formatter;
+        const utcFormatter = makeFormatter('UTC');
+        try {
+            formatter = makeFormatter(tz);
+        } catch (e) {
+            tz = 'UTC';
+            formatter = utcFormatter;
+        }
+
+        function formatTimestamp(ms, fmt) {
+            const parts = {};
+            (fmt || formatter).formatToParts(new Date(ms)).forEach(function (part) {
+                parts[part.type] = part.value;
+            });
+            return parts.year + '-' + parts.month + '-' + parts.day
+                + ' ' + parts.hour + ':' + parts.minute + ':' + parts.second
+                + '.' + (parts.fractionalSecond || '000');
+        }
+
+        function formatDuration(durationMillis) {
+            const millis = durationMillis % 1000;
+            const seconds = Math.floor(durationMillis / 1000) % 60;
+            const minutes = Math.floor(durationMillis / 60000) % 60;
+            const hours = Math.floor(durationMillis / 3600000);
+            let ret = '';
+            if (hours > 0) ret += hours + 'h ';
+            if (minutes > 0) ret += minutes + 'm ';
+            if (seconds > 0) ret += seconds + 's ';
+            if (millis > 0) ret += millis + 'ms';
+            return ret.trim() || '0ms';
+        }
+
+        function shortLoggerName(name) {
+            if (!name || name.indexOf('.') < 0) {
+                return name || '';
+            }
+            return name.substring(name.lastIndexOf('.') + 1);
+        }
+
+        /** Mirrors StackTraceRow.toString() of the server side. */
+        function stackRowText(row) {
+            if (!row || !row.className) {
+                return String(row || '');
+            }
+            let ret = row.className + '.' + row.methodName;
+            if (row.lineNumber === -2) {
+                ret += '(Native method)';
+            } else if (!row.fileName) {
+                ret += '(Unknown source)';
+            } else {
+                ret += '(' + row.fileName;
+                if (row.lineNumber !== 0) {
+                    ret += ':' + row.lineNumber;
+                }
+                ret += ')';
+            }
+            return ret;
+        }
+
+        const OPEN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+            + ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'
+            + ' aria-hidden="true">'
+            + '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'
+            + '<polyline points="15 3 21 3 21 9"/>'
+            + '<line x1="10" y1="14" x2="21" y2="3"/>'
+            + '</svg>';
+
+        function fetchJson(url) {
+            return fetch(url).then(function (response) {
+                if (!response.ok) {
+                    throw new Error('HTTP ' + response.status);
+                }
+                return response.json();
+            });
+        }
+
+        function showNotice(html) {
+            noticeEl.innerHTML = html;
+            noticeEl.classList.remove('hidden');
+        }
+
+        function hideNotice() {
+            noticeEl.classList.add('hidden');
+            noticeEl.innerHTML = '';
+        }
+
+        function TooBigError(count, bytes) {
+            this.count = count;
+            this.bytes = bytes;
+        }
+
+        function NoEventsError() {
+        }
+
+        function loadEvents() {
+            const logsUrl = '/api/trace/' + encodeURIComponent(traceId) + '/logs';
+            return fetch(logsUrl).then(function (response) {
+                if (response.status === 404) {
+                    throw new NoEventsError();
+                }
+                if (!response.ok) {
+                    throw new Error('HTTP ' + response.status);
+                }
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder('utf-8');
+                let buffer = '';
+                let bytes = 0;
+                const ret = [];
+
+                function parseLine(line) {
+                    const trimmed = line.trim();
+                    if (!trimmed) {
+                        return null;
+                    }
+                    try {
+                        return JSON.parse(trimmed);
+                    } catch (e) {
+                        return null;
+                    }
+                }
+
+                function consumeBuffer(finalChunk) {
+                    let idx;
+                    while ((idx = buffer.indexOf('\n')) >= 0) {
+                        const line = buffer.slice(0, idx);
+                        buffer = buffer.slice(idx + 1);
+                        const parsed = parseLine(line);
+                        if (parsed) {
+                            ret.push(parsed);
+                        }
+                        if (ret.length > MAX_EVENTS) {
+                            reader.cancel();
+                            throw new TooBigError(ret.length, bytes);
+                        }
+                    }
+                    if (finalChunk && buffer.trim()) {
+                        const parsed = parseLine(buffer);
+                        if (parsed) {
+                            ret.push(parsed);
+                        }
+                        buffer = '';
+                    }
+                }
+
+                function readNext() {
+                    return reader.read().then(function (chunk) {
+                        if (chunk.done) {
+                            consumeBuffer(true);
+                            return ret;
+                        }
+                        bytes += chunk.value.byteLength;
+                        if (bytes > MAX_BYTES) {
+                            reader.cancel();
+                            throw new TooBigError(ret.length, bytes);
+                        }
+                        buffer += decoder.decode(chunk.value, {stream: true});
+                        consumeBuffer(false);
+                        return readNext();
+                    });
+                }
+
+                return readNext();
+            });
+        }
+
+        function loadExceptions() {
+            const url = '/rest/traces/' + encodeURIComponent(traceId)
+                + '/exceptions?tz=' + encodeURIComponent(tz);
+            return fetchJson(url).then(function (items) {
+                (Array.isArray(items) ? items : []).forEach(function (item) {
+                    // newest-first list: keep the first (most recent) instance per span
+                    if (item.spanId && !exceptionsBySpan[item.spanId]) {
+                        exceptionsBySpan[item.spanId] = item.exceptionId;
+                    }
+                });
+            }).catch(function () {
+                // exception links are an enhancement: absence of the API response must not
+                // break the whole view
+            });
+        }
+
+        function addUnknownSpans() {
+            events.forEach(function (event) {
+                const spanId = event.spanId || '(no span)';
+                if (!spanById[spanId]) {
+                    spanById[spanId] = {
+                        id: spanId,
+                        parentSpanId: '',
+                        startedAt: 0,
+                        finishedAt: 0,
+                        action: '(unknown span)',
+                        serviceName: '',
+                        synthetic: true
+                    };
+                    spans.push(spanById[spanId]);
+                }
+            });
+        }
+
+        function indexSpans() {
+            spans.forEach(function (span) {
+                spanById[span.id] = span;
+            });
+        }
+
+        function buildTree() {
+            indexSpans();
+            spans.forEach(function (span) {
+                const parent = span.parentSpanId || '';
+                if (!childrenOf[parent]) {
+                    childrenOf[parent] = [];
+                }
+                childrenOf[parent].push(span);
+            });
+            // roots: spans without parent plus spans whose parent is not part of the trace
+            roots = (childrenOf[''] || []).concat(
+                spans.filter(function (span) {
+                    return (span.parentSpanId || '') !== '' && !spanById[span.parentSpanId];
+                }));
+            roots.sort(byStartedAt);
+            Object.keys(childrenOf).forEach(function (parent) {
+                childrenOf[parent].sort(byStartedAt);
+            });
+        }
+
+        function byStartedAt(a, b) {
+            return a.startedAt - b.startedAt;
+        }
+
+        function subtreeIds(rootId) {
+            const ret = [];
+            const queue = [rootId];
+            while (queue.length > 0) {
+                const cur = queue.shift();
+                (childrenOf[cur] || []).forEach(function (child) {
+                    ret.push(child.id);
+                    queue.push(child.id);
+                });
+            }
+            return ret;
+        }
+
+        function defaultSelection() {
+            if (!focusSpanId) {
+                selected = new Set(spans.map(function (span) {
+                    return span.id;
+                }));
+                return;
+            }
+            if (recursive) {
+                selected = new Set([focusSpanId].concat(subtreeIds(focusSpanId)));
+            } else {
+                selected = new Set([focusSpanId]);
+            }
+        }
+
+        function spanDetailsTitle(span) {
+            const rows = [
+                'spanId: ' + span.id,
+                'action: ' + (span.action || '(not specified)')
+            ];
+            if (span.synthetic) {
+                return rows.join('\n') + '\n(no span header recorded for this id)';
+            }
+            rows.push('service: ' + (span.serviceName || '') + ' ' + (span.serviceVersion || ''));
+            rows.push('user: ' + (span.userId || '<not specified>'));
+            rows.push('user IP: ' + (span.ip || ''));
+            rows.push('node: ' + (span.nodeIp || '') + ' / ' + (span.nodeName || ''));
+            rows.push('started: ' + formatTimestamp(span.startedAt));
+            rows.push('finished: ' + formatTimestamp(span.finishedAt)
+                + ' (' + formatDuration(span.finishedAt - span.startedAt) + ')');
+            return rows.join('\n');
+        }
+
+        // with a single span there is nothing to tell apart: the "highlight" action,
+        // the hover highlight and the hide checkbox would all be pointless there
+        // (hiding the only span would leave nothing to display)
+        function highlightingEnabled() {
+            return spans.length > 1;
+        }
+
+        function renderSpanRow(span, depth) {
+            const checked = selected.has(span.id) ? ' checked' : '';
+            const indent = depth * 18;
+            const onlyLink = selected.size === 1 && selected.has(span.id)
+                ? '' : ' <a class="span-only" href="javascript:void(0)" data-span="'
+                    + escapeHtml(span.id) + '" title="Show only this span">only</a>';
+            const canHighlight = highlightingEnabled();
+            const highlightedSpan = highlighted.has(span.id);
+            const highlightLink = canHighlight
+                ? ' <a class="span-highlight' + (highlightedSpan ? ' is-active' : '')
+                    + '" href="javascript:void(0)" data-span="' + escapeHtml(span.id) + '" title="'
+                    + (highlightedSpan ? 'Remove highlight from this span' : 'Highlight all messages of this span')
+                    + '">' + (highlightedSpan ? 'remove highlight' : 'highlight') + '</a>'
+                : '';
+            // span details are shown only via the action label: the other elements
+            // must not pop a tooltip on hover
+            return '<div class="span-row' + (span.id === focusSpanId ? ' focused' : '') + '" data-span="'
+                + escapeHtml(span.id) + '">'
+                + (canHighlight
+                    ? '<input type="checkbox" data-span="' + escapeHtml(span.id) + '"' + checked + '>'
+                    : '')
+                + '<span class="span-label" style="margin-left:' + indent + 'px" title="'
+                + escapeHtml(spanDetailsTitle(span)) + '">' + escapeHtml(span.action || '(no action)')
+                + '</span>'
+                + '<span class="span-id">'
+                + escapeHtml(span.id) + '</span>'
+                + (span.serviceName ? '<span class="span-service">' + escapeHtml(span.serviceName) + '</span>' : '')
+                + (span.userId ? '<span class="span-user">' + escapeHtml(span.userId) + '</span>' : '')
+                + (span.ip ? '<span class="span-user-ip">' + escapeHtml(span.ip) + '</span>' : '')
+                + onlyLink
+                + highlightLink
+                + '</div>';
+        }
+
+        // the "show all" button is only relevant while at least one span is hidden
+        function syncShowAllButton() {
+            showAllButton.hidden = selected.size >= spans.length;
+        }
+
+        // a single-span selection cannot be changed, so the "selected" count is noise there
+        function syncSpansCount() {
+            spansCount.textContent = highlightingEnabled()
+                ? spans.length + ' span(s), ' + selected.size + ' selected'
+                : spans.length + ' span(s)';
+        }
+
+        function renderSpanTree() {
+            let html = '';
+            function walk(list, depth) {
+                list.forEach(function (span) {
+                    html += renderSpanRow(span, depth);
+                    walk(childrenOf[span.id] || [], depth + 1);
+                });
+            }
+            walk(roots, 0);
+            spansTree.innerHTML = html;
+            syncSpansCount();
+            syncShowAllButton();
+            spansPanel.style.display = 'block';
+        }
+
+        function eventHtml(event) {
+            const spanId = event.spanId || '(no span)';
+            let header = '';
+            if (fields.timestamp) {
+                header += '<span class="f-timestamp">' + escapeHtml(formatTimestamp(event.timeStamp)) + '</span>';
+            }
+            if (fields.severity) {
+                const severity = event.severity || '';
+                const cls = severity === 'ERROR' ? ' is-error' : severity === 'WARN' ? ' is-warn' : '';
+                header += '<span class="f-severity' + cls + '">' + escapeHtml(severity) + '</span>';
+            }
+            if (fields.spanId) {
+                header += '<span class="f-spanid" title="' + escapeHtml(spanId) + '">'
+                    + escapeHtml(spanId) + '</span>';
+            }
+            if (fields.service) {
+                header += '<span class="f-service">' + escapeHtml(event.serviceName || '') + '</span>';
+            }
+            if (fields.logger) {
+                const logger = event.loggerName || '';
+                header += '<span class="f-logger" title="' + escapeHtml(logger) + '">'
+                    + escapeHtml(shortLoggerName(logger)) + '</span>';
+            }
+
+            let exceptions = '';
+            if (event.exceptionsChain && event.exceptionsChain.length > 0) {
+                const detailsId = exceptionsBySpan[spanId];
+                const detailsLink = detailsId
+                    ? '<a class="exc-details-link" href="/exception/' + encodeURIComponent(detailsId)
+                        + '" title="Open exception details" aria-label="Open exception details">'
+                        + OPEN_ICON + '</a>'
+                    : '';
+                exceptions = '<div class="event-exceptions">'
+                    + event.exceptionsChain.map(function (exception) {
+                        let stack = '';
+                        (exception.stackTrace || []).forEach(function (row) {
+                            stack += escapeHtml(stackRowText(row)) + '\n';
+                        });
+                        return '<div class="exception">'
+                            + '<div class="exception-title">'
+                            + escapeHtml(exception.exceptionClass) + ': '
+                            + escapeHtml(exception.message)
+                            + detailsLink
+                            + '</div>'
+                            + (stack ? '<pre class="exception-stack">' + stack + '</pre>' : '')
+                            + '</div>';
+                    }).join('')
+                    + '</div>';
+            }
+
+            return '<div class="event" data-span="' + escapeHtml(spanId) + '">'
+                + '<div class="event-main">'
+                + '<div class="event-header">' + header + '</div>'
+                + '<div class="event-message">' + escapeHtml(event.message) + '</div>'
+                + '</div>'
+                + exceptions
+                + '</div>';
+        }
+
+        function renderEvents() {
+            let shown = 0;
+            let html = '';
+            events.forEach(function (event) {
+                if (!selected.has(event.spanId || '(no span)')) {
+                    return;
+                }
+                html += eventHtml(event);
+                shown++;
+            });
+            if (shown === 0 && events.length > 0) {
+                html = '<div class="all-hidden-hint">All spans are hidden. Select the spans to display above.</div>';
+            }
+            eventsEl.innerHTML = html;
+            eventsStatus.textContent = 'Showing ' + shown + ' of ' + events.length + ' events';
+        }
+
+        function wireSelection() {
+            spansTree.addEventListener('change', function (e) {
+                const input = e.target;
+                if (input.tagName !== 'INPUT' || input.type !== 'checkbox') {
+                    return;
+                }
+                const spanId = input.getAttribute('data-span');
+                if (input.checked) {
+                    selected.add(spanId);
+                } else {
+                    selected.delete(spanId);
+                }
+                syncSpansCount();
+                syncShowAllButton();
+                renderEvents();
+            });
+            spansTree.addEventListener('click', function (e) {
+                const highlightLink = e.target.closest('a.span-highlight');
+                if (highlightLink) {
+                    toggleHighlight(highlightLink.getAttribute('data-span'));
+                    return;
+                }
+                const link = e.target.closest('a.span-only');
+                if (!link) {
+                    return;
+                }
+                selected = new Set([link.getAttribute('data-span')]);
+                renderSpanTree();
+                renderEvents();
+            });
+            showAllButton.addEventListener('click', function () {
+                selected = new Set(spans.map(function (span) {
+                    return span.id;
+                }));
+                renderSpanTree();
+                renderEvents();
+            });
+        }
+
+        function wireFieldToggles() {
+            Object.keys(FIELD_DEFAULTS).forEach(function (name) {
+                const input = document.getElementById('field-' + name);
+                input.checked = fields[name];
+                input.addEventListener('change', function () {
+                    fields[name] = input.checked;
+                    saveFieldsCookie();
+                    renderEvents();
+                });
+            });
+        }
+
+        // message highlighting follows the span of the hovered message until one span is
+        // pinned via its "highlight" action or a message click; while a span is pinned,
+        // mouse moves no longer change the highlight, and pinning another span replaces
+        // the previously pinned one (the whole feature is off for a single-span trace)
+        let hoverSpan = null;
+        const highlighted = new Set();
+        const highlightStyle = document.createElement('style');
+        document.head.appendChild(highlightStyle);
+
+        function cssSpanId(spanId) {
+            return window.CSS && CSS.escape ? CSS.escape(spanId) : spanId.replace(/[^\w-]/g, '\\');
+        }
+
+        // the effective highlight is the pinned spans, or the span of the hovered message
+        // when nothing is pinned; the style rules are rebuilt only when it changes
+        function syncHighlight() {
+            const active = highlighted.size > 0 || hoverSpan !== null;
+            eventsEl.classList.toggle('has-highlight', active);
+            spansTree.classList.toggle('has-highlight', active);
+            if (!active) {
+                highlightStyle.textContent = '';
+                return;
+            }
+            const spanIds = highlighted.size > 0 ? Array.from(highlighted) : [hoverSpan];
+            highlightStyle.textContent = spanIds.map(function (spanId) {
+                const id = cssSpanId(spanId);
+                // the messages of every other span recede so the highlighted one stands out
+                return '#events.has-highlight .event:not([data-span="' + id + '"]) { opacity: 0.55; }'
+                    + '#events.has-highlight .event[data-span="' + id + '"] { background-color:'
+                    + HIGHLIGHT_COLOR + '; }'
+                    + '#spans-tree.has-highlight .span-row[data-span="' + id + '"] { opacity: 1; }'
+                    + '#spans-tree.has-highlight .span-row[data-span="' + id + '"] .span-label'
+                    + ' { background-color:' + HIGHLIGHT_COLOR + '; }';
+            }).join('');
+        }
+
+        function setHoverSpan(spanId) {
+            if (!highlightingEnabled() || highlighted.size > 0 || spanId === hoverSpan) {
+                return;
+            }
+            hoverSpan = spanId;
+            syncHighlight();
+        }
+
+        function toggleHighlight(spanId, hoveredSpanId) {
+            if (!highlightingEnabled()) {
+                return;
+            }
+            if (highlighted.has(spanId)) {
+                highlighted.delete(spanId);
+                // unpinning from a message click keeps that span highlighted dynamically
+                hoverSpan = hoveredSpanId || null;
+            } else {
+                // at most one span stays sticky highlighted: pinning another one replaces it
+                highlighted.clear();
+                highlighted.add(spanId);
+                hoverSpan = null;
+            }
+            syncHighlight();
+            syncHighlightLinks();
+        }
+
+        function syncHighlightLinks() {
+            spansTree.querySelectorAll('a.span-highlight').forEach(function (link) {
+                const active = highlighted.has(link.getAttribute('data-span'));
+                link.textContent = active ? 'remove highlight' : 'highlight';
+                link.title = active ? 'Remove highlight from this span'
+                    : 'Highlight all messages of this span';
+                link.classList.toggle('is-active', active);
+            });
+        }
+
+        eventsEl.addEventListener('mouseover', function (e) {
+            const eventEl = e.target.closest('.event');
+            if (!eventEl) {
+                return;
+            }
+            setHoverSpan(eventEl.getAttribute('data-span'));
+        });
+        eventsEl.addEventListener('mouseleave', function () {
+            if (hoverSpan === null) {
+                return;
+            }
+            hoverSpan = null;
+            syncHighlight();
+        });
+        eventsEl.addEventListener('click', function (e) {
+            // links inside events (exception details) keep their own behavior
+            if (e.target.closest('a')) {
+                return;
+            }
+            // clicking to select text must not toggle the highlight
+            const selection = window.getSelection();
+            if (selection && selection.toString().length > 0) {
+                return;
+            }
+            const eventEl = e.target.closest('.event');
+            if (!eventEl) {
+                return;
+            }
+            const spanId = eventEl.getAttribute('data-span');
+            toggleHighlight(spanId, spanId);
+        });
+
+        function rawViewHref() {
+            return rawLink ? rawLink.getAttribute('href') : null;
+        }
+
+        function tooBigNotice(error) {
+            const href = rawViewHref();
+            let ret = '<b>This trace is too big to display in the HTML view.</b><br>';
+            if (error.count > 0) {
+                ret += 'It has already exceeded the limit of ' + MAX_EVENTS + ' events';
+            } else {
+                ret += 'Its content exceeds ' + Math.round(MAX_BYTES / (1024 * 1024)) + ' MB';
+            }
+            ret += ' which would be too heavy for the browser to render.';
+            if (href) {
+                ret += ' Please use the <a href="' + escapeHtml(href) + '">raw view</a> instead.';
+            }
+            return ret;
+        }
+
+        function init() {
+            if (!traceId) {
+                showNotice('<span class="notice-error">Couldn\'t identify Trace ID for this span.</span> '
+                    + 'Go back to the <a href="/">traces list</a>.');
+                return;
+            }
+
+            showNotice('Loading trace&hellip;');
+
+            wireFieldToggles();
+
+            fetchJson('/rest/traces/' + encodeURIComponent(traceId) + '/spans')
+                .then(function (rows) {
+                    spans = Array.isArray(rows) ? rows : [];
+                    return loadExceptions();
+                })
+                .then(function () {
+                    return loadEvents();
+                })
+                .then(function (loadedEvents) {
+                    events = loadedEvents;
+                    hideNotice();
+                    // index the real spans first: addUnknownSpans() must create synthetic
+                    // entries only for ids that genuinely have no span header
+                    indexSpans();
+                    addUnknownSpans();
+                    buildTree();
+                    defaultSelection();
+                    renderSpanTree();
+                    renderEvents();
+                    wireSelection();
+                })
+                .catch(function (error) {
+                    if (error instanceof TooBigError) {
+                        showNotice(tooBigNotice(error));
+                        return;
+                    }
+                    if (error instanceof NoEventsError) {
+                        showNotice('No stored events for this trace.');
+                        return;
+                    }
+                    showNotice('<span class="notice-error">Failed to load the trace: '
+                        + escapeHtml(error.message) + '</span>');
+                });
+        }
+
+        init();
+    })();
+</script>
+</body>
+</html>
