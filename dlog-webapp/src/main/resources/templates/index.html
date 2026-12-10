@@ -92,7 +92,8 @@
             cursor: pointer;
         }
 
-        #filter-help-overlay {
+        #filter-help-overlay,
+        #exc-overlay {
             display: none;
             position: fixed;
             top: 0;
@@ -103,7 +104,8 @@
             background-color: rgba(34, 34, 59, 0.6);
         }
 
-        #filter-help-overlay.open {
+        #filter-help-overlay.open,
+        #exc-overlay.open {
             display: block;
         }
 
@@ -141,7 +143,8 @@
             background-color: #E0E5DF;
         }
 
-        .help-dialog .help-close {
+        .help-dialog .help-close,
+        .exc-dialog .help-close {
             position: absolute;
             top: 6px;
             right: 8px;
@@ -152,6 +155,114 @@
             font-size: 1.4em;
             line-height: 1;
             cursor: pointer;
+        }
+
+        /* "Yes" link in the Exc column opens the trace exceptions popup */
+        .exc-link {
+            color: #4A4E69;
+            text-decoration: underline;
+            text-decoration-style: dashed;
+            text-decoration-color: #4A4E69;
+            text-underline-offset: 3px;
+            cursor: pointer;
+        }
+
+        .exc-link:hover {
+            color: #22223B;
+        }
+
+        /* the link whose popup is currently shown gets a highlight; box-shadow keeps
+           the table row layout unchanged while the popup is open */
+        .exc-link.active {
+            border-radius: 3px;
+            background-color: #4A4E69;
+            color: #F2E9E4;
+            text-decoration-style: solid;
+            box-shadow: 0 0 0 3px #4A4E69;
+        }
+
+        .exc-dialog {
+            position: relative;
+            max-width: 680px;
+            max-height: calc(100% - 120px);
+            margin: 60px auto;
+            padding: 14px 22px 20px;
+            overflow-y: auto;
+            border-radius: 6px;
+            background-color: #F2E9E4;
+            color: #22223B;
+            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+            /* same size as the index page table text */
+            font-size: 0.9em;
+        }
+
+        .exc-dialog h2 {
+            margin: 0 0 8px;
+            font-size: 1.25em;
+            word-break: break-all;
+        }
+
+        .exc-item {
+            padding: 10px 0;
+            border-top: 1px solid #ddd;
+        }
+
+        .exc-item:first-child {
+            padding-top: 0;
+            border-top: none;
+        }
+
+        .exc-meta {
+            color: #4A4E69;
+            margin-bottom: 6px;
+        }
+
+        .exc-message {
+            margin: 0 0 8px;
+            padding: 8px;
+            border-radius: 3px;
+            background-color: #E0E5DF;
+            font-family: monospace;
+            /* rem, not em/%: Chromium resolves relative sizes of monospace text
+               against a smaller built-in default, 0.9rem equals the table text size */
+            font-size: 0.9rem;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+
+        .exc-status {
+            color: #4A4E69;
+        }
+
+        .exc-error {
+            color: #9b2226;
+        }
+
+        /* the message block with the "open details" icon to its right */
+        .exc-item-body {
+            position: relative;
+            padding-right: 26px;
+        }
+
+        .exc-item-body .exc-message {
+            margin: 0;
+        }
+
+        .exc-details-link {
+            position: absolute;
+            top: 2px;
+            right: 0;
+            color: #4A4E69;
+            line-height: 0;
+        }
+
+        .exc-details-link:hover {
+            color: #22223B;
+        }
+
+        .exc-details-link svg {
+            width: 18px;
+            height: 18px;
         }
 
     </style>
@@ -261,6 +372,15 @@
     </div>
 </div>
 
+<div id="exc-overlay" role="dialog" aria-modal="true" aria-labelledby="exc-dialog-title"
+     th:attr="data-api-url-base=@{/rest/traces},data-details-url-base=@{/exception/},data-tz=${tz.id}">
+    <div class="exc-dialog">
+        <button type="button" class="help-close" aria-label="Close exceptions popup">&times;</button>
+        <h2 id="exc-dialog-title">Exceptions of trace <span id="exc-trace-id"></span></h2>
+        <div id="exc-content"></div>
+    </div>
+</div>
+
 <div class="totals">
     <span>Total items: </span><span th:text="${result.totalResults}"></span>
     <span>Offset: </span><span th:text="${result.pagerParams.offset}"></span>
@@ -318,7 +438,11 @@
         </td>
         <td class="min-width" th:text="${dto.row.userId}">user.user@domain.com</td>
         <td class="min-width" th:text="${dto.row.serviceName}">Some App</td>
-        <td class="min-width" th:text="${dto.row.hasException} ? 'Yes' : ''">Yes</td>
+        <td class="min-width">
+            <a th:if="${dto.row.hasException}" href="javascript:void(0)" class="exc-link"
+               th:attr="data-trace-id=${dto.row.traceId}"
+               th:text="'Yes'">Yes</a>
+        </td>
         <td th:text="${dto.row.action}">bo:Presales import#117498</td>
         <td class="min-width" th:text="${dto.row.ip}">123.123.123.123</td>
         <td class="min-width" th:text="${dto.row.nodeIp}">123.123.123.123</td>
@@ -368,6 +492,114 @@
         document.addEventListener('keydown', function (event) {
             if (event.key === 'Escape') {
                 toggleHelp(false);
+            }
+        });
+    })();
+
+    (function () {
+        const overlay = document.getElementById('exc-overlay');
+        const content = document.getElementById('exc-content');
+        const traceIdTitle = document.getElementById('exc-trace-id');
+        const apiUrlBase = overlay.getAttribute('data-api-url-base');
+        const detailsUrlBase = overlay.getAttribute('data-details-url-base');
+        const tz = overlay.getAttribute('data-tz');
+
+        let activeLink = null;
+
+        function toggle(show) {
+            overlay.classList.toggle('open', show);
+            if (!show && activeLink) {
+                activeLink.classList.remove('active');
+                activeLink = null;
+            }
+        }
+
+        function escapeHtml(value) {
+            return String(value === null || value === undefined ? '' : value).replace(
+                /[&<>"']/g,
+                function (ch) {
+                    return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch];
+                });
+        }
+
+        const OPEN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+            + ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'
+            + ' aria-hidden="true">'
+            + '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'
+            + '<polyline points="15 3 21 3 21 9"/>'
+            + '<line x1="10" y1="14" x2="21" y2="3"/>'
+            + '</svg>';
+
+        function renderItem(item) {
+            const message = item.messageChainExample
+                ? '<pre class="exc-message">' + escapeHtml(item.messageChainExample) + '</pre>'
+                : '<p class="exc-status">(no message example stored)</p>';
+            const meta = [item.seenAt, item.serviceName, item.userId, item.action]
+                .filter(Boolean)
+                .map(escapeHtml)
+                .join(' &middot; ');
+            const detailsHref = detailsUrlBase + encodeURIComponent(String(item.exceptionId));
+            return '<div class="exc-item">'
+                + '<div class="exc-meta">' + meta + '</div>'
+                + '<div class="exc-item-body">' + message
+                + '<a class="exc-details-link" href="' + detailsHref
+                + '" title="Open exception details" aria-label="Open exception details">'
+                + OPEN_ICON + '</a>'
+                + '</div>'
+                + '</div>';
+        }
+
+        function load(traceId) {
+            toggle(true);
+            traceIdTitle.textContent = traceId;
+            content.innerHTML = '<p class="exc-status">Loading&hellip;</p>';
+            const url = apiUrlBase + '/' + encodeURIComponent(traceId)
+                + '/exceptions?tz=' + encodeURIComponent(tz);
+            fetch(url)
+                .then(function (response) {
+                    if (!response.ok) {
+                        throw new Error('HTTP ' + response.status);
+                    }
+                    return response.json();
+                })
+                .then(function (items) {
+                    if (!Array.isArray(items) || items.length === 0) {
+                        content.innerHTML =
+                            '<p class="exc-status">No exceptions recorded for this trace.</p>';
+                        return;
+                    }
+                    content.innerHTML = items.map(renderItem).join('');
+                })
+                .catch(function () {
+                    content.innerHTML =
+                        '<p class="exc-status exc-error">Failed to load exceptions.</p>';
+                });
+        }
+
+        document.querySelectorAll('a.exc-link').forEach(function (link) {
+            link.addEventListener('click', function (event) {
+                event.preventDefault();
+                // highlight the link the popup is shown for until the popup closes
+                if (activeLink) {
+                    activeLink.classList.remove('active');
+                }
+                activeLink = link;
+                link.classList.add('active');
+                load(link.getAttribute('data-trace-id'));
+            });
+        });
+        overlay.querySelector('.help-close').addEventListener('click', function () {
+            toggle(false);
+        });
+        // click on the backdrop outside the dialog closes the popup
+        overlay.addEventListener('click', function (event) {
+            if (event.target === overlay) {
+                toggle(false);
+            }
+        });
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') {
+                toggle(false);
             }
         });
     })();

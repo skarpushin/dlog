@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.dlog.webapp.db.ExceptionOccurrenceReportItem;
 import org.dlog.webapp.db.rows.ExceptionHashRow;
 import org.dlog.webapp.db.rows.ExceptionInstanceRow;
@@ -159,6 +160,83 @@ class WebAppTemplatesRenderTest {
     assertTrue(
         html.contains(formatAt(TIMESTAMP, TimeZones.DEFAULT_ZONE)),
         "metrics page must render oldestTraceAt and storedLogsSizeAtMillis in tz");
+  }
+
+  @Test
+  void indexMustRenderExcLinkAsDashedLinkForTraceWithException() {
+    Map<String, Object> model = indexModel(TimeZones.DEFAULT_ZONE, TIMESTAMP);
+    spanRowFrom(model).setHasException(true);
+    String html = render("index", model);
+
+    assertTrue(
+        html.contains("class=\"exc-link\""),
+        "dashed link must be rendered for the trace with exception");
+    assertTrue(html.contains("data-trace-id=\"t1\""), "link must carry the trace id");
+    assertTrue(html.contains("Yes"), "link text must be Yes");
+    assertTrue(html.contains("id=\"exc-overlay\""), "exceptions popup must be present");
+    assertTrue(
+        html.contains("data-api-url-base=\"/rest/traces\""),
+        "popup must know the REST API base url");
+    assertTrue(
+        html.contains("data-details-url-base=\"/exception/\""),
+        "popup must know the details page base url");
+    assertTrue(
+        html.contains("data-tz=\"UTC\""), "popup must know the timezone to format timestamps");
+    assertTrue(
+        html.contains("querySelectorAll('a.exc-link')"),
+        "popup script must react to clicks on the Yes link");
+    assertTrue(
+        Pattern.compile("function load\\(traceId\\) \\{\\s*toggle\\(true\\);")
+            .matcher(html)
+            .find(),
+        "clicking the link must open the popup: load() has to show the overlay");
+  }
+
+  @Test
+  void indexExceptionsPopupMustUseNormalFontHighlightLinkAndDetailsIcon() {
+    Map<String, Object> model = indexModel(TimeZones.DEFAULT_ZONE, TIMESTAMP);
+    spanRowFrom(model).setHasException(true);
+    String html = render("index", model);
+
+    assertTrue(
+        Pattern.compile("\\.exc-dialog \\{[^}]*font-size: 0\\.9em;", Pattern.DOTALL)
+            .matcher(html)
+            .find(),
+        "popup text must be the same size as the index page table text");
+    assertTrue(
+        Pattern.compile("\\.exc-message \\{[^}]*font-size: 0\\.9rem;", Pattern.DOTALL)
+            .matcher(html)
+            .find(),
+        "popup message must use the normal font size, not the small monospace default");
+    assertTrue(
+        Pattern.compile("\\.exc-link\\.active \\{[^}]*background-color", Pattern.DOTALL)
+            .matcher(html)
+            .find(),
+        "the Yes link of the open popup must be highlighted with a background");
+    assertTrue(
+        html.contains("classList.add('active')") && html.contains("classList.remove('active')"),
+        "popup script must highlight the link while open and unhighlight on close");
+    assertTrue(
+        html.contains("exc-item-body")
+            && html.contains("title=\"Open exception details\"")
+            && html.contains("<svg"),
+        "exception details must be an icon link on the right of the message chain");
+    assertFalse(
+        html.contains(">Exception details<"),
+        "text details link must be replaced by the icon");
+  }
+
+  @Test
+  void indexMustNotRenderExcLinkForTraceWithoutException() {
+    Map<String, Object> model = indexModel(TimeZones.DEFAULT_ZONE, TIMESTAMP);
+    String html = render("index", model);
+
+    assertFalse(html.contains("class=\"exc-link\""), "no link when trace has no exception");
+  }
+
+  private static SpanRow spanRowFrom(Map<String, Object> model) {
+    SpansResponseDto result = (SpansResponseDto) model.get("result");
+    return result.getItems().get(0).getRow();
   }
 
   private static Map<String, Object> sharedModel(ZoneId tz) {
