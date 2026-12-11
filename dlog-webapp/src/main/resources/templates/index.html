@@ -18,6 +18,10 @@
             font-size: 0.8em;
         }
 
+        .totals a {
+            font-size: 1.1em;
+        }
+
         table {
             font-size: 0.9em;
             width: 100%;
@@ -99,6 +103,19 @@
             color: #fff;
             background-color: #4A4E69;
             cursor: pointer;
+        }
+
+        /* link-based counterpart of the apply button: reloads the page with no filters at all */
+        #filter a.reset-filters {
+            margin-top: 5px;
+            margin-bottom: 5px;
+            margin-left: 12px;
+            color: #F2E9E4;
+            font-size: 0.9em;
+        }
+
+        #filter a.reset-filters:hover {
+            color: #fff;
         }
 
         .active {
@@ -310,6 +327,22 @@
                     th:text="${zone}"
                     th:selected="${zone == tz.id}"></option>
         </select>
+        <label for="page-size-select" style="font-size: 0.9em; opacity: 0.8; margin-right: 6px;">Rows:</label>
+        <select id="page-size-select" style="margin-right: 12px;"
+                title="How many traces to display at once (remembered for this browser)">
+            <option th:each="size : ${pageSizeOptions}"
+                    th:value="${size}"
+                    th:text="${size}"
+                    th:selected="${size == pageSize}"></option>
+        </select>
+        <label for="scan-limit-select" style="font-size: 0.9em; opacity: 0.8; margin-right: 6px;">Log search depth:</label>
+        <select id="scan-limit-select" style="margin-right: 12px;"
+                title="How many newest matching spans the 'Log contains' search scans in trace log files (remembered for this browser)">
+            <option th:each="limit : ${scanLimitOptions}"
+                    th:value="${limit}"
+                    th:text="${limit}"
+                    th:selected="${limit == scanLimit}"></option>
+        </select>
         <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
     </div>
 </div>
@@ -349,7 +382,8 @@
         <label for="log-contains">Log contains:</label>
         <input class="chars_16" type="text" th:value="${filterByLogContains}" id="log-contains" name="log-contains" placeholder="min 4 chars">
 
-        <input type="submit" value="Apply Filter">
+        <input type="submit" value="Apply Filters">
+        <a class="reset-filters" th:href="@{/}" title="Clear all filters and reload the page">Reset filters</a>
     </form>
 </div>
 
@@ -390,7 +424,11 @@
             <dd>Case-insensitive search inside trace log content: log messages, exception classes
                 and messages, stack traces. A span matches when any event of its trace contains
                 the text. At least 4 characters are required, otherwise the filter is ignored.
-                Slower than the other filters and disables pagination while active.<br />
+                Slower than the other filters: there is no full-text index, search is done via
+                reading trace log files, so only the newest spans within the window selected by
+                the "Log search depth" selector in the top menu (remembered for this browser) are
+                scanned, matches outside that window are not reported, and pagination is disabled
+                while this filter is active.<br />
                 When adding such filter, make sure to add as many filters as possible (service, action, user, etc..)
                 because there is no full-text index, search is done via reading all logs and performing sub-string search so it is
                 better to narrow scope as much as possible before running such search.
@@ -409,22 +447,16 @@
 </div>
 
 <div class="totals">
-    <span>Total items: </span><span th:text="${result.totalResults}"></span>
-    <span>Offset: </span><span th:text="${result.pagerParams.offset}"></span>
-    <span>Max: </span><span th:text="${result.pagerParams.max}"></span>
+    <span th:if="${#lists.isEmpty(result.items)}">No traces match the current filters</span>
+    <span th:unless="${#lists.isEmpty(result.items)}"
+          th:text="|Currently showing ${#lists.size(result.items)} traces spanning ${result.displayedTimeSpan}|">
+    </span>
 
-    <span th:unless="${#lists.isEmpty(pager)}">
-        Pages:
-        <span th:each="page : ${pager}">
-            <a th:unless="${page.current}"
-               th:href="@{|/?offset=${page.offset}&max=${page.max}${querySuffix}|}"
-               th:text="${page.idx}">
-            </a>
-            <span th:if="${page.current}"
-                  th:class="active"
-                  th:text="${page.idx}">
-            </span>
-        </span>
+    <!-- The log-contents search scans trace log files, which is expensive: it is bounded by the
+         scan window selected in the top menu (see IndexPreferences.SCAN_LIMIT_COOKIE_NAME) -->
+    <span th:if="${result.logScanTruncated}"
+          th:title="|Searching log files of every matching span is too expensive, so only the newest ${scanLimit} spans matching the other filters were searched. Matches older than that are not reported.|">
+        Log contents were searched in the newest <span th:text="${scanLimit}"></span> matching spans only - refine your search (e.g. add other filters or a time range) to look further back
     </span>
 </div>
 
@@ -510,22 +542,10 @@
 </table>
 
 <div class="totals">
-    <span>Total items: </span><span th:text="${result.totalResults}"></span>
-    <span>Offset: </span><span th:text="${result.pagerParams.offset}"></span>
-    <span>Max: </span><span th:text="${result.pagerParams.max}"></span>
-
-    <span th:unless="${#lists.isEmpty(pager)}">
-        Pages:
-        <span th:each="page : ${pager}">
-            <a th:unless="${page.current}"
-               th:href="@{|/?offset=${page.offset}&max=${page.max}${querySuffix}|}"
-               th:text="${page.idx}">
-            </a>
-            <span th:if="${page.current}"
-                  th:class="active"
-                  th:text="${page.idx}">
-            </span>
-        </span>
+    <span th:if="${result.hasMore}">
+        <span th:text="|Currently showing ${#lists.size(result.items)} traces spanning ${result.displayedTimeSpan}|"></span>
+        <a th:href="@{'/?older-than=' + ${result.olderThanFinishedAt} + '&older-span=' + ${result.olderThanSpanId} + ${querySuffix}}"
+           title="Show the next portion of older traces, continuing right after the oldest trace above">Next page (show older traces)</a>
     </span>
 </div>
 
@@ -685,6 +705,18 @@
         document.getElementById('timezone-select').addEventListener('change', function () {
             // store the choice for one year, then re-render with the selected timezone
             document.cookie = 'timezone=' + encodeURIComponent(this.value)
+                + ';path=/;max-age=31536000;SameSite=Lax';
+            window.location.reload();
+        });
+        document.getElementById('page-size-select').addEventListener('change', function () {
+            // store the choice for one year, then re-render with the selected page size
+            document.cookie = 'page-size=' + encodeURIComponent(this.value)
+                + ';path=/;max-age=31536000;SameSite=Lax';
+            window.location.reload();
+        });
+        document.getElementById('scan-limit-select').addEventListener('change', function () {
+            // store the choice for one year, then re-render with the selected scan window
+            document.cookie = 'scan-limit=' + encodeURIComponent(this.value)
                 + ';path=/;max-age=31536000;SameSite=Lax';
             window.location.reload();
         });

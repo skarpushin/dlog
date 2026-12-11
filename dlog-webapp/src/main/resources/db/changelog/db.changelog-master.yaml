@@ -6,3 +6,6 @@ databaseChangeLog:
   - include:
       file: changes/002-add-no-trace-id.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changes/003-add-search-indexes.yaml
+      relativeToChangelogFile: true

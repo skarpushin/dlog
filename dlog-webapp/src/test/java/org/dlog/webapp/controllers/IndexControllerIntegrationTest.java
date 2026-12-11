@@ -3,6 +3,7 @@ package org.dlog.webapp.controllers;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.InvocationTargetException;
@@ -17,8 +18,10 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -73,8 +76,9 @@ import org.testcontainers.utility.DockerImageName;
  * text views must precede log lines with headers of the displayed SpanRows.
  *
  * <p>Runs against real PostgreSQL and MariaDB containers using the production dialect
- * configurations and Liquibase schema (which also exercises the 002 migration). Span updates are
- * deferred by the persister, so DB assertions poll until the deferred flush happens.
+ * configurations and Liquibase schema (which exercises all migrations, including the 003 search
+ * indexes). Span updates are deferred by the persister, so DB assertions poll until the deferred
+ * flush happens.
  *
  * <p>The class is skipped automatically when Docker is not available.
  */
@@ -168,14 +172,14 @@ class IndexControllerIntegrationTest {
 
       // Default: only the regular span is listed
       SpansResponseDto defaultResult = queryIndex(controller, false, null);
-      assertEquals(1, defaultResult.getTotalResults(), "marked span must be hidden by default");
+      assertEquals(1, defaultResult.getItems().size(), "marked span must be hidden by default");
       assertEquals(
           List.of(normalTrace),
           defaultResult.getItems().stream().map(x -> x.getRow().getTraceId()).toList());
 
       // Filter on: both spans are listed (list is ordered by finishedAt desc, compare unordered)
       SpansResponseDto filteredResult = queryIndex(controller, true, null);
-      assertEquals(2, filteredResult.getTotalResults(), "filter must reveal the marked span");
+      assertEquals(2, filteredResult.getItems().size(), "filter must reveal the marked span");
       assertEquals(
           Set.of(normalTrace, markedTrace),
           Set.copyOf(
@@ -284,6 +288,174 @@ class IndexControllerIntegrationTest {
     }
   }
 
+  /**
+   * Keyset paging: with a 50-row page size and 120 matching spans, following the "next page" cursor
+   * walks 50/50/20 strictly descending by finishedAt with no gaps and no duplicates, and the cursor
+   * offer disappears once a partial page is returned
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void keysetPaginationWalksNewestFirstWithoutGapsOrDuplicates(
+      String db, String profile, String dbCode) {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      IndexController controller = ctx.getBean(IndexController.class);
+      JdbcTemplate jdbc = jdbcTemplate(ctx);
+      cleanLogDataTables(jdbc);
+
+      insertBulkSpans(jdbc, "ks" + dbCode, 120, 0, System.currentTimeMillis());
+
+      Set<String> seen = new HashSet<>();
+      Long olderThan = null;
+      String olderSpan = null;
+      long previousOldest = Long.MAX_VALUE;
+      for (int pageIdx = 0; pageIdx < 3; pageIdx++) {
+        SpansResponseDto page = queryIndex(controller, false, null, "50", olderThan, olderSpan);
+        int expectedSize = pageIdx < 2 ? 50 : 20;
+        assertEquals(expectedSize, page.getItems().size(), "page " + pageIdx + " size");
+        assertEquals(
+            pageIdx < 2,
+            page.isHasMore(),
+            "a full page must offer the next one, a partial page must not");
+
+        long pageNewest = Long.MAX_VALUE;
+        for (SpanDto dto : page.getItems()) {
+          long finishedAt = dto.getRow().getFinishedAt();
+          assertTrue(finishedAt < pageNewest, "rows must be strictly descending within a page");
+          assertTrue(
+              finishedAt < previousOldest, "rows must be strictly older than the previous page");
+          pageNewest = finishedAt;
+          assertTrue(seen.add(dto.getRow().getId()), "no duplicates across pages");
+        }
+
+        SpanDto oldestShown = page.getItems().get(page.getItems().size() - 1);
+        if (page.isHasMore()) {
+          assertEquals(
+              oldestShown.getRow().getFinishedAt(),
+              page.getOlderThanFinishedAt(),
+              "cursor must point at the oldest shown row");
+          assertEquals(
+              oldestShown.getRow().getId(),
+              page.getOlderThanSpanId(),
+              "cursor must carry the tie-break id of the oldest shown row");
+          olderThan = page.getOlderThanFinishedAt();
+          olderSpan = page.getOlderThanSpanId();
+        } else {
+          assertEquals(0, page.getOlderThanFinishedAt(), "no cursor on a partial page");
+          assertNull(page.getOlderThanSpanId(), "no cursor on a partial page");
+        }
+        previousOldest = oldestShown.getRow().getFinishedAt();
+      }
+      assertEquals(120, seen.size(), "every span must be reachable across the pages");
+    }
+  }
+
+  /**
+   * Spans sharing the boundary millisecond are ordered and cut by id: the cursor must return the
+   * tied rows that missed the previous page -- a plain "older than the boundary timestamp"
+   * predicate would silently lose them
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void keysetCursorDoesNotSkipSpansSharingTheBoundaryFinishedAt(
+      String db, String profile, String dbCode) {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      IndexController controller = ctx.getBean(IndexController.class);
+      JdbcTemplate jdbc = jdbcTemplate(ctx);
+      cleanLogDataTables(jdbc);
+
+      // 13 spans sharing one finishedAt (the newest) + 5 older spans with distinct timestamps:
+      // with a 10-row page the first page is cut inside the tied group
+      long base = System.currentTimeMillis();
+      long tieTs = base + 100_000;
+      insertBulkSpansAtSameTime(jdbc, "ti" + dbCode, 13, 0, tieTs);
+      insertBulkSpansAtSameTime(jdbc, "ti" + dbCode, 5, 100, base);
+
+      SpansResponseDto page1 = queryIndex(controller, false, null, "10", null, null);
+      assertEquals(10, page1.getItems().size());
+      assertTrue(page1.isHasMore());
+      page1
+          .getItems()
+          .forEach(
+              x -> assertEquals(tieTs, x.getRow().getFinishedAt(), "page 1 must be all tied rows"));
+
+      SpansResponseDto page2 =
+          queryIndex(
+              controller,
+              false,
+              null,
+              "10",
+              page1.getOlderThanFinishedAt(),
+              page1.getOlderThanSpanId());
+      assertFalse(page2.isHasMore());
+      // 3 remaining tied rows + all 5 older spans
+      assertEquals(8, page2.getItems().size());
+      Set<String> page2TiedIds = new HashSet<>();
+      page2
+          .getItems()
+          .forEach(
+              x -> {
+                if (x.getRow().getFinishedAt() == tieTs) {
+                  page2TiedIds.add(x.getRow().getId());
+                }
+              });
+      assertEquals(
+          Set.of("ti" + dbCode + "000000", "ti" + dbCode + "000001", "ti" + dbCode + "000002"),
+          page2TiedIds,
+          "the tied rows that missed page 1 must be returned, not skipped");
+
+      Set<String> allIds = new HashSet<>();
+      page1.getItems().forEach(x -> assertTrue(allIds.add(x.getRow().getId()), "no overlap"));
+      page2.getItems().forEach(x -> assertTrue(allIds.add(x.getRow().getId()), "no overlap"));
+      assertEquals(18, allIds.size(), "no row may be lost across the tie boundary");
+    }
+  }
+
+  /**
+   * The log-contents search scans at most as many newest matching spans as the user selected (the
+   * {@code scan-limit} cookie): matches outside the window are skipped and the UI is told that the
+   * window was hit; an unparsable cookie resolves to the default window
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void logContentsScanWindowIsUserSelectable(String db, String profile, String dbCode) {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      LogsPersistService persister = ctx.getBean(LogsPersistService.class);
+      IndexController controller = ctx.getBean(IndexController.class);
+      JdbcTemplate jdbc = jdbcTemplate(ctx);
+      cleanLogDataTables(jdbc);
+
+      // The oldest matching span carries a needle: once enough newer spans exist, it falls out of
+      // a narrow scan window and must not be reported
+      persister.persist(
+          event("lw" + dbCode + "1", "lw" + dbCode + "1", "old action", "rare-needle-old"));
+      assertTrue(waitForSpanFlag(jdbc, "lw" + dbCode + "1", false));
+
+      // 101 newer matching spans, a minute ahead of the persisted event so ordering never ties
+      long bulkBase = System.currentTimeMillis() + 60_000;
+      insertBulkSpans(jdbc, "lw" + dbCode, 101, 0, bulkBase);
+
+      // Narrow window of 100: the scan hits the window (102 candidates), the old match stays
+      // outside and must not be reported
+      SpansResponseDto capped = queryIndexLogContains(controller, "rare-needle-old", "100");
+      assertEquals(0, capped.getItems().size(), "match outside the window must be skipped");
+      assertTrue(capped.isLogScanTruncated(), "hitting the window must be reported to the UI");
+
+      // Widest window of 20000: all candidates fit, the old match is reported
+      SpansResponseDto wide = queryIndexLogContainsUntil(controller, "rare-needle-old", 1, "20000");
+      assertFalse(wide.isLogScanTruncated(), "the window was not hit");
+      assertTrue(
+          wide.getItems().stream()
+              .anyMatch(x -> x.getRow().getTraceId().equals("lw" + dbCode + "1")),
+          "the old match must be found within the wide window");
+
+      // Unparsable cookie falls back to the default window (1000): all 102 candidates fit
+      SpansResponseDto fallback = queryIndexLogContains(controller, "rare-needle-old", "garbage");
+      assertEquals(1, fallback.getItems().size());
+      assertFalse(
+          fallback.isLogScanTruncated(), "garbage cookie must resolve to the default window");
+    }
+  }
+
   private static String formatIn(long epochMillis, ZoneId zone) {
     return DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")
         .format(Instant.ofEpochMilli(epochMillis).atZone(zone).toLocalDateTime());
@@ -304,10 +476,23 @@ class IndexControllerIntegrationTest {
 
   private static SpansResponseDto queryIndex(
       IndexController controller, boolean showNoTraceId, String timezoneCookie) {
+    return queryIndex(controller, showNoTraceId, timezoneCookie, null, null, null);
+  }
+
+  /** Runs the index search with the given cookies and keyset cursor */
+  private static SpansResponseDto queryIndex(
+      IndexController controller,
+      boolean showNoTraceId,
+      String timezoneCookie,
+      String pageSizeCookie,
+      Long olderThan,
+      String olderSpan) {
     Model model = new ExtendedModelMap();
     controller.index(
         model,
         timezoneCookie,
+        pageSizeCookie,
+        null,
         null,
         null,
         null,
@@ -317,9 +502,86 @@ class IndexControllerIntegrationTest {
         false,
         showNoTraceId,
         null,
+        olderThan,
+        olderSpan);
+    return (SpansResponseDto) model.getAttribute("result");
+  }
+
+  /** Runs the index search with the given log-contents filter and scan window, no other filters */
+  private static SpansResponseDto queryIndexLogContains(
+      IndexController controller, String term, String scanLimitCookie) {
+    Model model = new ExtendedModelMap();
+    controller.index(
+        model,
+        null,
+        null,
+        scanLimitCookie,
+        null,
+        null,
+        null,
+        null,
+        null,
+        false,
+        false,
+        false,
+        term,
         null,
         null);
     return (SpansResponseDto) model.getAttribute("result");
+  }
+
+  /** Polls the log-contents search until {@code expected} matches are readable (deferred flush) */
+  private static SpansResponseDto queryIndexLogContainsUntil(
+      IndexController controller, String term, int expected, String scanLimitCookie) {
+    long deadline = System.currentTimeMillis() + 5_000;
+    SpansResponseDto result = null;
+    while (System.currentTimeMillis() < deadline) {
+      result = queryIndexLogContains(controller, term, scanLimitCookie);
+      if (result != null && result.getItems().size() == expected) {
+        return result;
+      }
+      sleepQuietly();
+    }
+    throw new AssertionError(
+        "expected " + expected + " matches for log-contains '" + term + "' within deadline");
+  }
+
+  /**
+   * Bulk-inserts {@code count} root spans (ids starting at {@code firstIndex}) with strictly
+   * increasing finishedAt (1s apart, starting at {@code baseMillis}) and no log files
+   */
+  private static void insertBulkSpans(
+      JdbcTemplate jdbc, String idPrefix, int count, int firstIndex, long baseMillis) {
+    List<Object[]> rows = new ArrayList<>(count);
+    for (int i = 0; i < count; i++) {
+      int n = firstIndex + i;
+      String id = idPrefix + String.format("%06d", n);
+      long ts = baseMillis + i * 1000L;
+      rows.add(new Object[] {id, "", id, ts, ts, "bulk-service", "1.0", Boolean.FALSE});
+    }
+    jdbc.batchUpdate(
+        "INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at, service_name,"
+            + " service_version, has_exception) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        rows);
+  }
+
+  /**
+   * Bulk-inserts {@code count} root spans (ids starting at {@code firstIndex}) sharing one
+   * finishedAt and no log files
+   */
+  private static void insertBulkSpansAtSameTime(
+      JdbcTemplate jdbc, String idPrefix, int count, int firstIndex, long finishedAt) {
+    List<Object[]> rows = new ArrayList<>(count);
+    for (int i = 0; i < count; i++) {
+      int n = firstIndex + i;
+      String id = idPrefix + String.format("%06d", n);
+      rows.add(
+          new Object[] {id, "", id, finishedAt, finishedAt, "bulk-service", "1.0", Boolean.FALSE});
+    }
+    jdbc.batchUpdate(
+        "INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at, service_name,"
+            + " service_version, has_exception) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        rows);
   }
 
   /**
@@ -364,8 +626,14 @@ class IndexControllerIntegrationTest {
 
   private AnnotationConfigApplicationContext buildContext(String profile) {
     JdbcDatabaseContainer<?> container = "db-postgresql".equals(profile) ? POSTGRES : MARIADB;
+    String jdbcUrl = container.getJdbcUrl();
+    if ("db-mariadb".equals(profile)) {
+      // The volume tests bulk-insert thousands of rows: without this the driver sends the batch
+      // row by row, which is orders of magnitude slower
+      jdbcUrl = jdbcUrl + "?rewriteBatchedStatements=true";
+    }
     Map<String, Object> props = new HashMap<>();
-    props.put("db.url", container.getJdbcUrl());
+    props.put("db.url", jdbcUrl);
     props.put("db.username", container.getUsername());
     props.put("db.password", container.getPassword());
     props.put("logdata.storage.base-path", lineFilesDir.toString());
@@ -407,6 +675,7 @@ class IndexControllerIntegrationTest {
 
     @Bean
     SpanRowService spanRowService(EasyCrudScaffold scaffold) {
+      // Same wiring as the production ServicesConfig.spanRowService
       return scaffold.fromService(
           SpanRowService.class, SpanRowService.TERM, "spans", new SpanRowParameterSourceBuilder());
     }
@@ -472,9 +741,9 @@ class IndexControllerIntegrationTest {
 
   /**
    * Minimal LIFO connection pool. Mirrors how a production pool (e.g. Hikari) reuses the
-   * most-recently-returned connection: SummerB's MySQL/MariaDB paged select reports the total row
-   * count via {@code SELECT FOUND_ROWS()}, which is only meaningful on the same connection that ran
-   * the paged select, so a non-pooled datasource makes pagination totals garbage.
+   * most-recently-returned connection: SummerB's scaffolded SQL queries ({@code @SqlQuery} methods)
+   * and plain statement execution assume pooled connections; a non-pooled datasource makes every
+   * statement pay the full connection setup cost.
    */
   static class PooledDataSource implements DataSource {
     private final String url;

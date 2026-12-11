@@ -29,14 +29,17 @@ class DatabaseMigrationConfigTest {
             .getParser(MASTER_CHANGELOG, resourceAccessor)
             .parse(MASTER_CHANGELOG, new ChangeLogParameters(), resourceAccessor);
 
-    assertEquals(2, changeLog.getChangeSets().size());
+    assertEquals(4, changeLog.getChangeSets().size());
   }
 
   @Test
   void masterChangelogIncludesSchemaFilesInOrder() throws IOException {
     String master = readMasterResource();
     List<String> includes =
-        List.of("changes/001-create-schema.yaml", "changes/002-add-no-trace-id.yaml");
+        List.of(
+            "changes/001-create-schema.yaml",
+            "changes/002-add-no-trace-id.yaml",
+            "changes/003-add-search-indexes.yaml");
 
     int previousPosition = -1;
     for (String include : includes) {

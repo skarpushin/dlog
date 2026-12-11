@@ -1,0 +1,42 @@
+databaseChangeLog:
+  - changeSet:
+      id: 003-add-search-indexes
+      author: dlog
+      changes:
+        - createIndex:
+            tableName: spans
+            indexName: idx_ip
+            columns:
+              - column:
+                  name: ip
+              - column:
+                  name: finished_at
+                  descending: true
+        - createIndex:
+            tableName: spans
+            indexName: idx_service_finished_at
+            columns:
+              - column:
+                  name: service_name
+              - column:
+                  name: finished_at
+                  descending: true
+  - changeSet:
+      id: 003-add-action-trgm-index
+      author: dlog
+      dbms: postgresql
+      runInTransaction: false
+      comment: >-
+        Accelerates the case-insensitive "contains" action filter (ILIKE '%...%') via pg_trgm.
+        MariaDB has no trigram equivalent, so this changeset is skipped there (the filter stays a
+        scan on that DB). CREATE INDEX CONCURRENTLY cannot run in a transaction, hence
+        runInTransaction: false; the DROP heals an INVALID index left over from a previously
+        failed concurrent build. CREATE EXTENSION requires CREATE privilege on the database
+        (trusted extension since PostgreSQL 15).
+      changes:
+        - sql:
+            sql: CREATE EXTENSION IF NOT EXISTS pg_trgm
+        - sql:
+            sql: DROP INDEX IF EXISTS idx_action_trgm
+        - sql:
+            sql: CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_action_trgm ON spans USING gin (action gin_trgm_ops)

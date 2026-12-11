@@ -13,7 +13,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -27,6 +26,8 @@ import org.dlog.webapp.config.DLogRoles;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
+import org.dlog.webapp.utils.HumanReadableDuration;
+import org.dlog.webapp.utils.IndexPreferences;
 import org.dlog.webapp.utils.PrintWriterSkipNulls;
 import org.dlog.webapp.utils.TimeZones;
 import org.slf4j.Logger;
@@ -43,8 +44,7 @@ import org.summerb.easycrud.query.OrderBy;
 import org.summerb.easycrud.query.Query;
 import org.summerb.easycrud.tools.EasyCrudDtoUtils;
 import org.summerb.security.api.Roles;
-import org.summerb.utils.easycrud.api.dto.PagerParams;
-import org.summerb.utils.easycrud.api.dto.PaginatedList;
+import org.summerb.utils.easycrud.api.dto.Top;
 
 /**
  * I know this is just plain old MVC controller. At some point when there will be a real need, we'll
@@ -64,17 +64,28 @@ public class IndexController {
   private final LogLinesIoService logLinesIoService;
   private final OrderBy orderByStartedAt;
 
+  /** Keyset paging order: newest first, ties broken by id so the total order is deterministic */
+  private final OrderBy orderByFinishedAt;
+
+  private final OrderBy orderById;
+
   public IndexController(SpanRowService spanRowService, LogLinesIoService logLinesIoService) {
     this.spanRowService = spanRowService;
     this.logLinesIoService = logLinesIoService;
 
     orderByStartedAt = spanRowService.orderBy(SpanRow::getStartedAt).asc();
+    orderByFinishedAt = spanRowService.orderBy(SpanRow::getFinishedAt).desc();
+    orderById = spanRowService.orderBy(SpanRow::getId).desc();
   }
 
   @GetMapping("/")
   public String index(
       Model model,
       @CookieValue(name = TimeZones.COOKIE_NAME, required = false) String timezoneCookie,
+      @CookieValue(name = IndexPreferences.PAGE_SIZE_COOKIE_NAME, required = false)
+          String pageSizeCookie,
+      @CookieValue(name = IndexPreferences.SCAN_LIMIT_COOKIE_NAME, required = false)
+          String scanLimitCookie,
       @RequestParam(name = "from-datetime", required = false) String fromDateTimeStr,
       @RequestParam(name = "till-datetime", required = false) String tillDateTimeStr,
       @RequestParam(name = "user", required = false) String filterByUser,
@@ -84,16 +95,16 @@ public class IndexController {
       @RequestParam(name = "only-exceptions", required = false) boolean onlyExceptions,
       @RequestParam(name = "show-no-trace-id", required = false) boolean showNoTraceId,
       @RequestParam(name = "log-contains", required = false) String filterByLogContains,
-      @RequestParam(name = "offset", required = false) Integer offset,
-      @RequestParam(name = "max", required = false) Integer max) {
+      @RequestParam(name = "older-than", required = false) Long olderThan,
+      @RequestParam(name = "older-span", required = false) String olderSpan) {
 
     log.info("Query for index");
     ZoneId tz = TimeZones.resolve(timezoneCookie);
+    int pageSize = IndexPreferences.resolvePageSize(pageSizeCookie);
+    int scanLimit = IndexPreferences.resolveScanLimit(scanLimitCookie);
 
     LocalDateTime fromDateTime = parseFromDateTime(fromDateTimeStr);
     LocalDateTime tillDateTime = parseTillDateTime(tillDateTimeStr);
-
-    PagerParams pagerParams = new PagerParams(offset == null ? 0 : offset, max == null ? 150 : max);
 
     setModelAttributes(
         model,
@@ -120,6 +131,11 @@ public class IndexController {
             showNoTraceId,
             filterByLogContains));
 
+    model.addAttribute("pageSize", pageSize);
+    model.addAttribute("pageSizeOptions", IndexPreferences.PAGE_SIZE_OPTIONS);
+    model.addAttribute("scanLimit", scanLimit);
+    model.addAttribute("scanLimitOptions", IndexPreferences.SCAN_LIMIT_OPTIONS);
+
     Query<String, SpanRow> q =
         buildQuery(
             filterByUser,
@@ -131,40 +147,58 @@ public class IndexController {
             fromDateTime,
             tillDateTime,
             tz);
+    applyKeysetCursor(q, olderThan, olderSpan);
 
     log.info("Before query");
-    PaginatedList<SpanRow> spans;
+    List<SpanRow> spans;
+    boolean hasMore;
+    boolean logScanTruncated = false;
     if (!StringUtils.hasText(filterByLogContains) || filterByLogContains.trim().length() < 4) {
-      spans = q.find(pagerParams, spanRowService.orderBy(SpanRow::getFinishedAt).desc());
+      // Count-free keyset page: pageSize rows newest-first, continuing strictly behind the cursor
+      // of the previously displayed page. A full page means older traces may exist
+      spans = q.findPage(new Top(pageSize), orderByFinishedAt, orderById);
+      hasMore = spans.size() == pageSize;
     } else {
-      spans = findInContents(q, filterByLogContains);
+      // The log-contents filter scans the log files of every candidate span -- expensive, so only
+      // the newest spans within the user-selected window are scanned. Pagination is disabled while
+      // this filter is active, matches outside the window are not reported
+      List<SpanRow> candidates = q.findPage(new Top(scanLimit), orderByFinishedAt, orderById);
+      logScanTruncated = candidates.size() == scanLimit;
+      String lowerCase = filterByLogContains.toLowerCase();
+      spans =
+          candidates.stream()
+              .filter(spanRow -> traceContains(spanRow.getTraceId(), lowerCase))
+              .toList();
+      hasMore = false;
     }
-    SpansResponseDto resultDto = buildSpansResponseDto(spans, tz);
+    SpansResponseDto resultDto =
+        buildSpansResponseDto(spans, tz, pageSize, hasMore, logScanTruncated);
     log.info("After query");
 
     model.addAttribute("result", resultDto);
-    model.addAttribute("pager", buildPager(spans));
-    model.addAttribute("offset", offset);
-    model.addAttribute("max", max);
 
     log.info("End of index method");
     return "index";
   }
 
-  private List<Page> buildPager(PaginatedList<SpanRow> spans) {
-    List<Page> pages = new LinkedList<>();
-    int max = (int) spans.getPagerParams().getMax();
-    // NOTE: Do not show too many pages -- this is just cluttering screen space and not really
-    // useful
-    for (int i = 0; i < spans.getTotalResults() && pages.size() < 50; i += max) {
-      Page page = new Page();
-      page.setIdx(i / max);
-      page.setOffset(i);
-      page.setCurrent(spans.getPagerParams().getOffset() == i);
-      page.setMax(max);
-      pages.add(page);
+  /**
+   * Keyset paging cursor: continue right after the oldest row of the previously displayed page.
+   * Rows sharing the boundary millisecond are ordered by id, so the cursor must mirror that
+   * tie-break -- a plain "finishedAt older than the boundary" predicate would silently skip tied
+   * rows
+   */
+  private void applyKeysetCursor(Query<String, SpanRow> q, Long olderThan, String olderSpanId) {
+    if (olderThan == null) {
+      return;
     }
-    return pages;
+    if (StringUtils.hasText(olderSpanId)) {
+      Query<String, SpanRow> tiedOlder = spanRowService.query();
+      tiedOlder.eq(SpanRow::getFinishedAt, olderThan);
+      tiedOlder.less(SpanRow::getId, olderSpanId);
+      q.or(spanRowService.query().less(SpanRow::getFinishedAt, olderThan), tiedOlder);
+    } else {
+      q.less(SpanRow::getFinishedAt, olderThan);
+    }
   }
 
   private Query<String, SpanRow> buildQuery(
@@ -257,12 +291,28 @@ public class IndexController {
     return null;
   }
 
-  private SpansResponseDto buildSpansResponseDto(PaginatedList<SpanRow> spans, ZoneId tz) {
+  /**
+   * Assembles the page result: the displayed time span between the newest and the oldest rows and,
+   * when a full page was returned, the keyset cursor pointing at the oldest displayed row
+   */
+  private SpansResponseDto buildSpansResponseDto(
+      List<SpanRow> spans, ZoneId tz, int pageSize, boolean hasMore, boolean logScanTruncated) {
     SpansResponseDto ret = new SpansResponseDto();
     ret.setTimezone(tz);
-    ret.setTotalResults(spans.getTotalResults());
-    ret.setPagerParams(spans.getPagerParams());
-    ret.setItems(spans.getItems().stream().map(x -> toSpanDto(x, tz)).collect(Collectors.toList()));
+    ret.setPageSize(pageSize);
+    ret.setHasMore(hasMore);
+    ret.setLogScanTruncated(logScanTruncated);
+    ret.setItems(spans.stream().map(x -> toSpanDto(x, tz)).collect(Collectors.toList()));
+    if (!spans.isEmpty()) {
+      SpanRow newest = spans.get(0);
+      SpanRow oldest = spans.get(spans.size() - 1);
+      ret.setDisplayedTimeSpan(
+          HumanReadableDuration.format(newest.getFinishedAt() - oldest.getFinishedAt()));
+      if (hasMore) {
+        ret.setOlderThanFinishedAt(oldest.getFinishedAt());
+        ret.setOlderThanSpanId(oldest.getId());
+      }
+    }
     return ret;
   }
 
@@ -623,15 +673,6 @@ public class IndexController {
     }
     int dotPos = ret.lastIndexOf('.');
     return ret.substring(dotPos + 1);
-  }
-
-  private PaginatedList<SpanRow> findInContents(
-      Query<String, SpanRow> q, String filterByLogContains) {
-    List<SpanRow> spans = q.findAll(spanRowService.orderBy(SpanRow::getFinishedAt).desc());
-    String lowerCase = filterByLogContains.toLowerCase();
-    List<SpanRow> list =
-        spans.stream().filter(spanRow -> traceContains(spanRow.getTraceId(), lowerCase)).toList();
-    return new PaginatedList<>(PagerParams.ALL, list, list.size());
   }
 
   private boolean traceContains(String traceId, String needleLower) {
