@@ -2,8 +2,11 @@ package org.dlog.webapp.utils;
 
 import com.google.common.base.Preconditions;
 import java.time.Duration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public class PostponedRun {
+  private static final Logger log = LoggerFactory.getLogger(PostponedRun.class);
 
   private final Runnable runnable;
   private final Object syncRoot;
@@ -50,8 +53,15 @@ public class PostponedRun {
             if (isItTimeToRunRunnable()) {
               synchronized (syncRoot) {
                 if (isItTimeToRunRunnable()) {
-                  processedAt = expiresAt;
-                  runnable.run();
+                  try {
+                    runnable.run();
+                    // Mark as processed only after a successful run: a failed run leaves
+                    // processedAt stale so the failure is retried on the next pooling wake,
+                    // instead of stranding the deferred work.
+                    processedAt = expiresAt;
+                  } catch (Exception e) {
+                    log.warn("Deferred run failed, will retry on next pooling wake", e);
+                  }
                 }
               }
             }

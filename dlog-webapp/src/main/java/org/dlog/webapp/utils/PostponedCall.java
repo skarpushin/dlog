@@ -5,6 +5,8 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.function.BiConsumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Utility class that implements logic of postponing some operation on subjects of the same type.
@@ -19,6 +21,8 @@ import java.util.function.BiConsumer;
  * @param <TSubject>
  */
 public class PostponedCall<TKey, TSubject> {
+  private static final Logger log = LoggerFactory.getLogger(PostponedCall.class);
+
   private final Map<TKey, DelayedItem<TSubject>> items = new HashMap<>();
   private final long maxAgeMillis;
   private final BiConsumer<TKey, TSubject> actionHandler;
@@ -76,8 +80,15 @@ public class PostponedCall<TKey, TSubject> {
       DelayedItem<TSubject> value = entry.getValue();
 
       if (value.isExpired(now)) {
-        actionHandler.accept(entry.getKey(), value.subject);
-        iter.remove();
+        try {
+          actionHandler.accept(entry.getKey(), value.subject);
+          iter.remove();
+        } catch (Exception e) {
+          // A single failed flush must not abort the pass: the failed item stays queued so it
+          // is retried on the next pass, and the remaining items still get processed.
+          log.warn(
+              "Deferred action for key \"{}\" failed, will retry on next pass", entry.getKey(), e);
+        }
       }
     }
   }
