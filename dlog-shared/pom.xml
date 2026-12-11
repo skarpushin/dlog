@@ -13,6 +13,14 @@
     <name>dlog-shared</name>
     <description>Shared code/apis for Distributed Logging</description>
 
+    <url>https://github.com/skarpushin/dlog</url>
+
+    <scm>
+        <url>https://github.com/skarpushin/dlog</url>
+        <connection>scm:git:git://github.com/skarpushin/dlog</connection>
+        <developerConnection>scm:git:ssh://github.com:skarpushin/dlog.git</developerConnection>
+    </scm>
+
     <properties>
         <modular-name>shared</modular-name>
     </properties>

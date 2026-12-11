@@ -13,6 +13,14 @@
     <name>dlog-client</name>
     <description>Client code to be re-used within Spring backends</description>
 
+    <url>https://github.com/skarpushin/dlog</url>
+
+    <scm>
+        <url>https://github.com/skarpushin/dlog</url>
+        <connection>scm:git:git://github.com/skarpushin/dlog</connection>
+        <developerConnection>scm:git:ssh://github.com:skarpushin/dlog.git</developerConnection>
+    </scm>
+
     <properties>
         <modular-name>client</modular-name>
     </properties>

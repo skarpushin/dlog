@@ -14,6 +14,14 @@
     <name>dlog-bom</name>
     <description>Bill of Materials (BOM) for Distributed Logging client libraries</description>
 
+    <url>https://github.com/skarpushin/dlog</url>
+
+    <scm>
+        <url>https://github.com/skarpushin/dlog</url>
+        <connection>scm:git:git://github.com/skarpushin/dlog</connection>
+        <developerConnection>scm:git:ssh://github.com:skarpushin/dlog.git</developerConnection>
+    </scm>
+
     <dependencyManagement>
         <dependencies>
             <dependency>
