@@ -25,7 +25,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Function;
 import org.apache.commons.io.FileUtils;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
@@ -43,20 +42,22 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.summerb.easycrud.query.OrderBy;
 import org.summerb.easycrud.query.Query;
+import org.summerb.methodCapturers.SerializableFunction;
 import org.summerb.utils.easycrud.api.dto.PagerParams;
 
 /**
- * Verifies that {@link LogsCleanUpScheduledTask#eliminateExcessiveSpaceConsumption()} deletes
- * traces in batched pages: one {@code findPage} per page of the oldest traces, one query per table
- * per page, and the bytes reported by {@link LogLinesIoService#delete(String)} subtracted locally -
- * so there is no directory re-scan and no repeated page requests after every deleted trace. A page
- * is processed as a whole even when the threshold is crossed in the middle, and a failure to delete
+ * Verifies that the space cleanup pass ({@code eliminateExcessiveSpaceConsumption}) deletes traces
+ * in batched pages: one {@code findPage} per page of the oldest traces, one query per table per
+ * page, and the bytes reported by {@link LogLinesIoService#delete(String)} subtracted locally - so
+ * there is no directory re-scan and no repeated page requests after every deleted trace. A page is
+ * processed as a whole even when the threshold is crossed in the middle, and a failure to delete
  * one trace's files neither aborts the run nor affects the other traces.
  *
- * <p>Also verifies that {@link LogsCleanUpScheduledTask#deleteOldLogs()} deletes DB rows in
- * batches: one query per table for a whole page of traces, requested by pages of {@link
+ * <p>Also verifies that the age pass ({@code deleteOldLogs}) deletes DB rows in batches: one query
+ * per table for a whole page of traces, requested by pages of {@link
  * LogsCleanUpScheduledTask#AGE_PASS_PAGE_SIZE} traces.
  *
  * <p>And that the bytes freed by a run are reported back to the {@link StoredLogsSizeCache}
@@ -97,23 +98,29 @@ class LogsCleanUpScheduledTaskTest {
     when(spanRowService.query()).thenReturn(spanQuery);
     when(exceptionInstanceRowService.query()).thenReturn(exceptionQuery);
     // Fluent Query API: all condition builders return the same query mock
-    doReturn(spanQuery).when(spanQuery).eq(any(Function.class), any());
-    doReturn(spanQuery).when(spanQuery).le(any(Function.class), any());
-    doReturn(exceptionQuery).when(exceptionQuery).eq(any(Function.class), any());
+    doReturn(spanQuery)
+        .when(spanQuery)
+        .eq(any(SerializableFunction.class), ArgumentMatchers.<String>any());
+    doReturn(spanQuery)
+        .when(spanQuery)
+        .le(any(SerializableFunction.class), ArgumentMatchers.<Long>any());
+    doReturn(exceptionQuery)
+        .when(exceptionQuery)
+        .eq(any(SerializableFunction.class), ArgumentMatchers.<String>any());
     doAnswer(
             inv -> {
               spanInValues.add((Collection<?>) inv.getArgument(1));
               return spanQuery;
             })
         .when(spanQuery)
-        .in(any(Function.class), any());
+        .in(any(SerializableFunction.class), ArgumentMatchers.<Collection<String>>any());
     doAnswer(
             inv -> {
               exceptionInValues.add((Collection<?>) inv.getArgument(1));
               return exceptionQuery;
             })
         .when(exceptionQuery)
-        .in(any(Function.class), any());
+        .in(any(SerializableFunction.class), ArgumentMatchers.<Collection<String>>any());
     // deleteOldLogs() runs after the space cleanup; it must see no pages to delete
     when(spanQuery.findPage(any(PagerParams.class), any(OrderBy[].class))).thenReturn(List.of());
   }
@@ -335,7 +342,7 @@ class LogsCleanUpScheduledTaskTest {
               return spanQuery;
             })
         .when(spanQuery)
-        .eq(any(Function.class), any());
+        .eq(any(SerializableFunction.class), ArgumentMatchers.<String>any());
     when(spanQuery.findFirst(any(OrderBy[].class)))
         .thenAnswer(inv -> "known".equals(probedTraceId.get()) ? trace("known") : null);
     // mimic the real file-based IO service: delete removes the whole "{traceId}" file family

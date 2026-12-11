@@ -10,7 +10,6 @@ import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.commons.io.FileUtils;
@@ -26,9 +25,6 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.util.StringUtils;
 import org.summerb.easycrud.query.OrderBy;
 import org.summerb.easycrud.query.Query;
-import org.summerb.easycrud.row.HasId;
-import org.summerb.utils.easycrud.api.dto.PagerParams;
-import org.summerb.utils.easycrud.api.dto.PaginatedList;
 import org.summerb.utils.easycrud.api.dto.Top;
 
 /**
@@ -300,22 +296,6 @@ public class LogsCleanUpScheduledTask {
    */
   private boolean traceExists(String traceId) {
     return spanRowService.query().eq(SpanRow::getTraceId, traceId).findFirst() != null;
-  }
-
-  // TBD: Move to summerb exports => and then to service and query themselves
-  public static <TId, TRow extends HasId<TId>> void paginateThrough(
-      Query<TId, TRow> query, int pageSize, OrderBy orderBy, Consumer<TRow> rowCallback) {
-
-    PagerParams pager = new PagerParams(0, pageSize);
-    PaginatedList<TRow> results = query.find(pager, orderBy);
-    while (results.getHasItems()) {
-      results.getItems().forEach(rowCallback);
-
-      pager =
-          new PagerParams(
-              results.getPagerParams().getOffset() + results.getItems().size(), pageSize);
-      results = query.find(pager, orderBy);
-    }
   }
 
   /**

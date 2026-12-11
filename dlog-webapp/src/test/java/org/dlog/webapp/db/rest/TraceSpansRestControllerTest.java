@@ -11,7 +11,6 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
-import java.util.function.Function;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.rows.SpanRow;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,6 +21,7 @@ import org.summerb.easycrud.query.OrderBy;
 import org.summerb.easycrud.query.OrderByBuilder;
 import org.summerb.easycrud.query.Query;
 import org.summerb.methodCapturers.PropertyNameResolver;
+import org.summerb.methodCapturers.SerializableFunction;
 
 class TraceSpansRestControllerTest {
   private final SpanRowService spanRowService = mock(SpanRowService.class);
@@ -40,7 +40,7 @@ class TraceSpansRestControllerTest {
     // real OrderByBuilder on top of a stubbed resolver, so orderBy(...).asc() is exercised as is
     PropertyNameResolver<SpanRow> resolver = mock(PropertyNameResolver.class);
     when(resolver.resolve(any())).thenReturn("started_at");
-    when(spanRowService.orderBy(any(Function.class)))
+    when(spanRowService.orderBy(any(SerializableFunction.class)))
         .thenAnswer(inv -> new OrderByBuilder<>(resolver, inv.getArgument(0)));
 
     // created after stubbing: the controller constructor already resolves the OrderBy
@@ -77,7 +77,7 @@ class TraceSpansRestControllerTest {
 
     controller.getTraceSpans("t1");
 
-    verify(query).eq(any(Function.class), eq("t1"));
+    verify(query).eq(any(SerializableFunction.class), eq("t1"));
     ArgumentCaptor<OrderBy[]> orderByCaptor = ArgumentCaptor.forClass(OrderBy[].class);
     verify(query).findAll(orderByCaptor.capture());
     assertEquals(1, orderByCaptor.getValue().length);

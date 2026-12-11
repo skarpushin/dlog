@@ -27,6 +27,7 @@ import org.summerb.easycrud.query.OrderBy;
 import org.summerb.easycrud.query.OrderByBuilder;
 import org.summerb.easycrud.query.Query;
 import org.summerb.methodCapturers.PropertyNameResolver;
+import org.summerb.methodCapturers.SerializableFunction;
 import org.summerb.utils.easycrud.api.dto.PagerParams;
 import org.summerb.utils.easycrud.api.dto.PaginatedList;
 import org.summerb.utils.easycrud.api.dto.Top;
@@ -51,7 +52,7 @@ class TraceExceptionsRestControllerTest {
     // real OrderByBuilder on top of a stubbed resolver, so orderBy(...).desc() is exercised as is
     PropertyNameResolver<ExceptionInstanceRow> resolver = mock(PropertyNameResolver.class);
     when(resolver.resolve(any())).thenReturn("seen_at");
-    when(instanceService.orderBy(any(Function.class)))
+    when(instanceService.orderBy(any(SerializableFunction.class)))
         .thenAnswer(inv -> new OrderByBuilder<>(resolver, inv.getArgument(0)));
   }
 
@@ -120,7 +121,7 @@ class TraceExceptionsRestControllerTest {
 
     controller.getTraceExceptions("t1", null);
 
-    verify(query).eq(any(Function.class), eq("t1"));
+    verify(query).eq(any(SerializableFunction.class), eq("t1"));
     ArgumentCaptor<PagerParams> pagerCaptor = ArgumentCaptor.forClass(PagerParams.class);
     ArgumentCaptor<OrderBy[]> orderByCaptor = ArgumentCaptor.forClass(OrderBy[].class);
     verify(query).find(pagerCaptor.capture(), orderByCaptor.capture());
