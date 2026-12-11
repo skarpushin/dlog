@@ -29,7 +29,8 @@ class DLogContextHolderTest {
             DLogContextKeys.DLOG_PARENT_SPAN_ID,
             DLogContextKeys.DLOG_ACTION,
             DLogContextKeys.DLOG_IP,
-            DLogContextKeys.DLOG_USER)) {
+            DLogContextKeys.DLOG_USER,
+            DLogContextKeys.DLOG_TENANT_ID)) {
       MDC.remove(key);
     }
   }
@@ -98,6 +99,31 @@ class DLogContextHolderTest {
     assertNull(MDC.get(DLogContextKeys.DLOG_SPAN_ID));
     assertNull(MDC.get(DLogContextKeys.DLOG_PARENT_SPAN_ID));
     assertNull(MDC.get(DLogContextKeys.DLOG_ACTION));
+  }
+
+  @Test
+  void tenantIdIsStampedIntoMdcLikeUserAndDoesNotLeakOnClose() {
+    try (LogSpan root = DLogContextHolder.rootSpan()) {
+      root.setTenantId("tenant-42");
+      assertEquals("tenant-42", MDC.get(DLogContextKeys.DLOG_TENANT_ID));
+
+      // nested spans in the same thread keep seeing the stamped tenant via the MDC snapshot,
+      // exactly like user/action
+      try (LogSpan nested = DLogContextHolder.newSpan("nested-action")) {
+        assertEquals("tenant-42", MDC.get(DLogContextKeys.DLOG_TENANT_ID));
+
+        // re-stamping inside a nested span stays scoped to it
+        nested.setTenantId("tenant-43");
+        assertEquals("tenant-43", MDC.get(DLogContextKeys.DLOG_TENANT_ID));
+      }
+
+      // closing the nested span must restore the parent's tenant, not leak the nested one
+      assertEquals("tenant-42", MDC.get(DLogContextKeys.DLOG_TENANT_ID));
+    }
+
+    // closing the root span must clear the tenant from the MDC
+    assertNull(DLogContextHolder.getIfPresent());
+    assertNull(MDC.get(DLogContextKeys.DLOG_TENANT_ID));
   }
 
   @Test

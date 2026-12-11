@@ -90,6 +90,7 @@ public class IndexController {
       @RequestParam(name = "till-datetime", required = false) String tillDateTimeStr,
       @RequestParam(name = "user", required = false) String filterByUser,
       @RequestParam(name = "service", required = false) String filterByService,
+      @RequestParam(name = "tenant", required = false) String filterByTenantId,
       @RequestParam(name = "action", required = false) String filterByAction,
       @RequestParam(name = "show-non-root-spans", required = false) boolean showNonRootSpans,
       @RequestParam(name = "only-exceptions", required = false) boolean onlyExceptions,
@@ -110,6 +111,7 @@ public class IndexController {
         model,
         filterByUser,
         filterByService,
+        filterByTenantId,
         filterByAction,
         showNonRootSpans,
         onlyExceptions,
@@ -125,6 +127,7 @@ public class IndexController {
             tillDateTimeStr,
             filterByUser,
             filterByService,
+            filterByTenantId,
             filterByAction,
             showNonRootSpans,
             onlyExceptions,
@@ -140,6 +143,7 @@ public class IndexController {
         buildQuery(
             filterByUser,
             filterByService,
+            filterByTenantId,
             filterByAction,
             showNonRootSpans,
             onlyExceptions,
@@ -204,6 +208,7 @@ public class IndexController {
   private Query<String, SpanRow> buildQuery(
       String filterByUser,
       String filterByService,
+      String filterByTenantId,
       String filterByAction,
       boolean showNonRootSpans,
       boolean onlyExceptions,
@@ -244,6 +249,9 @@ public class IndexController {
     if (StringUtils.hasText(filterByService)) {
       q.eq(SpanRow::getServiceName, filterByService.trim());
     }
+    if (StringUtils.hasText(filterByTenantId)) {
+      q.eq(SpanRow::getTenantId, filterByTenantId.trim());
+    }
     if (StringUtils.hasText(filterByAction)) {
       q.contains(SpanRow::getAction, filterByAction.trim());
     }
@@ -257,6 +265,7 @@ public class IndexController {
       Model model,
       String filterByUser,
       String filterByService,
+      String filterByTenantId,
       String filterByAction,
       boolean showNonRootSpans,
       boolean onlyExceptions,
@@ -270,6 +279,7 @@ public class IndexController {
         "tillDateTime", tillDateTime == null ? "" : tillDateTime.format(DATE_TIME_FORMAT));
     model.addAttribute("filterByUser", filterByUser);
     model.addAttribute("filterByService", filterByService);
+    model.addAttribute("filterByTenantId", filterByTenantId);
     model.addAttribute("filterByAction", filterByAction);
     model.addAttribute("showNonRootSpans", showNonRootSpans);
     model.addAttribute("onlyExceptions", onlyExceptions);
@@ -485,6 +495,9 @@ public class IndexController {
         "  user ID:         "
             + (spanRow.getUserId() == null ? "<not specified>" : spanRow.getUserId()));
     out.println("  user IP:         " + spanRow.getIp());
+    out.println(
+        "  tenant ID:       "
+            + (spanRow.getTenantId() == null ? "<not specified>" : spanRow.getTenantId()));
     out.println("  Started At:      " + formatTimestamp(spanRow.getStartedAt(), tz));
     out.println(
         "  Finished At:     "
@@ -729,6 +742,7 @@ public class IndexController {
       String tillDateTimeStr,
       String filterByUser,
       String filterByService,
+      String filterByTenantId,
       String filterByAction,
       boolean showNonRootSpans,
       boolean onlyExceptions,
@@ -748,6 +762,9 @@ public class IndexController {
     }
     if (StringUtils.hasText(filterByService)) {
       sb.append("&service=").append(URLEncoder.encode(filterByService, StandardCharsets.UTF_8));
+    }
+    if (StringUtils.hasText(filterByTenantId)) {
+      sb.append("&tenant=").append(URLEncoder.encode(filterByTenantId, StandardCharsets.UTF_8));
     }
     if (StringUtils.hasText(filterByAction)) {
       sb.append("&action=").append(URLEncoder.encode(filterByAction, StandardCharsets.UTF_8));

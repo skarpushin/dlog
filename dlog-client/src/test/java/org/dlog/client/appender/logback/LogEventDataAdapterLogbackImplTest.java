@@ -29,7 +29,8 @@ class LogEventDataAdapterLogbackImplTest {
             DLogContextKeys.DLOG_PARENT_SPAN_ID,
             DLogContextKeys.DLOG_ACTION,
             DLogContextKeys.DLOG_USER,
-            DLogContextKeys.DLOG_IP)) {
+            DLogContextKeys.DLOG_IP,
+            DLogContextKeys.DLOG_TENANT_ID)) {
       context.getMDCAdapter().remove(key);
     }
   }
@@ -42,6 +43,7 @@ class LogEventDataAdapterLogbackImplTest {
     context.getMDCAdapter().put(DLogContextKeys.DLOG_ACTION, "DoThing");
     context.getMDCAdapter().put(DLogContextKeys.DLOG_USER, "alice");
     context.getMDCAdapter().put(DLogContextKeys.DLOG_IP, "10.0.0.1");
+    context.getMDCAdapter().put(DLogContextKeys.DLOG_TENANT_ID, "tenant-42");
 
     long before = System.currentTimeMillis();
     LoggingEvent event =
@@ -64,6 +66,7 @@ class LogEventDataAdapterLogbackImplTest {
     assertEquals("DoThing", adapter.getAction());
     assertEquals("alice", adapter.getUser());
     assertEquals("10.0.0.1", adapter.getIp());
+    assertEquals("tenant-42", adapter.getTenantId());
     assertEquals(Thread.currentThread().getName(), adapter.getThread());
     assertEquals("com.example.Mapper", adapter.getLoggerName());
     assertEquals("hello world", adapter.getMessage());
@@ -112,6 +115,7 @@ class LogEventDataAdapterLogbackImplTest {
     assertNull(adapter.getAction());
     assertNull(adapter.getUser());
     assertNull(adapter.getIp());
+    assertNull(adapter.getTenantId());
   }
 
   /**

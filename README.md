@@ -30,6 +30,7 @@ quick and easy access to logs, no BS.
     * Action (which HTTP command was invoked by user or background scheduler)
     * User
     * Client IP
+    * Tenant ID (for multitenant applications)
     * Microservice Name & Version
     * Node/Pod Name & IP
 * DLog Web App processes reported logs and

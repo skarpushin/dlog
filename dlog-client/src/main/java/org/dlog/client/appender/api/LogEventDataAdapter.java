@@ -23,6 +23,8 @@ public interface LogEventDataAdapter {
 
   String getIp();
 
+  String getTenantId();
+
   String getMessage();
 
   ExceptionDescription[] getExceptionsChain();

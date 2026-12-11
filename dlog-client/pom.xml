@@ -91,6 +91,13 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- request/response mocks for the HTTP propagation tests -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-actuator</artifactId>

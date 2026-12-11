@@ -247,13 +247,14 @@ never truncated - it lives in the trace's file):
 
 | Field | Kept characters |
 |---|---|
-| service name | 38 |
-| service version | 29 |
-| node IP | 38 |
-| node name | 38 |
-| action | 127 |
-| user | 49 |
-| IP | 38 |
+| service name | 39 |
+| service version | 30 |
+| node IP | 39 |
+| node name | 39 |
+| action | 128 |
+| user | 50 |
+| IP | 39 |
+| tenant id | 36 |
 
 Server ingestion and persistence:
 

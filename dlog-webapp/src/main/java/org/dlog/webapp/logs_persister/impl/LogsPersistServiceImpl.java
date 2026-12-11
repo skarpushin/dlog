@@ -346,25 +346,28 @@ public class LogsPersistServiceImpl implements LogsPersistService {
 
     private void trimLongtextFieldsIfNeeded(LogEventData dto) {
       if (dto.getServiceName() != null && dto.getServiceName().length() > 39) {
-        dto.setServiceName(dto.getServiceName().substring(0, 38));
+        dto.setServiceName(dto.getServiceName().substring(0, 39));
       }
       if (dto.getServiceVersion() != null && dto.getServiceVersion().length() > 30) {
-        dto.setServiceVersion(dto.getServiceVersion().substring(0, 29));
+        dto.setServiceVersion(dto.getServiceVersion().substring(0, 30));
       }
       if (dto.getNodeIp() != null && dto.getNodeIp().length() > 39) {
-        dto.setNodeIp(dto.getNodeIp().substring(0, 38));
+        dto.setNodeIp(dto.getNodeIp().substring(0, 39));
       }
       if (dto.getNodeName() != null && dto.getNodeName().length() > 39) {
-        dto.setNodeName(dto.getNodeName().substring(0, 38));
+        dto.setNodeName(dto.getNodeName().substring(0, 39));
       }
       if (dto.getAction() != null && dto.getAction().length() > 128) {
-        dto.setAction(dto.getAction().substring(0, 127));
+        dto.setAction(dto.getAction().substring(0, 128));
       }
       if (dto.getUser() != null && dto.getUser().length() > 50) {
-        dto.setUser(dto.getUser().substring(0, 49));
+        dto.setUser(dto.getUser().substring(0, 50));
       }
       if (dto.getIp() != null && dto.getIp().length() > 39) {
-        dto.setIp(dto.getIp().substring(0, 38));
+        dto.setIp(dto.getIp().substring(0, 39));
+      }
+      if (dto.getTenantId() != null && dto.getTenantId().length() > 36) {
+        dto.setTenantId(dto.getTenantId().substring(0, 36));
       }
     }
 
@@ -518,6 +521,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
         ret.setAction(dto.getAction());
         ret.setUserId(dto.getUser());
         ret.setIp(dto.getIp());
+        ret.setTenantId(dto.getTenantId());
         ret.setHasException(isHasException(dto));
         ret.setNoTraceId(isNoTraceId(dto));
         ret = spanRowService.create(ret);
@@ -585,6 +589,10 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       }
       if (!StringUtils.hasText(to.getIp()) && StringUtils.hasText(from.getIp())) {
         to.setIp(from.getIp());
+        isChanged = true;
+      }
+      if (!StringUtils.hasText(to.getTenantId()) && StringUtils.hasText(from.getTenantId())) {
+        to.setTenantId(from.getTenantId());
         isChanged = true;
       }
       if (!to.isHasException() && isHasException(from)) {

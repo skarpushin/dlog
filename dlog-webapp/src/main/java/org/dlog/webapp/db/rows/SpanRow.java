@@ -17,6 +17,7 @@ public class SpanRow implements HasId<String> {
   private String action;
   private String userId;
   private String ip;
+  private String tenantId;
   private boolean hasException;
   private boolean noTraceId;
 
@@ -108,6 +109,14 @@ public class SpanRow implements HasId<String> {
 
   public void setIp(String ip) {
     this.ip = ip;
+  }
+
+  public String getTenantId() {
+    return tenantId;
+  }
+
+  public void setTenantId(String tenantId) {
+    this.tenantId = tenantId;
   }
 
   public boolean isHasException() {

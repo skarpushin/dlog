@@ -78,6 +78,11 @@ public class LogEventDataAdapterLogbackImpl implements LogEventDataAdapter {
   }
 
   @Override
+  public String getTenantId() {
+    return mdcPropertyMap.get(DLogContextKeys.DLOG_TENANT_ID);
+  }
+
+  @Override
   public String getMessage() {
     return logEvent.getFormattedMessage();
   }

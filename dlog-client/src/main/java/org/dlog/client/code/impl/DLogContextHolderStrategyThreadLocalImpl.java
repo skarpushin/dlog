@@ -158,6 +158,11 @@ public class DLogContextHolderStrategyThreadLocalImpl implements DLogContextHold
     }
 
     @Override
+    public void setTenantId(String tenantId) {
+      loggerContextPropagator.setTenantId(tenantId);
+    }
+
+    @Override
     public void close() {
       //noinspection resource
       LogSpan popped = data.get().pop();

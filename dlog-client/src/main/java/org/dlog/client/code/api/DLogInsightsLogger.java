@@ -7,4 +7,6 @@ public interface DLogInsightsLogger {
   void setUser(String user);
 
   void setIP(String ip);
+
+  void setTenantId(String tenantId);
 }

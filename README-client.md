@@ -438,6 +438,25 @@ try(LogSpan ignored = DLogContextHolder.nestedSpan(receivedTraceId, receivedPare
         }
 ```
 
+## Tenant ID
+
+If your application is multitenant, you can stamp a tenant id (for example, a UUID) onto the span - it
+becomes a first-class searchable field, just like user or service name:
+
+```java
+try(LogSpan span = DLogContextHolder.newSpan("processOrder")){
+        span.setTenantId(tenantId); // resolved e.g. from the request or JWT
+        // ... your code goes here
+        }
+```
+
+The tenant id is handled exactly like user: it is a plain MDC-stamped enrichment field, so stamp it
+in each service where you resolve it (typically in the same place you stamp the user, e.g. from the
+security context). Within one service, nested spans opened on the same thread keep seeing the stamped
+value, and it is cleaned up when the span closes. DLog does not propagate the tenant across service
+boundaries via headers - each service stamps its own. Values longer than 36 characters are trimmed
+server-side. On the server, the index page offers a "Tenant" filter and a hideable "Tenant ID" column.
+
 ## Auto-creation of LogSpan for @Scheduled methods
 
 If your application uses `@EnableScheduling`, make sure to wrap executions to automatically create LogSpans.

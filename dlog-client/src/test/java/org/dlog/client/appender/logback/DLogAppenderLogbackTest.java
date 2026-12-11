@@ -360,6 +360,11 @@ class DLogAppenderLogbackTest {
     }
 
     @Override
+    public String getTenantId() {
+      return event.getMDCPropertyMap().get(DLogContextKeys.DLOG_TENANT_ID);
+    }
+
+    @Override
     public String getMessage() {
       return event.getFormattedMessage();
     }

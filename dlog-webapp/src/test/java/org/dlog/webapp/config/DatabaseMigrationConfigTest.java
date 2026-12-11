@@ -29,7 +29,7 @@ class DatabaseMigrationConfigTest {
             .getParser(MASTER_CHANGELOG, resourceAccessor)
             .parse(MASTER_CHANGELOG, new ChangeLogParameters(), resourceAccessor);
 
-    assertEquals(4, changeLog.getChangeSets().size());
+    assertEquals(5, changeLog.getChangeSets().size());
   }
 
   @Test
@@ -39,7 +39,8 @@ class DatabaseMigrationConfigTest {
         List.of(
             "changes/001-create-schema.yaml",
             "changes/002-add-no-trace-id.yaml",
-            "changes/003-add-search-indexes.yaml");
+            "changes/003-add-search-indexes.yaml",
+            "changes/004-add-tenant-id.yaml");
 
     int previousPosition = -1;
     for (String include : includes) {

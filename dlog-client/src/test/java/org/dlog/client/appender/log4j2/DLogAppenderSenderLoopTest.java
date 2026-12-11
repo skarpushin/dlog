@@ -277,6 +277,11 @@ class DLogAppenderSenderLoopTest {
     }
 
     @Override
+    public String getTenantId() {
+      return null;
+    }
+
+    @Override
     public String getMessage() {
       return null;
     }

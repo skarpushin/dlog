@@ -27,6 +27,7 @@ public class LogEventDataMapperImpl implements LogEventDataMapper {
     data.setAction(logEventDataAdapter.getAction());
     data.setUser(logEventDataAdapter.getUser());
     data.setIp(logEventDataAdapter.getIp());
+    data.setTenantId(logEventDataAdapter.getTenantId());
     data.setMessage(logEventDataAdapter.getMessage());
     data.setExceptionsChain(logEventDataAdapter.getExceptionsChain());
     data.setServiceName(microserviceExecutionInfo.getServiceName());

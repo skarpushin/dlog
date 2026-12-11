@@ -16,6 +16,7 @@ public class LoggerContextPropagatorLog4j2Impl implements LoggerContextPropagato
   public static final String DLOG_ACTION = DLogContextKeys.DLOG_ACTION;
   public static final String DLOG_IP = DLogContextKeys.DLOG_IP;
   public static final String DLOG_USER = DLogContextKeys.DLOG_USER;
+  public static final String DLOG_TENANT_ID = DLogContextKeys.DLOG_TENANT_ID;
 
   @Override
   public Object push(DLogContext context) {
@@ -39,6 +40,7 @@ public class LoggerContextPropagatorLog4j2Impl implements LoggerContextPropagato
     MDC.remove(DLogContextKeys.DLOG_ACTION);
     MDC.remove(DLogContextKeys.DLOG_IP);
     MDC.remove(DLogContextKeys.DLOG_USER);
+    MDC.remove(DLogContextKeys.DLOG_TENANT_ID);
     if (loggingContextSnapshot != null) {
       MDC.setContextMap((Map<String, String>) loggingContextSnapshot);
     }
@@ -62,5 +64,10 @@ public class LoggerContextPropagatorLog4j2Impl implements LoggerContextPropagato
   @Override
   public void setIP(String ip) {
     MDC.put(DLogContextKeys.DLOG_IP, ip);
+  }
+
+  @Override
+  public void setTenantId(String tenantId) {
+    MDC.put(DLogContextKeys.DLOG_TENANT_ID, tenantId);
   }
 }

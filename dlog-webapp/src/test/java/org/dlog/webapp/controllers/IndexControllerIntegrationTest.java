@@ -189,6 +189,105 @@ class IndexControllerIntegrationTest {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("databases")
+  void tenantIdIsPersistedAndFilterable(String db, String profile, String dbCode) {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      LogsPersistService persister = ctx.getBean(LogsPersistService.class);
+      JdbcTemplate jdbc = jdbcTemplate(ctx);
+      IndexController controller = ctx.getBean(IndexController.class);
+      cleanLogDataTables(jdbc);
+
+      String tenantTrace = "tt" + dbCode + "1";
+      String otherTrace = "tv" + dbCode + "1";
+      LogEventData withTenant =
+          event(tenantTrace, "ts" + dbCode + "1", "tenant action", "hello tenant");
+      withTenant.setTenantId("tenant-" + dbCode);
+      persister.persist(withTenant);
+      persister.persist(event(otherTrace, "tw" + dbCode + "1", "other action", "hello other"));
+
+      // Span rows are created (not deferred) right away, so the column can be read directly.
+      // An over-long tenant must be trimmed to the 36-char column width, while a full UUID
+      // tenant (exactly 36 chars) must be stored as-is
+      String longTenant = "tenant-0123456789-0123456789-0123456789";
+      String longTenantPrefix = longTenant.substring(0, 36);
+      LogEventData longTenantEvent =
+          event(tenantTrace + "x", "tx" + dbCode + "1", "long tenant action", "hello long");
+      longTenantEvent.setTenantId(longTenant + "-this-part-must-be-trimmed");
+      persister.persist(longTenantEvent);
+      assertEquals(
+          longTenantPrefix,
+          readSpanTenant(jdbc, "tx" + dbCode + "1"),
+          "over-long tenant must be trimmed to the column size");
+      String uuidTenant = "01234567-89ab-cdef-0123-456789abcdef";
+      LogEventData uuidTenantEvent =
+          event(tenantTrace + "u", "ts" + dbCode + "u", "uuid tenant action", "hello uuid");
+      uuidTenantEvent.setTenantId(uuidTenant);
+      persister.persist(uuidTenantEvent);
+      assertEquals(
+          uuidTenant,
+          readSpanTenant(jdbc, "ts" + dbCode + "u"),
+          "36-char UUID tenant must be stored untrimmed");
+      assertEquals(
+          "tenant-" + dbCode,
+          readSpanTenant(jdbc, "ts" + dbCode + "1"),
+          "tenant id must be persisted on the span row");
+      assertNull(
+          readSpanTenant(jdbc, "tw" + dbCode + "1"), "span without tenant must have no tenant id");
+
+      // Filter by tenant: only the matching span is listed
+      SpansResponseDto filtered = queryIndexByTenant(controller, "tenant-" + dbCode);
+      assertEquals(1, filtered.getItems().size(), "tenant filter must match only the tenant span");
+      assertEquals(
+          List.of(tenantTrace),
+          filtered.getItems().stream().map(x -> x.getRow().getTraceId()).toList());
+
+      // A non-matching tenant returns nothing
+      assertTrue(queryIndexByTenant(controller, "no-such-tenant").getItems().isEmpty());
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void overLongFieldsAreTrimmedToExactColumnWidths(String db, String profile, String dbCode) {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      LogsPersistService persister = ctx.getBean(LogsPersistService.class);
+      JdbcTemplate jdbc = jdbcTemplate(ctx);
+      cleanLogDataTables(jdbc);
+
+      // Values longer than a column are cut to exactly its width, so a value as long as the
+      // column itself must be stored untrimmed (50-char user, 128-char action, ...)
+      String user50 = "u".repeat(50);
+      String action128 = "a".repeat(128);
+      String serviceName39 = "s".repeat(39);
+      String serviceVersion30 = "v".repeat(30);
+      String ip39 = "9".repeat(39);
+      String nodeName39 = "n".repeat(39);
+      String spanId = "tlong" + dbCode;
+      LogEventData longFields =
+          event("t8" + dbCode + "1", spanId, action128 + "-tail", "hello long fields");
+      longFields.setUser(user50 + "-tail");
+      longFields.setServiceName(serviceName39 + "-tail");
+      longFields.setServiceVersion(serviceVersion30 + "-tail");
+      longFields.setNodeIp(ip39 + "-tail");
+      longFields.setNodeName(nodeName39 + "-tail");
+      longFields.setIp(ip39 + "-tail");
+      persister.persist(longFields);
+
+      assertEquals(
+          user50, readSpanColumn(jdbc, spanId, "user_id"), "user must keep the full column width");
+      assertEquals(
+          action128,
+          readSpanColumn(jdbc, spanId, "action"),
+          "action must keep the full column width");
+      assertEquals(serviceName39, readSpanColumn(jdbc, spanId, "service_name"));
+      assertEquals(serviceVersion30, readSpanColumn(jdbc, spanId, "service_version"));
+      assertEquals(ip39, readSpanColumn(jdbc, spanId, "node_ip"));
+      assertEquals(nodeName39, readSpanColumn(jdbc, spanId, "node_name"));
+      assertEquals(ip39, readSpanColumn(jdbc, spanId, "ip"));
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
   void traceAndSpanViewsRenderSpanRowHeaders(String db, String profile, String dbCode)
       throws Exception {
     try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
@@ -465,6 +564,7 @@ class IndexControllerIntegrationTest {
     assertTrue(view.contains("action:          "));
     assertTrue(view.contains("user ID:         "));
     assertTrue(view.contains("user IP:         "));
+    assertTrue(view.contains("tenant ID:       "));
     assertTrue(view.contains("Started At:      "));
     assertTrue(view.contains("Finished At:     "));
     assertTrue(view.contains("node IP / Name:  "));
@@ -498,12 +598,22 @@ class IndexControllerIntegrationTest {
         null,
         null,
         null,
+        null,
         false,
         false,
         showNoTraceId,
         null,
         olderThan,
         olderSpan);
+    return (SpansResponseDto) model.getAttribute("result");
+  }
+
+  /** Runs the index search with the given tenant filter and no other filters */
+  private static SpansResponseDto queryIndexByTenant(IndexController controller, String tenant) {
+    Model model = new ExtendedModelMap();
+    controller.index(
+        model, null, null, null, null, null, null, null, tenant, null, false, false, false, null,
+        null, null);
     return (SpansResponseDto) model.getAttribute("result");
   }
 
@@ -516,6 +626,7 @@ class IndexControllerIntegrationTest {
         null,
         null,
         scanLimitCookie,
+        null,
         null,
         null,
         null,
@@ -844,6 +955,15 @@ class IndexControllerIntegrationTest {
 
   private static Boolean readSpanFlag(JdbcTemplate jdbc, String spanId) {
     return jdbc.queryForObject("SELECT no_trace_id FROM spans WHERE id = ?", Boolean.class, spanId);
+  }
+
+  private static String readSpanTenant(JdbcTemplate jdbc, String spanId) {
+    return jdbc.queryForObject("SELECT tenant_id FROM spans WHERE id = ?", String.class, spanId);
+  }
+
+  private static String readSpanColumn(JdbcTemplate jdbc, String spanId, String column) {
+    return jdbc.queryForObject(
+        "SELECT " + column + " FROM spans WHERE id = ?", String.class, spanId);
   }
 
   /** Polls until the span's flag equals {@code expected} (deferred UPDATE flush) or deadline. */

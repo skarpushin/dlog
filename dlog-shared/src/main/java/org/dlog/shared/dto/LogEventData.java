@@ -32,6 +32,9 @@ public class LogEventData implements Serializable {
   /** Exceptions chain, if any. First exception is topmost, and last is a root cause. */
   private ExceptionDescription[] exceptionsChain;
 
+  /** Tenant ID of the consumer application which emitted this event, if configured. */
+  private String tenantId;
+
   private String severity;
   private String thread;
   private String loggerName;
@@ -168,5 +171,13 @@ public class LogEventData implements Serializable {
 
   public void setNodeName(String nodeName) {
     this.nodeName = nodeName;
+  }
+
+  public String getTenantId() {
+    return tenantId;
+  }
+
+  public void setTenantId(String tenantId) {
+    this.tenantId = tenantId;
   }
 }

@@ -309,6 +309,50 @@
             height: 18px;
         }
 
+        /* show/hide switch for the optional columns (Tenant ID, Node IP, Node, Service Version).
+           The JS puts a hide-col-<name> class on the table when a column is switched off */
+        table.hide-col-node-ip .col-node-ip,
+        table.hide-col-node .col-node,
+        table.hide-col-service-version .col-service-version,
+        table.hide-col-tenant .col-tenant {
+            display: none;
+        }
+
+        .columns-menu {
+            position: relative;
+            font-size: 0.9em;
+            margin-right: 12px;
+        }
+
+        .columns-menu summary {
+            cursor: pointer;
+            opacity: 0.8;
+            list-style: none;
+            white-space: nowrap;
+        }
+
+        .columns-menu summary::-webkit-details-marker {
+            display: none;
+        }
+
+        .columns-menu .columns-list {
+            position: absolute;
+            right: 0;
+            z-index: 500;
+            margin-top: 6px;
+            padding: 8px 12px;
+            background-color: #4A4E69;
+            color: #E0E5DF;
+            border-radius: 4px;
+            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+            white-space: nowrap;
+        }
+
+        .columns-menu .columns-list label {
+            display: block;
+            margin: 2px 0;
+        }
+
     </style>
 </head>
 <body>
@@ -343,6 +387,15 @@
                     th:text="${limit}"
                     th:selected="${limit == scanLimit}"></option>
         </select>
+        <details class="columns-menu">
+            <summary title="Show or hide optional table columns (remembered for this browser)">Columns</summary>
+            <div class="columns-list" id="columns-list">
+                <label><input type="checkbox" data-col="tenant" checked> Tenant ID</label>
+                <label><input type="checkbox" data-col="node-ip" checked> Node IP</label>
+                <label><input type="checkbox" data-col="node" checked> Node</label>
+                <label><input type="checkbox" data-col="service-version" checked> Service Version</label>
+            </div>
+        </details>
         <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
     </div>
 </div>
@@ -363,6 +416,9 @@
 
         <label for="service">Service:</label>
         <input class="chars_16" type="text" th:value="${filterByService}" id="service" name="service">
+
+        <label for="tenant">Tenant:</label>
+        <input class="chars_16" type="text" th:value="${filterByTenantId}" id="tenant" name="tenant">
 
         <label for="action">Action:</label>
         <input class="chars_16" type="text" th:value="${filterByAction}" id="action" name="action">
@@ -406,6 +462,10 @@
 
             <dt>Service</dt>
             <dd>Exact match of the service name.</dd>
+
+            <dt>Tenant</dt>
+            <dd>Exact match of the tenant ID stamped by the application (for example, a tenant
+                identifier of a multitenant service).</dd>
 
             <dt>Action</dt>
             <dd>Matches actions containing the entered text (substring match).</dd>
@@ -471,9 +531,10 @@
         <th class="min-width">Exc</th>
         <th>Action</th>
         <th class="min-width">User IP</th>
-        <th class="min-width">Node IP</th>
-        <th class="min-width">Node</th>
-        <th class="min-width">Service Version</th>
+        <th class="min-width col-tenant">Tenant ID</th>
+        <th class="min-width col-node-ip">Node IP</th>
+        <th class="min-width col-node">Node</th>
+        <th class="min-width col-service-version">Service Version</th>
     </tr>
     <tr th:each="dto : ${result.items}">
         <td class="min-width" th:text="${dto.timestamp}">
@@ -535,9 +596,14 @@
                 th:if="${filterable}" class="filter-cell" data-filter-for="user"
                 th:attr="data-filter-value=${dto.row.ip}"
                 th:text="${dto.row.ip}">123.123.123.123</span></td>
-        <td class="min-width" th:text="${dto.row.nodeIp}">123.123.123.123</td>
-        <td class="min-width" th:text="${dto.row.nodeName}">user.user@domain.com</td>
-        <td class="min-width" th:text="${dto.row.serviceVersion}">asdasd-12312312</td>
+        <td class="min-width col-tenant"
+            th:with="filterable=${!#strings.isEmpty(dto.row.tenantId)}"><span
+                th:if="${filterable}" class="filter-cell" data-filter-for="tenant"
+                th:attr="data-filter-value=${dto.row.tenantId}"
+                th:text="${dto.row.tenantId}">tenant-1</span></td>
+        <td class="min-width col-node-ip" th:text="${dto.row.nodeIp}">123.123.123.123</td>
+        <td class="min-width col-node" th:text="${dto.row.nodeName}">user.user@domain.com</td>
+        <td class="min-width col-service-version" th:text="${dto.row.serviceVersion}">asdasd-12312312</td>
     </tr>
 </table>
 
@@ -720,6 +786,57 @@
                 + ';path=/;max-age=31536000;SameSite=Lax';
             window.location.reload();
         });
+    })();
+
+    (function () {
+        // show/hide the optional table columns; the choice is remembered for this browser
+        const STORAGE_KEY = 'index-hidden-columns';
+        const table = document.querySelector('table');
+        const checkboxes = document.querySelectorAll('#columns-list input[type="checkbox"]');
+
+        let hiddenColumns = [];
+        try {
+            const stored = localStorage.getItem(STORAGE_KEY);
+            if (stored) {
+                hiddenColumns = JSON.parse(stored);
+            }
+        } catch (e) {
+            // broken storage contents: fall back to all columns visible
+            hiddenColumns = [];
+        }
+        if (!Array.isArray(hiddenColumns)) {
+            hiddenColumns = [];
+        }
+
+        function apply() {
+            checkboxes.forEach(function (checkbox) {
+                const col = checkbox.getAttribute('data-col');
+                const hidden = hiddenColumns.includes(col);
+                checkbox.checked = !hidden;
+                table.classList.toggle('hide-col-' + col, hidden);
+            });
+        }
+
+        checkboxes.forEach(function (checkbox) {
+            checkbox.addEventListener('change', function () {
+                const col = checkbox.getAttribute('data-col');
+                if (checkbox.checked) {
+                    hiddenColumns = hiddenColumns.filter(function (hiddenCol) {
+                        return hiddenCol !== col;
+                    });
+                } else {
+                    hiddenColumns.push(col);
+                }
+                try {
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(hiddenColumns));
+                } catch (e) {
+                    // storage unavailable: the choice just won't survive a reload
+                }
+                apply();
+            });
+        });
+
+        apply();
     })();
 </script>
 </body>

@@ -12,6 +12,7 @@ public final class DLogContextKeys {
   public static final String DLOG_ACTION = "DLOG_ACTION";
   public static final String DLOG_IP = "DLOG_IP";
   public static final String DLOG_USER = "DLOG_USER";
+  public static final String DLOG_TENANT_ID = "DLOG_TENANT_ID";
 
   private DLogContextKeys() {}
 }

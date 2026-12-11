@@ -76,6 +76,11 @@ public class LogEventDataAdapterLog4j2Impl implements LogEventDataAdapter {
   }
 
   @Override
+  public String getTenantId() {
+    return contextData.getValue(DLogContextKeys.DLOG_TENANT_ID);
+  }
+
+  @Override
   public String getMessage() {
     return logEvent.getMessage().getFormattedMessage();
   }

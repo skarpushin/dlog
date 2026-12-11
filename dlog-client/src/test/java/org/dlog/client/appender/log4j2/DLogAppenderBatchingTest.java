@@ -239,6 +239,11 @@ class DLogAppenderBatchingTest {
     }
 
     @Override
+    public String getTenantId() {
+      return null;
+    }
+
+    @Override
     public String getMessage() {
       return message;
     }
