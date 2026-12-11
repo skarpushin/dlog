@@ -24,7 +24,7 @@
 
         table {
             font-size: 0.9em;
-            width: 100%;
+            width: calc(100% - 6px);
             margin: 6px 3px;
             border-collapse: collapse;
         }
@@ -318,37 +318,73 @@
             display: none;
         }
 
-        .columns-menu {
+        /* all page settings (Timezone, Rows, Log search depth, Columns) collected
+           into one popup; descriptions briefly explain what each setting does */
+        .settings-menu {
             position: relative;
             font-size: 0.9em;
             margin-right: 12px;
         }
 
-        .columns-menu summary {
+        .settings-menu summary {
             cursor: pointer;
             opacity: 0.8;
             list-style: none;
             white-space: nowrap;
         }
 
-        .columns-menu summary::-webkit-details-marker {
+        .settings-menu summary::-webkit-details-marker {
             display: none;
         }
 
-        .columns-menu .columns-list {
+        .settings-menu .settings-panel {
             position: absolute;
             right: 0;
             z-index: 500;
             margin-top: 6px;
-            padding: 8px 12px;
+            padding: 10px 14px;
             background-color: #4A4E69;
             color: #E0E5DF;
             border-radius: 4px;
             box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
-            white-space: nowrap;
+            width: 300px;
+            box-sizing: border-box;
         }
 
-        .columns-menu .columns-list label {
+        .settings-panel .setting {
+            margin-bottom: 12px;
+        }
+
+        .settings-panel .settings-apply {
+            width: 100%;
+            padding: 5px 15px;
+            border: none;
+            border-radius: 4px;
+            color: #F2E9E4;
+            background-color: #22223B;
+            cursor: pointer;
+        }
+
+        .settings-panel .settings-apply:hover {
+            color: #fff;
+        }
+
+        .settings-panel .setting-title {
+            font-weight: bold;
+            margin: 0;
+        }
+
+        .settings-panel .setting-desc {
+            margin: 2px 0 4px 0;
+            font-size: 0.9em;
+            opacity: 0.8;
+        }
+
+        .settings-panel select {
+            width: 100%;
+        }
+
+        .settings-panel .columns-list label {
             display: block;
             margin: 2px 0;
         }
@@ -364,36 +400,51 @@
         <a th:href="@{/metrics}" style="color:#E0E5DF;margin-right:12px;text-decoration:none;">Metrics</a>
     </div>
     <div style="display:flex;align-items:center;">
-        <label for="timezone-select" style="font-size: 0.9em; opacity: 0.8; margin-right: 6px;">Timezone:</label>
-        <select id="timezone-select" style="margin-right: 12px;">
-            <option th:each="zone : ${availableTimeZones}"
-                    th:value="${zone}"
-                    th:text="${zone}"
-                    th:selected="${zone == tz.id}"></option>
-        </select>
-        <label for="page-size-select" style="font-size: 0.9em; opacity: 0.8; margin-right: 6px;">Rows:</label>
-        <select id="page-size-select" style="margin-right: 12px;"
-                title="How many traces to display at once (remembered for this browser)">
-            <option th:each="size : ${pageSizeOptions}"
-                    th:value="${size}"
-                    th:text="${size}"
-                    th:selected="${size == pageSize}"></option>
-        </select>
-        <label for="scan-limit-select" style="font-size: 0.9em; opacity: 0.8; margin-right: 6px;">Log search depth:</label>
-        <select id="scan-limit-select" style="margin-right: 12px;"
-                title="How many newest matching spans the 'Log contains' search scans in trace log files (remembered for this browser)">
-            <option th:each="limit : ${scanLimitOptions}"
-                    th:value="${limit}"
-                    th:text="${limit}"
-                    th:selected="${limit == scanLimit}"></option>
-        </select>
-        <details class="columns-menu">
-            <summary title="Show or hide optional table columns (remembered for this browser)">Columns</summary>
-            <div class="columns-list" id="columns-list">
-                <label><input type="checkbox" data-col="tenant" checked> Tenant ID</label>
-                <label><input type="checkbox" data-col="node-ip" checked> Node IP</label>
-                <label><input type="checkbox" data-col="node" checked> Node</label>
-                <label><input type="checkbox" data-col="service-version" checked> Service Version</label>
+        <details class="settings-menu">
+            <summary title="Page settings (remembered for this browser)">Page Settings</summary>
+            <div class="settings-panel">
+                <div class="setting">
+                    <label class="setting-title" for="timezone-select">Timezone</label>
+                    <div class="setting-desc">Timezone used to display all timestamps on this page.</div>
+                    <select id="timezone-select">
+                        <option th:each="zone : ${availableTimeZones}"
+                                th:value="${zone}"
+                                th:text="${zone}"
+                                th:selected="${zone == tz.id}"></option>
+                    </select>
+                </div>
+                <div class="setting">
+                    <label class="setting-title" for="page-size-select">Rows</label>
+                    <div class="setting-desc">How many traces to display at once.</div>
+                    <select id="page-size-select">
+                        <option th:each="size : ${pageSizeOptions}"
+                                th:value="${size}"
+                                th:text="${size}"
+                                th:selected="${size == pageSize}"></option>
+                    </select>
+                </div>
+                <div class="setting">
+                    <label class="setting-title" for="scan-limit-select">Log contents search depth</label>
+                    <div class="setting-desc">How many newest matching spans the 'Log contains' search scans in trace log files.</div>
+                    <select id="scan-limit-select">
+                        <option th:each="limit : ${scanLimitOptions}"
+                                th:value="${limit}"
+                                th:text="${limit}"
+                                th:selected="${limit == scanLimit}"></option>
+                    </select>
+                </div>
+                <div class="setting">
+                    <div class="setting-title">Columns</div>
+                    <div class="setting-desc">Show or hide optional table columns.</div>
+                    <div class="columns-list" id="columns-list">
+                        <label><input type="checkbox" data-col="tenant" checked> Tenant ID</label>
+                        <label><input type="checkbox" data-col="node-ip" checked> Node IP</label>
+                        <label><input type="checkbox" data-col="node" checked> Node</label>
+                        <label><input type="checkbox" data-col="service-version" checked> Service Version</label>
+                    </div>
+                </div>
+                <button type="button" id="settings-apply" class="settings-apply"
+                        title="Apply the changed settings; reloads the page">Apply changes</button>
             </div>
         </details>
         <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
@@ -768,32 +819,21 @@
     })();
 
     (function () {
-        document.getElementById('timezone-select').addEventListener('change', function () {
-            // store the choice for one year, then re-render with the selected timezone
-            document.cookie = 'timezone=' + encodeURIComponent(this.value)
-                + ';path=/;max-age=31536000;SameSite=Lax';
-            window.location.reload();
-        });
-        document.getElementById('page-size-select').addEventListener('change', function () {
-            // store the choice for one year, then re-render with the selected page size
-            document.cookie = 'page-size=' + encodeURIComponent(this.value)
-                + ';path=/;max-age=31536000;SameSite=Lax';
-            window.location.reload();
-        });
-        document.getElementById('scan-limit-select').addEventListener('change', function () {
-            // store the choice for one year, then re-render with the selected scan window
-            document.cookie = 'scan-limit=' + encodeURIComponent(this.value)
-                + ';path=/;max-age=31536000;SameSite=Lax';
-            window.location.reload();
-        });
-    })();
-
-    (function () {
-        // show/hide the optional table columns; the choice is remembered for this browser
-        const STORAGE_KEY = 'index-hidden-columns';
+        // "Page Settings" popup: the controls only preview pending edits; nothing is
+        // stored or applied until "Apply changes" is pressed, which persists the
+        // settings and reloads the page. Closing the popup (outside click or Escape)
+        // discards the pending edits.
+        const menu = document.querySelector('details.settings-menu');
+        const applyButton = document.getElementById('settings-apply');
+        const timezoneSelect = document.getElementById('timezone-select');
+        const pageSizeSelect = document.getElementById('page-size-select');
+        const scanLimitSelect = document.getElementById('scan-limit-select');
         const table = document.querySelector('table');
         const checkboxes = document.querySelectorAll('#columns-list input[type="checkbox"]');
 
+        // show/hide the optional table columns according to the stored choice;
+        // broken or unavailable storage falls back to all columns visible
+        const STORAGE_KEY = 'index-hidden-columns';
         let hiddenColumns = [];
         try {
             const stored = localStorage.getItem(STORAGE_KEY);
@@ -801,14 +841,13 @@
                 hiddenColumns = JSON.parse(stored);
             }
         } catch (e) {
-            // broken storage contents: fall back to all columns visible
             hiddenColumns = [];
         }
         if (!Array.isArray(hiddenColumns)) {
             hiddenColumns = [];
         }
 
-        function apply() {
+        function applyColumns() {
             checkboxes.forEach(function (checkbox) {
                 const col = checkbox.getAttribute('data-col');
                 const hidden = hiddenColumns.includes(col);
@@ -817,26 +856,84 @@
             });
         }
 
-        checkboxes.forEach(function (checkbox) {
-            checkbox.addEventListener('change', function () {
-                const col = checkbox.getAttribute('data-col');
-                if (checkbox.checked) {
-                    hiddenColumns = hiddenColumns.filter(function (hiddenCol) {
-                        return hiddenCol !== col;
-                    });
-                } else {
-                    hiddenColumns.push(col);
+        applyColumns();
+
+        // the state the page is currently rendered with; Apply compares the
+        // controls against it to skip pointless reloads
+        const appliedTimezone = timezoneSelect.value;
+        const appliedPageSize = pageSizeSelect.value;
+        const appliedScanLimit = scanLimitSelect.value;
+        const appliedColumns = new Set(
+            Array.from(checkboxes)
+                .filter(function (checkbox) { return checkbox.checked; })
+                .map(function (checkbox) { return checkbox.getAttribute('data-col'); })
+        );
+
+        function isDirty() {
+            if (timezoneSelect.value !== appliedTimezone
+                || pageSizeSelect.value !== appliedPageSize
+                || scanLimitSelect.value !== appliedScanLimit) {
+                return true;
+            }
+            let columnsChanged = false;
+            checkboxes.forEach(function (checkbox) {
+                if (checkbox.checked !== appliedColumns.has(checkbox.getAttribute('data-col'))) {
+                    columnsChanged = true;
                 }
-                try {
-                    localStorage.setItem(STORAGE_KEY, JSON.stringify(hiddenColumns));
-                } catch (e) {
-                    // storage unavailable: the choice just won't survive a reload
-                }
-                apply();
             });
+            return columnsChanged;
+        }
+
+        applyButton.addEventListener('click', function () {
+            if (!isDirty()) {
+                // nothing changed: just close the popup instead of reloading
+                menu.open = false;
+                return;
+            }
+            // store the choices for one year, then re-render with the new settings
+            document.cookie = 'timezone=' + encodeURIComponent(timezoneSelect.value)
+                + ';path=/;max-age=31536000;SameSite=Lax';
+            document.cookie = 'page-size=' + encodeURIComponent(pageSizeSelect.value)
+                + ';path=/;max-age=31536000;SameSite=Lax';
+            document.cookie = 'scan-limit=' + encodeURIComponent(scanLimitSelect.value)
+                + ';path=/;max-age=31536000;SameSite=Lax';
+            try {
+                const hidden = [];
+                checkboxes.forEach(function (checkbox) {
+                    if (!checkbox.checked) {
+                        hidden.push(checkbox.getAttribute('data-col'));
+                    }
+                });
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(hidden));
+            } catch (e) {
+                // storage unavailable: the choice just won't survive a reload
+            }
+            window.location.reload();
         });
 
-        apply();
+        // closing the popup without applying drops the pending edits, so reopening
+        // shows the values the page is currently rendered with
+        menu.addEventListener('toggle', function () {
+            if (!menu.open) {
+                timezoneSelect.value = appliedTimezone;
+                pageSizeSelect.value = appliedPageSize;
+                scanLimitSelect.value = appliedScanLimit;
+                applyColumns();
+            }
+        });
+
+        // click anywhere outside the popup closes it
+        document.addEventListener('click', function (event) {
+            if (menu.open && !menu.contains(event.target)) {
+                menu.open = false;
+            }
+        });
+
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape' && menu.open) {
+                menu.open = false;
+            }
+        });
     })();
 </script>
 </body>
