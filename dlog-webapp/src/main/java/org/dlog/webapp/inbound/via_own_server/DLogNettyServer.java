@@ -3,7 +3,9 @@ package org.dlog.webapp.inbound.via_own_server;
 import com.google.common.base.Preconditions;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.channel.ChannelFuture;
+import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInitializer;
+import io.netty.channel.ChannelOption;
 import io.netty.channel.EventLoopGroup;
 import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.channel.socket.SocketChannel;
@@ -12,8 +14,9 @@ import io.netty.handler.codec.LengthFieldBasedFrameDecoder;
 import io.netty.handler.codec.LengthFieldPrepender;
 import io.netty.handler.codec.compression.JdkZlibDecoder;
 import io.netty.handler.codec.compression.JdkZlibEncoder;
-import io.netty.util.concurrent.DefaultEventExecutor;
-import io.netty.util.concurrent.EventExecutorGroup;
+import io.netty.handler.timeout.IdleState;
+import io.netty.handler.timeout.IdleStateEvent;
+import io.netty.handler.timeout.IdleStateHandler;
 import java.util.concurrent.Semaphore;
 import org.dlog.shared.io.LogEventDataIo;
 import org.dlog.shared.netty.InboundExceptionHandler;
@@ -29,6 +32,15 @@ import org.slf4j.LoggerFactory;
 
 public class DLogNettyServer {
   public static final int BUFFER_SIZE = 65536;
+
+  /**
+   * Close inbound connections which deliver no data for this long. Healthy clients heartbeat at
+   * least every few seconds, so anything beyond a minute of silence means the peer is gone without
+   * closing the connection (network black hole, crashed host) and it must be reaped, otherwise dead
+   * channels accumulate together with their pipeline state and native zlib resources
+   */
+  public static final int CLIENT_INACTIVITY_TIMEOUT_SECONDS = 60;
+
   private static final Logger log = LoggerFactory.getLogger(DLogNettyServer.class);
 
   private final LogEventDataIo logEventDataIo;
@@ -42,12 +54,6 @@ public class DLogNettyServer {
 
   private final EventLoopGroup acceptorLoop = new NioEventLoopGroup();
   private final EventLoopGroup ioLoop = new NioEventLoopGroup();
-
-  /**
-   * Executed logic is designed to be executed in a single thread, hence we're using single threaded
-   * executor
-   */
-  private final EventExecutorGroup processingGroup = new DefaultEventExecutor();
 
   private final Semaphore processingPermits = new Semaphore(10_000);
 
@@ -98,6 +104,7 @@ public class DLogNettyServer {
       server
           .group(acceptorLoop, ioLoop)
           .channel(NioServerSocketChannel.class)
+          .childOption(ChannelOption.SO_KEEPALIVE, true)
           .childHandler(channelInitializer);
 
       this.servetChannelFuture = server.bind(serverBindingConfig.getPort()).sync();
@@ -115,6 +122,8 @@ public class DLogNettyServer {
       new ChannelInitializer<>() {
         @Override
         protected void initChannel(SocketChannel ch) {
+          ch.pipeline()
+              .addLast("idle", new IdleConnectionReaper(CLIENT_INACTIVITY_TIMEOUT_SECONDS));
           ch.pipeline().addLast("length-out", new LengthFieldPrepender(2));
           ch.pipeline().addLast("compress-out", new JdkZlibEncoder());
           ch.pipeline().addLast("serialize-out", new LogEventDataEncoderHandler(logEventDataIo));
@@ -130,6 +139,30 @@ public class DLogNettyServer {
         }
       };
 
+  /**
+   * Closes connections which went silent. Note: {@link LogEventDataHandler} intentionally pauses
+   * reading (autoRead off) when persisting is backpressured - such a connection must not be reaped
+   * just because it delivers no data while paused
+   */
+  private static final class IdleConnectionReaper extends IdleStateHandler {
+    private IdleConnectionReaper(int readerIdleSeconds) {
+      super(readerIdleSeconds, 0, 0);
+    }
+
+    @Override
+    protected void channelIdle(ChannelHandlerContext ctx, IdleStateEvent evt) throws Exception {
+      if (evt.state() == IdleState.READER_IDLE
+          && ctx.channel().config().isAutoRead()
+          && ctx.channel().isActive()) {
+        log.info(
+            "Closing inbound connection {}: no data received within {} seconds",
+            ctx.channel().remoteAddress(),
+            CLIENT_INACTIVITY_TIMEOUT_SECONDS);
+        ctx.close();
+      }
+    }
+  }
+
   public void stop() throws InterruptedException {
     log.info("Stopping server...");
     persistDispatcher.shutdown();
@@ -138,7 +171,6 @@ public class DLogNettyServer {
     acceptorLoop.shutdownGracefully();
     ioLoop.terminationFuture().sync();
     acceptorLoop.terminationFuture().sync();
-    processingGroup.shutdownGracefully().sync();
     log.info("Server stopped");
   }
 }
