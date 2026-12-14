@@ -24,8 +24,8 @@ import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
-import org.dlog.webapp.utils.PostponedCall;
-import org.dlog.webapp.utils.PostponedRun;
+import org.dlog.webapp.utils.IdleTrigger;
+import org.dlog.webapp.utils.KeyedDebouncingCaller;
 import org.dlog.webapp.utils.TraceIdShards;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -283,24 +283,34 @@ public class LogsPersistServiceImpl implements LogsPersistService {
      * time we get log line. Of course, we're risking to lose these updates on node crash, but logs
      * are not considered that valuable and node crash is actually quite unlikely to happen
      */
-    private final PostponedCall<String, SpanRow> postponedPersist =
-        new PostponedCall<>(LogsPersistServiceImpl.this::persist, MAX_AGE, MAINTENANCE_INTERVAL);
+    private final KeyedDebouncingCaller<String, SpanRow> postponedPersist =
+        new KeyedDebouncingCaller<>(
+            LogsPersistServiceImpl.this::persist, MAX_AGE, MAINTENANCE_INTERVAL);
 
-    /** This is needed for case when no new logs are coming, and we want to flush pending changes */
-    private final PostponedRun postponedPersistTrigger =
-        new PostponedRun(postponedPersist::processNow, syncRoot, MAX_AGE, MAINTENANCE_INTERVAL);
+    /**
+     * Flushes expired {@link #postponedPersist} items when this shard stops receiving events. While
+     * events arrive, {@link #processMaintenanceIfDue()} flushes them and keeps postponing this
+     * trigger, so it only fires after {@link #MAX_AGE} of inactivity.
+     */
+    private final IdleTrigger postponedPersistTrigger =
+        new IdleTrigger(postponedPersist::processExpired, syncRoot, MAX_AGE, MAINTENANCE_INTERVAL);
 
     /**
      * Defers the exception hash row lastSeenAt refresh so a burst of the same exception costs one
      * UPDATE per MAX_AGE window instead of one per event.
      */
-    private final PostponedCall<String, Long> postponedExceptionLastSeen =
-        new PostponedCall<>(
+    private final KeyedDebouncingCaller<String, Long> postponedExceptionLastSeen =
+        new KeyedDebouncingCaller<>(
             LogsPersistServiceImpl.this::updateExceptionLastSeen, MAX_AGE, MAINTENANCE_INTERVAL);
 
-    private final PostponedRun postponedExceptionLastSeenTrigger =
-        new PostponedRun(
-            postponedExceptionLastSeen::processNow, syncRoot, MAX_AGE, MAINTENANCE_INTERVAL);
+    /**
+     * Flushes expired {@link #postponedExceptionLastSeen} items when this shard stops receiving
+     * events. While events arrive, {@link #processMaintenanceIfDue()} flushes them and keeps
+     * postponing this trigger, so it only fires after {@link #MAX_AGE} of inactivity.
+     */
+    private final IdleTrigger postponedExceptionLastSeenTrigger =
+        new IdleTrigger(
+            postponedExceptionLastSeen::processExpired, syncRoot, MAX_AGE, MAINTENANCE_INTERVAL);
 
     private final Cache<String, SpanRow> spansCache =
         CacheBuilder.newBuilder().expireAfterWrite(MAX_AGE).build();

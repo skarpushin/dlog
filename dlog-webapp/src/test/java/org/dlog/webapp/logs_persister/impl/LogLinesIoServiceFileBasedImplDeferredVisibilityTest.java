@@ -1,5 +1,7 @@
 package org.dlog.webapp.logs_persister.impl;
 
+import org.dlog.webapp.utils.IdleTrigger;
+import org.dlog.webapp.utils.KeyedDebouncingCaller;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.InputStream;
@@ -20,8 +22,8 @@ import org.junit.jupiter.api.io.TempDir;
  * runs: the persisted lines occasionally never became visible to {@code pump} although the same
  * test passed in isolation.
  *
- * <p>Root cause: {@link org.dlog.webapp.utils.PostponedRun} fired on {@code now >= expiresAt} while
- * the paired {@link org.dlog.webapp.utils.PostponedCall} only acts on {@code now > expiresAt}. A
+ * <p>Root cause: {@link IdleTrigger} fired on {@code now >= expiresAt} while
+ * the paired {@link KeyedDebouncingCaller} only acts on {@code now > expiresAt}. A
  * checker wake landing exactly on the expiry millisecond consumed the deferred-close trigger
  * ({@code processedAt = expiresAt}) without ever running {@code closeStream}, so the gzip line file
  * stayed unflushed (and therefore unreadable) forever.
@@ -29,8 +31,8 @@ import org.junit.jupiter.api.io.TempDir;
  * <p>Repeats the exact failing scenario many times in fresh directories (mimicking fresh
  * {@code @TempDir}s per method) and fails if any iteration's lines do not become readable in the
  * exact {@code [single, batched]} order within the deadline. On failure it dumps the internal state
- * of the deferred-close machinery: the {@code PostponedRun} checker thread state, its {@code
- * expiresAt}/{@code processedAt} counters, the {@code PostponedCall} items map, and the on-disk
+ * of the deferred-close machinery: the {@code IdleTrigger} checker thread state, its {@code
+ * expiresAt}/{@code processedAt} counters, the {@code KeyedDebouncingCaller} items map, and the on-disk
  * file/gzip completeness.
  *
  * <p>Uses a short deferred-close window with the same 1:1 max-age/polling ratio as the production
@@ -125,7 +127,7 @@ class LogLinesIoServiceFileBasedImplDeferredVisibilityTest {
       Object postponedClose = field(shard, "postponedClose");
       Object items = field(postponedClose, "items");
       System.out.println(
-          "PostponedCall.maxAgeMillis="
+          "KeyedDebouncingCaller.maxAgeMillis="
               + field(postponedClose, "maxAgeMillis")
               + " processingIntervalMillis="
               + field(postponedClose, "processingIntervalMillis")
@@ -137,7 +139,7 @@ class LogLinesIoServiceFileBasedImplDeferredVisibilityTest {
       Object trigger = field(shard, "postponedCloseTrigger");
       Thread thread = (Thread) field(trigger, "thread");
       System.out.println(
-          "PostponedRun: thread="
+          "IdleTrigger: thread="
               + thread.getName()
               + " alive="
               + thread.isAlive()
@@ -154,7 +156,7 @@ class LogLinesIoServiceFileBasedImplDeferredVisibilityTest {
               + " now="
               + System.currentTimeMillis());
       StackTraceElement[] stack = thread.getStackTrace();
-      System.out.println("PostponedRun thread stack (" + stack.length + " frames):");
+      System.out.println("IdleTrigger thread stack (" + stack.length + " frames):");
       for (StackTraceElement e : stack) {
         System.out.println("    at " + e);
       }

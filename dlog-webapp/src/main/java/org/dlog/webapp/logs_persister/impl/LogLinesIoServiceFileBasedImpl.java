@@ -25,8 +25,8 @@ import java.util.zip.GZIPOutputStream;
 import org.apache.commons.io.FileUtils;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
-import org.dlog.webapp.utils.PostponedCall;
-import org.dlog.webapp.utils.PostponedRun;
+import org.dlog.webapp.utils.IdleTrigger;
+import org.dlog.webapp.utils.KeyedDebouncingCaller;
 import org.dlog.webapp.utils.TraceIdShards;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -262,13 +262,16 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
      */
     private final Cache<String, OutputStream> outCache;
 
-    private final PostponedCall<String, OutputStream> postponedClose =
-        new PostponedCall<>(this::closeStream, deferredCloseMaxAge, deferredClosePollingPeriod);
+    private final KeyedDebouncingCaller<String, OutputStream> postponedClose =
+        new KeyedDebouncingCaller<>(this::closeStream, deferredCloseMaxAge, deferredClosePollingPeriod);
 
     /** We do not need syncRoot here because writes are supposed to be called single-threaded */
-    private final PostponedRun postponedCloseTrigger =
-        new PostponedRun(
-            postponedClose::processNow, syncRoot, deferredCloseMaxAge, deferredClosePollingPeriod);
+    private final IdleTrigger postponedCloseTrigger =
+        new IdleTrigger(
+            postponedClose::processExpired,
+            syncRoot,
+            deferredCloseMaxAge,
+            deferredClosePollingPeriod);
 
     private Shard() {
       // TBD: Consider pulling out "3 seconds" to settings.

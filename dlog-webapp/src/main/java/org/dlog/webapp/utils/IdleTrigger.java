@@ -5,12 +5,20 @@ import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public class PostponedRun {
-  private static final Logger log = LoggerFactory.getLogger(PostponedRun.class);
+/**
+ * Runs a task after no new {@link #postpone()} call arrives during the configured quiet period. A
+ * daemon thread checks for due tasks and runs them while holding the supplied lock.
+ *
+ * <p>Use this to trigger deferred work during idle periods, for example by passing {@link
+ * KeyedDebouncingCaller#processExpired()} as the task. Use the same lock as code that accesses that
+ * work; failed runs are retried on a later polling cycle.
+ */
+public class IdleTrigger {
+  private static final Logger log = LoggerFactory.getLogger(IdleTrigger.class);
 
   private final Runnable runnable;
   private final Object syncRoot;
-  private final long poolingPeriodMs;
+  private final long pollingPeriodMs;
   private final long millisToAdd;
 
   private volatile long expiresAt = 0;
@@ -19,27 +27,30 @@ public class PostponedRun {
   private final Thread thread;
 
   /**
-   * @param runnable the runnable to run
-   * @param syncRoot sync root for synchronizing on before running runnable
-   * @param poolingPeriod how often to check if it is time to run runnable
+   * Creates a daemon checker for a task that runs after the quiet period.
+   *
+   * @param runnable task to run
+   * @param syncRoot lock to hold while running the task
+   * @param duration quiet period after the most recent {@link #postpone()} call
+   * @param pollingPeriod interval between checks for a due task
    */
-  public PostponedRun(
-      Runnable runnable, Object syncRoot, Duration duration, Duration poolingPeriod) {
+  public IdleTrigger(
+      Runnable runnable, Object syncRoot, Duration duration, Duration pollingPeriod) {
     Preconditions.checkNotNull(duration, "duration required");
     Preconditions.checkNotNull(runnable, "Runnable required");
     Preconditions.checkNotNull(syncRoot, "syncRoot required");
-    Preconditions.checkNotNull(poolingPeriod, "poolingPeriod required");
+    Preconditions.checkNotNull(pollingPeriod, "pollingPeriod required");
 
     this.millisToAdd = duration.toMillis();
     this.runnable = runnable;
     this.syncRoot = syncRoot;
-    this.poolingPeriodMs = poolingPeriod.toMillis();
+    this.pollingPeriodMs = pollingPeriod.toMillis();
     thread = new Thread(checker);
     thread.setDaemon(true);
     thread.start();
   }
 
-  /** Postpone runnable invocation for provided amount of milliseconds */
+  /** Resets the quiet period, postponing the next task run until it elapses. */
   public void postpone() {
     expiresAt = System.currentTimeMillis() + millisToAdd;
   }
@@ -56,11 +67,11 @@ public class PostponedRun {
                   try {
                     runnable.run();
                     // Mark as processed only after a successful run: a failed run leaves
-                    // processedAt stale so the failure is retried on the next pooling wake,
+                    // processedAt stale so the failure is retried on the next polling wake,
                     // instead of stranding the deferred work.
                     processedAt = expiresAt;
                   } catch (Exception e) {
-                    log.warn("Deferred run failed, will retry on next pooling wake", e);
+                    log.warn("Deferred run failed, will retry on next polling wake", e);
                   }
                 }
               }
@@ -68,7 +79,7 @@ public class PostponedRun {
 
             try {
               //noinspection BusyWait
-              Thread.sleep(poolingPeriodMs);
+              Thread.sleep(pollingPeriodMs);
             } catch (InterruptedException e) {
               return;
             }
@@ -76,7 +87,8 @@ public class PostponedRun {
         }
 
         private boolean isItTimeToRunRunnable() {
-          // Strictly greater: paired PostponedCall.isExpired() also requires now > expiresAt, so a
+          // Strictly greater: paired KeyedDebouncingCaller.isExpired() also requires now >
+          // expiresAt, so a
           // wake landing exactly on expiresAt must not consume the trigger (processedAt =
           // expiresAt) without running the runnable - otherwise it would never run.
           return expiresAt != processedAt && System.currentTimeMillis() > expiresAt;

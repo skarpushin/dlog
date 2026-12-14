@@ -8,17 +8,17 @@ import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 
 /**
- * The checker thread of {@link PostponedRun} is the only thing that drives deferred work once no
+ * The checker thread of {@link IdleTrigger} is the only thing that drives deferred work once no
  * more events arrive. If a run throws and the thread dies silently, all pending deferred work is
  * stranded forever - seen in the wild as "deferred span UPDATE did not flush within deadline".
  */
-class PostponedRunTest {
+class IdleTriggerTest {
 
   @Test
   void failedRunDoesNotKillDeferredExecution() throws Exception {
     AtomicInteger invocations = new AtomicInteger();
-    PostponedRun postponedRun =
-        new PostponedRun(
+    IdleTrigger idleTrigger =
+        new IdleTrigger(
             () -> {
               if (invocations.incrementAndGet() == 1) {
                 throw new RuntimeException("simulated failure of first run");
@@ -28,8 +28,8 @@ class PostponedRunTest {
             Duration.ofMillis(10),
             Duration.ofMillis(50));
 
-    postponedRun.postpone();
-    postponedRun.postpone();
+    idleTrigger.postpone();
+    idleTrigger.postpone();
 
     await(
         "postponed runnable to be invoked again after a failed run", () -> invocations.get() >= 2);
@@ -38,8 +38,8 @@ class PostponedRunTest {
   @Test
   void failureIsRetriedEvenWithoutNewPostponements() throws Exception {
     AtomicInteger invocations = new AtomicInteger();
-    PostponedRun postponedRun =
-        new PostponedRun(
+    IdleTrigger idleTrigger =
+        new IdleTrigger(
             () -> {
               if (invocations.incrementAndGet() <= 2) {
                 throw new RuntimeException("simulated failure");
@@ -49,7 +49,7 @@ class PostponedRunTest {
             Duration.ofMillis(10),
             Duration.ofMillis(50));
 
-    postponedRun.postpone();
+    idleTrigger.postpone();
 
     await("postponed runnable to succeed after repeated failures", () -> invocations.get() >= 3);
   }
