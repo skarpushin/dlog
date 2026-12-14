@@ -1095,16 +1095,17 @@
 
             wireFieldToggles();
 
-            fetchJson('/rest/traces/' + encodeURIComponent(traceId) + '/spans')
+            const spansPromise = fetchJson('/rest/traces/' + encodeURIComponent(traceId) + '/spans')
                 .then(function (rows) {
                     spans = Array.isArray(rows) ? rows : [];
-                    return loadExceptions();
-                })
-                .then(function () {
-                    return loadEvents();
-                })
-                .then(function (loadedEvents) {
-                    events = loadedEvents;
+                });
+            const eventsPromise = loadEvents();
+
+            // the three requests are independent: run them in parallel so the page waits
+            // only for the slowest one instead of paying their sum
+            Promise.all([spansPromise, loadExceptions(), eventsPromise])
+                .then(function (loaded) {
+                    events = loaded[2];
                     hideNotice();
                     // index the real spans first: addUnknownSpans() must create synthetic
                     // entries only for ids that genuinely have no span header
