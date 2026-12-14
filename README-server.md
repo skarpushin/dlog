@@ -155,8 +155,9 @@ tables that the Web UI queries.
 A scheduled task runs every `maintenance.cleanup.interval-seconds` seconds (code default `60`,
 shipped `application.properties` sets the same value) and applies two clean-up passes:
 
-* **Size pass** - while the storage folder occupies more than `maintenance.max-logs-size`, the
-  oldest traces are deleted until the folder is back under the limit. The value is a human-readable
+* **Size pass** - while the storage folder occupies more than `maintenance.max-logs-size` in
+  allocated on-disk bytes, the oldest traces are deleted until the folder is back under the limit.
+  Allocated size can exceed the sum of apparent file sizes, especially for many small files. The value is a human-readable
   size: a plain byte count or `<n> KB`/`MB`/`GB` with a space before the unit (1024-based), e.g.
   `50 GB`, not `50GB`. The property is required (no code default); the shipped
   `application.properties` sets `10 GB`.
@@ -167,8 +168,8 @@ shipped `application.properties` sets the same value) and applies two clean-up p
 Both passes delete whole traces: all span rows of the trace, its exception instance rows and its
 stored log file(s). They are built to keep up with ingestion: traces are deleted in batched pages
 of 500 with a single `DELETE` query per table per page, the size pass starts from the cached
-folder size (re-calculated every 5 minutes, see the metrics endpoint) instead of re-scanning the
-folder on every run, reports the bytes it freed back to that cache (so the next run does not
+folder size (seeded once at startup and updated as files close or are deleted, see the metrics
+endpoint) instead of re-scanning the folder on every run, reports the bytes it freed back to that cache (so the next run does not
 delete the same over-the-limit amount again), and a short `fixedDelay` between runs (never
 overlapping) bounds how far the backlog can grow. Every run logs the deleted traces/sec and freed
 bytes/sec rates.
@@ -178,9 +179,9 @@ log file(s) of one trace does not affect the other traces of the run; files of t
 already gone from the database are removed by an orphan sweep (aged files whose trace ids have no
 rows left, bounded per run), so the size cap stays enforceable.
 
-The clean-up task and the 5-minute folder size re-calculation share Spring's scheduler:
-`spring.task.scheduling.pool.size` (the shipped `application.properties` sets `2`) keeps the size
-recalculation from serializing with a running clean-up pass.
+The clean-up task and startup folder-size seed share Spring's scheduler:
+`spring.task.scheduling.pool.size` (the shipped `application.properties` sets `2`) keeps the seed
+from serializing with a running clean-up pass.
 
 When running the published Docker image (or any other container deployment), these properties are
 adjusted through environment variables - see
@@ -423,6 +424,48 @@ Notes:
   (shipped value `2`)
 * each run that deletes something logs a line like `Cleanup deleted 12 traces, freed up 1 GB, ...`
   - check `docker compose logs app` to confirm the settings took effect
+
+### Sizing the deployment for the expected workload
+
+Compute resources from the workload, not from what the container happens to allow. Define the
+input variables for your workload, evaluate the derived variables, then apply the resource
+formulas - every formula references only variables from these two tables. 
+
+Two example workloads are shown, both with the default 45-day age limit:
+
+Input variables:
+
+| Variable | Meaning | Example 1 | Example 2 |
+|---|---|---|---|
+| `T` | traces per second (traces/min / 60) | 3.2 | 19.9 |
+| `S` | average spans per trace (span rows in the DB) | 1.03 | 4.36 |
+| `E` | average events per trace | 2 | 35.6 |
+| `J` | average stored JSON bytes per event (message text + ~400 B metadata) | 600 | 600 |
+| `D` | average trace duration, seconds | 0.02 | 0.15 |
+| `R` | retention, days | 45 | 45 |
+
+Derived variables (all resource formulas below reference only these and the inputs):
+
+| Variable | Formula | Example 1 | Example 2 |
+|---|---|---|---|
+| `EPS` | events per second = `T * E` | 6.4 | 706 |
+| `F` | allocated bytes per trace file = `4,096 * ceil(max(400, E * J / 8) / 4,096)` | 4,096 | 4,096 |
+| `N` | concurrently open log-file streams = `T * (D + 4)` | 13 | 83 |
+| `H` | Java heap, GB = `0.75 + EPS / 10,000` | 0.75 | 0.82 |
+| `DB` | index DB size over retention, GB = `T * S * 86,400 * 700 * R / (1024 * 1024 * 1024)` | ~8.4 | ~220 |
+
+Resource formulas:
+
+| Resource | Formula | Example 1 | Example 2 |
+|---|---|---|---|
+| app vCPU | `max(2, ceil(EPS / 3,000))`; +1 if "Log contains" search is used frequently | 2 | 2 |
+| `RAM_APP`, GB | `1.25 * (H + 0.0003 * N + 0.55)` | 1.63, round up to 2 | 1.74, round up to 2 |
+| `MaxRAMPercentage` | `H / RAM_APP * 100`; `MaxDirectMemorySize` stays `256m` | ~38% (of 2 GB), 256m | ~41% (of 2 GB), 256m |
+| Postgres vCPU | `max(1, ceil(T * S / 250))` | 1 | 1 |
+| `RAM_DB`, GB | `max(2, 0.1 * DB)` | 2 | 22 |
+| log-data volume, GB | `T * 86,400 * R * F * 1.5 / (1024 * 1024 * 1024)` | ~71 | ~442 |
+| DB volume, GB | `DB * 1.5` | ~13 | ~330 |
+| log-data inodes | `T * 86,400 * R` (verify the filesystem supports it) | ~12.4M | ~77M |
 
 ## Running DLog locally from sources
 

@@ -30,4 +30,11 @@ EXPOSE 8080
 EXPOSE 4223
 
 ENV TZ=UTC
+# Explicit memory bounds instead of the JVM defaults (25% of container RAM for heap): on a 2GB
+# Fargate task the default ~512MB heap made utilization look like a runaway until it plateaued.
+# 40% heap + capped direct memory (Netty ingestion buffers) keep total JVM usage predictable;
+# deployments can still override via JAVA_TOOL_OPTIONS.
+# What these flags mean and how to recalculate them for other task sizes:
+# README-server.md, "Sizing JVM memory (heap and direct memory)"
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=40 -XX:MaxDirectMemorySize=256m"
 CMD ["java", "-jar", "/home/java/app.jar"]
