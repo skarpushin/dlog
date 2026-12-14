@@ -100,7 +100,7 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
       return true;
     }
 
-    if (INVALID_AUTH_PACKETS_FROM_IPS.asMap().putIfAbsent(key, Boolean.TRUE) == null) {
+    if (INVALID_AUTH_PACKETS_FROM_IPS.asMap().putIfAbsent(key, true) == null) {
       log.warn(
           "Invalid User Name \"{}\" or Password \"{}\" came from IP \"{}\"",
           credentials.getUser(),
@@ -119,7 +119,7 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
       return true;
     }
 
-    if (NON_WHITELISTED_IPS_FOR_USER.asMap().putIfAbsent(key, Boolean.TRUE) == null) {
+    if (NON_WHITELISTED_IPS_FOR_USER.asMap().putIfAbsent(key, true) == null) {
       log.warn("IP \"{}\" is not whitelisted for User \"{}\"", ip, user);
     }
     reject(ctx);
@@ -139,7 +139,7 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
       NON_AUTH_PACKETS_FOR_IPS.invalidate(ip);
       return ret;
     } catch (IllegalArgumentException iae) {
-      if (NON_AUTH_PACKETS_FOR_IPS.asMap().putIfAbsent(ip, Boolean.TRUE) == null) {
+      if (NON_AUTH_PACKETS_FOR_IPS.asMap().putIfAbsent(ip, true) == null) {
         log.warn("IP \"{}\" sent a packet which does not contain auth information", ip);
       }
 
@@ -156,7 +156,7 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
       return true;
     }
 
-    if (NON_WHITELISTED_IPS.asMap().putIfAbsent(ip, Boolean.TRUE) == null) {
+    if (NON_WHITELISTED_IPS.asMap().putIfAbsent(ip, true) == null) {
       log.warn("IP whitelist verification failed for {}", ip);
     }
     reject(ctx);
