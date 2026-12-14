@@ -22,6 +22,14 @@
             font-size: 1.1em;
         }
 
+        .totals .log-scan-message {
+            display: block;
+        }
+
+        .totals .log-scan-warning {
+            font-weight: bold;
+        }
+
         table {
             font-size: 0.9em;
             width: calc(100% - 6px);
@@ -536,10 +544,13 @@
                 and messages, stack traces. A span matches when any event of its trace contains
                 the text. At least 4 characters are required, otherwise the filter is ignored.
                 Slower than the other filters: there is no full-text index, search is done via
-                reading trace log files, so only the newest spans within the window selected by
-                the "Log search depth" selector in the top menu (remembered for this browser) are
-                scanned, matches outside that window are not reported, and pagination is disabled
-                while this filter is active.<br />
+                reading trace log files. The search stops as soon as a full page of matches is
+                collected or at the boundary of the window selected by the "Log search depth"
+                selector in the top menu (remembered for this browser), matches outside that
+                window are not reported in a single step. The page reports the time span the
+                search actually covered, and when at least one trace was found, the "Next page"
+                link continues the search behind the oldest analyzed trace, so older logs stay
+                reachable page by page.<br />
                 When adding such filter, make sure to add as many filters as possible (service, action, user, etc..)
                 because there is no full-text index, search is done via reading all logs and performing sub-string search so it is
                 better to narrow scope as much as possible before running such search.
@@ -563,11 +574,18 @@
           th:text="|Currently showing ${#lists.size(result.items)} traces spanning ${result.displayedTimeSpan}|">
     </span>
 
-    <!-- The log-contents search scans trace log files, which is expensive: it is bounded by the
-         scan window selected in the top menu (see IndexPreferences.SCAN_LIMIT_COOKIE_NAME) -->
-    <span th:if="${result.logScanTruncated}"
+    <!-- The log-contents search reads trace log files, which is expensive: it stops as soon as a
+         full page of matches is collected or at the boundary of the scan window selected in the
+         top menu (see IndexPreferences.SCAN_LIMIT_COOKIE_NAME). The covered time span is reported
+         so the user knows how far back the search actually reached -->
+    <span th:if="${result.logScanScannedCount gt 0 and not result.logScanTruncated}"
+          class="log-scan-message"
+          th:text="|Log contents were searched in ${result.logScanScannedCount} traces finished between ${result.logScanOldestFinishedAt} and ${result.logScanYoungestFinishedAt}|">
+    </span>
+    <span th:if="${result.logScanTruncated}" class="log-scan-message log-scan-warning"
           th:title="|Searching log files of every matching span is too expensive, so only the newest ${scanLimit} spans matching the other filters were searched. Matches older than that are not reported.|">
-        Log contents were searched in the newest <span th:text="${scanLimit}"></span> matching spans only - refine your search (e.g. add other filters or a time range) to look further back
+        Log contents were searched in the newest <span th:text="${result.logScanScannedCount}"></span> matching spans only (finished between <span th:text="${result.logScanOldestFinishedAt}"></span> and <span th:text="${result.logScanYoungestFinishedAt}"></span>) - refine your search (e.g. add other filters or a time range) to look further back
+        <span th:if="${result.hasMore and !#lists.isEmpty(result.items)}">or follow the "Next page" link below to search older traces</span>
     </span>
 </div>
 
@@ -659,10 +677,13 @@
 </table>
 
 <div class="totals">
-    <span th:if="${result.hasMore}">
+    <!-- "Next page" is offered only when this page displays at least one trace: when the
+         log-contents search found no matching traces, there is nothing to continue from and
+         the user should refine the search instead -->
+    <span th:if="${result.hasMore and !#lists.isEmpty(result.items)}">
         <span th:text="|Currently showing ${#lists.size(result.items)} traces spanning ${result.displayedTimeSpan}|"></span>
         <a th:href="@{'/?older-than=' + ${result.olderThanFinishedAt} + '&older-span=' + ${result.olderThanSpanId} + ${querySuffix}}"
-           title="Show the next portion of older traces, continuing right after the oldest trace above">Next page (show older traces)</a>
+           th:title="${result.logScanScannedCount gt 0 ? 'Continue the log-contents search behind the oldest analyzed trace' : 'Show the next portion of older traces, continuing right after the oldest trace above'}">Next page (show older traces)</a>
     </span>
 </div>
 

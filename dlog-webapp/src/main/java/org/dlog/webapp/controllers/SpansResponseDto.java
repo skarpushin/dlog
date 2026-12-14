@@ -20,8 +20,31 @@ public class SpansResponseDto {
   /** True when a full page was returned, so older traces may exist: offer the "next page" link */
   private boolean hasMore;
 
-  /** True when the log-contents search scanned as many spans as the user-selected window allows */
+  /**
+   * True when the log-contents search scanned as many spans as the user-selected window allows
+   * without collecting a full page of matches
+   */
   private boolean logScanTruncated;
+
+  /**
+   * How many candidate spans were analyzed by the log-contents search (their log files read),
+   * regardless of whether they matched the searched substring; {@code 0} when no log-contents
+   * search was performed
+   */
+  private int logScanScannedCount;
+
+  /**
+   * finishedAt of the newest trace analyzed by the log-contents search (formatted): together with
+   * {@code logScanOldestFinishedAt} it bounds the time span covered by that search
+   */
+  private String logScanYoungestFinishedAt;
+
+  /**
+   * finishedAt of the oldest trace analyzed by the log-contents search (formatted), even when it
+   * did not match the searched substring: together with {@code logScanYoungestFinishedAt} it bounds
+   * the time span covered by that search
+   */
+  private String logScanOldestFinishedAt;
 
   /** finishedAt of the oldest row of this page: the next page starts strictly behind it */
   private long olderThanFinishedAt;
@@ -64,6 +87,30 @@ public class SpansResponseDto {
 
   public void setLogScanTruncated(boolean logScanTruncated) {
     this.logScanTruncated = logScanTruncated;
+  }
+
+  public int getLogScanScannedCount() {
+    return logScanScannedCount;
+  }
+
+  public void setLogScanScannedCount(int logScanScannedCount) {
+    this.logScanScannedCount = logScanScannedCount;
+  }
+
+  public String getLogScanYoungestFinishedAt() {
+    return logScanYoungestFinishedAt;
+  }
+
+  public void setLogScanYoungestFinishedAt(String logScanYoungestFinishedAt) {
+    this.logScanYoungestFinishedAt = logScanYoungestFinishedAt;
+  }
+
+  public String getLogScanOldestFinishedAt() {
+    return logScanOldestFinishedAt;
+  }
+
+  public void setLogScanOldestFinishedAt(String logScanOldestFinishedAt) {
+    this.logScanOldestFinishedAt = logScanOldestFinishedAt;
   }
 
   public long getOlderThanFinishedAt() {

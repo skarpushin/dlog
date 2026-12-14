@@ -157,26 +157,40 @@ public class IndexController {
     List<SpanRow> spans;
     boolean hasMore;
     boolean logScanTruncated = false;
+    LogScanOutcome logScanOutcome = null;
     if (!StringUtils.hasText(filterByLogContains) || filterByLogContains.trim().length() < 4) {
       // Count-free keyset page: pageSize rows newest-first, continuing strictly behind the cursor
       // of the previously displayed page. A full page means older traces may exist
       spans = q.findPage(new Top(pageSize), orderByFinishedAt, orderById);
       hasMore = spans.size() == pageSize;
     } else {
-      // The log-contents filter scans the log files of every candidate span -- expensive, so only
-      // the newest spans within the user-selected window are scanned. Pagination is disabled while
-      // this filter is active, matches outside the window are not reported
+      // The log-contents filter scans the log files of every candidate span -- expensive, so the
+      // scan stops as soon as a full page of matches is collected or at the boundary of the
+      // user-selected window, whichever comes first. The covered time span is reported and the
+      // next page continues strictly behind the oldest scanned candidate (even a non-matching
+      // one), so older traces stay reachable page by page
       List<SpanRow> candidates = q.findPage(new Top(scanLimit), orderByFinishedAt, orderById);
-      logScanTruncated = candidates.size() == scanLimit;
       String lowerCase = filterByLogContains.toLowerCase();
-      spans =
-          candidates.stream()
-              .filter(spanRow -> traceContains(spanRow.getTraceId(), lowerCase))
-              .toList();
-      hasMore = false;
+      List<SpanRow> matched = new ArrayList<>();
+      int scanned = 0;
+      while (scanned < candidates.size() && matched.size() < pageSize) {
+        SpanRow candidate = candidates.get(scanned++);
+        if (traceContains(candidate.getTraceId(), lowerCase)) {
+          matched.add(candidate);
+        }
+      }
+      spans = List.copyOf(matched);
+      boolean pageFilled = matched.size() == pageSize;
+      // Older traces remain either unscanned behind the page boundary or outside the window
+      hasMore = candidates.size() == scanLimit || (pageFilled && scanned < candidates.size());
+      logScanTruncated = candidates.size() == scanLimit && !pageFilled;
+      if (!candidates.isEmpty()) {
+        logScanOutcome =
+            new LogScanOutcome(scanned, candidates.get(0), candidates.get(scanned - 1));
+      }
     }
     SpansResponseDto resultDto =
-        buildSpansResponseDto(spans, tz, pageSize, hasMore, logScanTruncated);
+        buildSpansResponseDto(spans, tz, pageSize, hasMore, logScanTruncated, logScanOutcome);
     log.info("After query");
 
     model.addAttribute("result", resultDto);
@@ -302,11 +316,24 @@ public class IndexController {
   }
 
   /**
+   * Outcome of the log-contents scan: how many candidate spans were analyzed (their log files read)
+   * and the newest/oldest of them, regardless of whether they matched the searched substring
+   */
+  private record LogScanOutcome(int scannedCount, SpanRow youngestScanned, SpanRow oldestScanned) {}
+
+  /**
    * Assembles the page result: the displayed time span between the newest and the oldest rows and,
-   * when a full page was returned, the keyset cursor pointing at the oldest displayed row
+   * when a full page was returned, the keyset cursor pointing at the oldest displayed row. When a
+   * log-contents scan was performed ({@code logScanOutcome} is not null), the covered time span of
+   * that scan is reported and the cursor continues behind the oldest scanned candidate instead
    */
   private SpansResponseDto buildSpansResponseDto(
-      List<SpanRow> spans, ZoneId tz, int pageSize, boolean hasMore, boolean logScanTruncated) {
+      List<SpanRow> spans,
+      ZoneId tz,
+      int pageSize,
+      boolean hasMore,
+      boolean logScanTruncated,
+      LogScanOutcome logScanOutcome) {
     SpansResponseDto ret = new SpansResponseDto();
     ret.setTimezone(tz);
     ret.setPageSize(pageSize);
@@ -318,10 +345,22 @@ public class IndexController {
       SpanRow oldest = spans.get(spans.size() - 1);
       ret.setDisplayedTimeSpan(
           HumanReadableDuration.format(newest.getFinishedAt() - oldest.getFinishedAt()));
-      if (hasMore) {
-        ret.setOlderThanFinishedAt(oldest.getFinishedAt());
-        ret.setOlderThanSpanId(oldest.getId());
-      }
+    }
+    if (hasMore) {
+      // The cursor continues strictly behind the last analyzed row: the oldest displayed one for
+      // a regular page, the oldest scanned candidate (even a non-matching one) for a log-contents
+      // scan
+      SpanRow cursorRow =
+          logScanOutcome != null ? logScanOutcome.oldestScanned() : spans.get(spans.size() - 1);
+      ret.setOlderThanFinishedAt(cursorRow.getFinishedAt());
+      ret.setOlderThanSpanId(cursorRow.getId());
+    }
+    if (logScanOutcome != null) {
+      ret.setLogScanScannedCount(logScanOutcome.scannedCount());
+      ret.setLogScanYoungestFinishedAt(
+          formatTimestamp(logScanOutcome.youngestScanned().getFinishedAt(), tz));
+      ret.setLogScanOldestFinishedAt(
+          formatTimestamp(logScanOutcome.oldestScanned().getFinishedAt(), tz));
     }
     return ret;
   }

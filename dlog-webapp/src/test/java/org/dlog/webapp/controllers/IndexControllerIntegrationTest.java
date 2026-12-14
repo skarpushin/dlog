@@ -555,6 +555,178 @@ class IndexControllerIntegrationTest {
     }
   }
 
+  /**
+   * The log-contents search stops scanning as soon as a full page of matches is collected: even
+   * with a much larger scan window it analyzes only as many candidates as needed to fill the page,
+   * reports that count and points the keyset cursor behind the last analyzed trace, so the
+   * following pages collect the remaining matches without duplicates
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void logContentsSearchStopsAtPageSizeMatches(String db, String profile, String dbCode) {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      LogsPersistService persister = ctx.getBean(LogsPersistService.class);
+      IndexController controller = ctx.getBean(IndexController.class);
+      JdbcTemplate jdbc = jdbcTemplate(ctx);
+      cleanLogDataTables(jdbc);
+
+      // 5 traces, each carrying the needle; persisted in chronological order (monotonic event time)
+      for (int i = 1; i <= 5; i++) {
+        persister.persist(
+            event("ls" + dbCode + i, "ls" + dbCode + i, "page-stop action", "needle-page-stop"));
+      }
+      for (int i = 1; i <= 5; i++) {
+        assertTrue(waitForSpanFlag(jdbc, "ls" + dbCode + i, false));
+      }
+      // Wait until every log file became readable (deferred stream close), so the page-by-page
+      // queries below see the same fully settled data
+      assertEquals(
+          5,
+          queryIndexLogContainsUntil(controller, "needle-page-stop", 5, "1000", "1000")
+              .getItems()
+              .size());
+
+      // Page of 2 matches out of 5: the scan must stop right after the 2nd matching trace even
+      // though the window of 1000 candidates would allow scanning all of them
+      SpansResponseDto page1 =
+          queryIndexLogContains(controller, "needle-page-stop", "1000", "2", null, null);
+      assertEquals(
+          List.of("ls" + dbCode + "5", "ls" + dbCode + "4"),
+          page1.getItems().stream().map(x -> x.getRow().getTraceId()).toList(),
+          "the two newest matches must be displayed");
+      assertEquals(2, page1.getLogScanScannedCount(), "the scan must stop once the page is full");
+      assertFalse(page1.isLogScanTruncated(), "the window was not hit");
+      assertTrue(page1.isHasMore(), "unscanned matching candidates remain");
+      assertEquals("ls" + dbCode + "4", page1.getOlderThanSpanId());
+      assertEquals(finishedAt(jdbc, "ls" + dbCode + "4"), page1.getOlderThanFinishedAt());
+
+      SpansResponseDto page2 =
+          queryIndexLogContains(
+              controller,
+              "needle-page-stop",
+              "1000",
+              "2",
+              page1.getOlderThanFinishedAt(),
+              page1.getOlderThanSpanId());
+      assertEquals(
+          List.of("ls" + dbCode + "3", "ls" + dbCode + "2"),
+          page2.getItems().stream().map(x -> x.getRow().getTraceId()).toList());
+      assertEquals(2, page2.getLogScanScannedCount());
+      assertTrue(page2.isHasMore(), "one more matching candidate remains");
+
+      SpansResponseDto page3 =
+          queryIndexLogContains(
+              controller,
+              "needle-page-stop",
+              "1000",
+              "2",
+              page2.getOlderThanFinishedAt(),
+              page2.getOlderThanSpanId());
+      assertEquals(
+          List.of("ls" + dbCode + "1"),
+          page3.getItems().stream().map(x -> x.getRow().getTraceId()).toList());
+      assertEquals(1, page3.getLogScanScannedCount());
+      assertFalse(page3.isHasMore(), "all matches were reported across the three pages");
+
+      Set<String> allIds = new HashSet<>();
+      Stream.of(page1, page2, page3)
+          .flatMap(x -> x.getItems().stream())
+          .map(x -> x.getRow().getTraceId())
+          .forEach(x -> assertTrue(allIds.add(x), "no duplicates across pages"));
+      assertEquals(5, allIds.size(), "every match must be collected across the three pages");
+    }
+  }
+
+  /**
+   * The log-contents search reports the time span it actually covered: the finishedAt bounds of the
+   * analyzed traces, including the non-matching ones that are not displayed. When the scan window
+   * is hit before a full page of matches is collected, the search is reported as truncated and the
+   * keyset cursor points at the oldest analyzed trace (even a non-matching one), so the next page
+   * continues the search behind it and finds the deeper matches
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void logContentsSearchReportsCoveredTimeSpan(String db, String profile, String dbCode) {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      LogsPersistService persister = ctx.getBean(LogsPersistService.class);
+      IndexController controller = ctx.getBean(IndexController.class);
+      JdbcTemplate jdbc = jdbcTemplate(ctx);
+      cleanLogDataTables(jdbc);
+
+      // Three traces in chronological order: only the middle one carries the mid needle, the
+      // oldest one carries the old needle
+      persister.persist(
+          event(
+              "lc" + dbCode + "1",
+              "lc" + dbCode + "1",
+              "covered-old action",
+              "needle-covered-old"));
+      persister.persist(
+          event(
+              "lc" + dbCode + "2",
+              "lc" + dbCode + "2",
+              "covered-mid action",
+              "needle-covered-mid"));
+      persister.persist(
+          event("lc" + dbCode + "3", "lc" + dbCode + "3", "covered-new action", "nothing special"));
+      for (int i = 1; i <= 3; i++) {
+        assertTrue(waitForSpanFlag(jdbc, "lc" + dbCode + i, false));
+      }
+
+      // Wide window: all three candidates get analyzed even though only the middle one matches;
+      // the reported covered span must include the two non-matching boundary traces
+      SpansResponseDto wide =
+          queryIndexLogContainsUntil(controller, "needle-covered-mid", 1, "1000");
+      assertEquals(1, wide.getItems().size());
+      assertEquals(3, wide.getLogScanScannedCount(), "every candidate must be analyzed");
+      assertEquals(
+          formatIn(finishedAt(jdbc, "lc" + dbCode + "3"), TimeZones.DEFAULT_ZONE),
+          wide.getLogScanYoungestFinishedAt(),
+          "the newest analyzed trace is a non-matching one and must still be reported");
+      assertEquals(
+          formatIn(finishedAt(jdbc, "lc" + dbCode + "1"), TimeZones.DEFAULT_ZONE),
+          wide.getLogScanOldestFinishedAt(),
+          "the oldest analyzed trace is a non-matching one and must still be reported");
+      assertFalse(wide.isLogScanTruncated());
+      assertFalse(wide.isHasMore(), "the whole filtered set fits into the window");
+
+      // Narrow window of 2: the oldest (matching) trace falls outside the analyzed window, the
+      // search is reported as truncated, but the cursor points at the oldest analyzed
+      // (non-matching) trace so the next page still finds the deeper match
+      SpansResponseDto capped = queryIndexLogContains(controller, "needle-covered-old", "2");
+      assertEquals(0, capped.getItems().size());
+      assertEquals(2, capped.getLogScanScannedCount());
+      assertTrue(capped.isLogScanTruncated());
+      assertTrue(capped.isHasMore(), "older traces behind the window remain");
+      assertEquals(
+          formatIn(finishedAt(jdbc, "lc" + dbCode + "3"), TimeZones.DEFAULT_ZONE),
+          capped.getLogScanYoungestFinishedAt());
+      assertEquals(
+          formatIn(finishedAt(jdbc, "lc" + dbCode + "2"), TimeZones.DEFAULT_ZONE),
+          capped.getLogScanOldestFinishedAt(),
+          "the oldest analyzed (non-matching) trace must bound the covered span");
+      assertEquals("lc" + dbCode + "2", capped.getOlderThanSpanId());
+      assertEquals(finishedAt(jdbc, "lc" + dbCode + "2"), capped.getOlderThanFinishedAt());
+
+      // The next page continues strictly behind the oldest analyzed trace and finds the deeper
+      // match that the truncated scan could not report
+      SpansResponseDto nextPage =
+          queryIndexLogContainsUntil(
+              controller,
+              "needle-covered-old",
+              1,
+              "1000",
+              null,
+              capped.getOlderThanFinishedAt(),
+              capped.getOlderThanSpanId());
+      assertEquals(1, nextPage.getItems().size());
+      assertEquals("lc" + dbCode + "1", nextPage.getItems().get(0).getRow().getTraceId());
+      assertEquals(1, nextPage.getLogScanScannedCount());
+      assertFalse(nextPage.isLogScanTruncated());
+      assertFalse(nextPage.isHasMore());
+    }
+  }
+
   private static String formatIn(long epochMillis, ZoneId zone) {
     return DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")
         .format(Instant.ofEpochMilli(epochMillis).atZone(zone).toLocalDateTime());
@@ -620,11 +792,25 @@ class IndexControllerIntegrationTest {
   /** Runs the index search with the given log-contents filter and scan window, no other filters */
   private static SpansResponseDto queryIndexLogContains(
       IndexController controller, String term, String scanLimitCookie) {
+    return queryIndexLogContains(controller, term, scanLimitCookie, null, null, null);
+  }
+
+  /**
+   * Runs the index search with the given log-contents filter, scan window, page size and keyset
+   * cursor
+   */
+  private static SpansResponseDto queryIndexLogContains(
+      IndexController controller,
+      String term,
+      String scanLimitCookie,
+      String pageSizeCookie,
+      Long olderThan,
+      String olderSpan) {
     Model model = new ExtendedModelMap();
     controller.index(
         model,
         null,
-        null,
+        pageSizeCookie,
         scanLimitCookie,
         null,
         null,
@@ -636,18 +822,44 @@ class IndexControllerIntegrationTest {
         false,
         false,
         term,
-        null,
-        null);
+        olderThan,
+        olderSpan);
     return (SpansResponseDto) model.getAttribute("result");
   }
 
   /** Polls the log-contents search until {@code expected} matches are readable (deferred flush) */
   private static SpansResponseDto queryIndexLogContainsUntil(
       IndexController controller, String term, int expected, String scanLimitCookie) {
+    return queryIndexLogContainsUntil(
+        controller, term, expected, scanLimitCookie, null, null, null);
+  }
+
+  /** Polls the log-contents search until {@code expected} matches are readable (deferred flush) */
+  private static SpansResponseDto queryIndexLogContainsUntil(
+      IndexController controller,
+      String term,
+      int expected,
+      String scanLimitCookie,
+      String pageSizeCookie) {
+    return queryIndexLogContainsUntil(
+        controller, term, expected, scanLimitCookie, pageSizeCookie, null, null);
+  }
+
+  /** Polls the log-contents search until {@code expected} matches are readable (deferred flush) */
+  private static SpansResponseDto queryIndexLogContainsUntil(
+      IndexController controller,
+      String term,
+      int expected,
+      String scanLimitCookie,
+      String pageSizeCookie,
+      Long olderThan,
+      String olderSpan) {
     long deadline = System.currentTimeMillis() + 5_000;
     SpansResponseDto result = null;
     while (System.currentTimeMillis() < deadline) {
-      result = queryIndexLogContains(controller, term, scanLimitCookie);
+      result =
+          queryIndexLogContains(
+              controller, term, scanLimitCookie, pageSizeCookie, olderThan, olderSpan);
       if (result != null && result.getItems().size() == expected) {
         return result;
       }
@@ -964,6 +1176,11 @@ class IndexControllerIntegrationTest {
   private static String readSpanColumn(JdbcTemplate jdbc, String spanId, String column) {
     return jdbc.queryForObject(
         "SELECT " + column + " FROM spans WHERE id = ?", String.class, spanId);
+  }
+
+  /** Reads the span's {@code finished_at} millis, mirroring the keyset cursor values */
+  private static long finishedAt(JdbcTemplate jdbc, String spanId) {
+    return jdbc.queryForObject("SELECT finished_at FROM spans WHERE id = ?", Long.class, spanId);
   }
 
   /** Polls until the span's flag equals {@code expected} (deferred UPDATE flush) or deadline. */
