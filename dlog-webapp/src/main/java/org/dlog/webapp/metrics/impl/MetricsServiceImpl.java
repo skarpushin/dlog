@@ -12,15 +12,15 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcUtils;
 
 /**
- * Collects metrics on request. Traces metrics are cheap DB aggregates, stored logs size is served
- * from periodically refreshed {@link StoredLogsSizeCache}, index DB size is provided by
- * dialect-specific {@link IndexDbSizeProvider} bean. Events rate is taken from {@link
+ * Collects metrics on request. Spans count and oldest trace are simple DB aggregates, stored logs
+ * size is served from periodically refreshed {@link StoredLogsSizeCache}, index DB size is provided
+ * by dialect-specific {@link IndexDbSizeProvider} bean. Events rate is taken from {@link
  * LogEventsRateCounter} which is maintained in real-time
  */
 public class MetricsServiceImpl implements MetricsService {
   private static final Logger log = LoggerFactory.getLogger(MetricsServiceImpl.class);
 
-  public static final String QUERY_TRACES_COUNT = "SELECT COUNT(DISTINCT trace_id) FROM spans";
+  public static final String QUERY_SPANS_COUNT = "SELECT COUNT(*) FROM spans";
   public static final String QUERY_OLDEST_TRACE = "SELECT MIN(started_at) FROM spans";
 
   private final DataSource dataSource;
@@ -45,7 +45,7 @@ public class MetricsServiceImpl implements MetricsService {
   public MetricsData getMetrics() {
     MetricsData ret = new MetricsData();
 
-    ret.setTracesCount(queryTracesCount());
+    ret.setSpansCount(querySpansCount());
     ret.setOldestTraceAt(queryOldestTraceAt());
     StoredLogsSizeCache.Snapshot storedLogsSize = storedLogsSizeCache.get();
     ret.setStoredLogsSizeBytes(storedLogsSize.getSizeBytes());
@@ -61,8 +61,8 @@ public class MetricsServiceImpl implements MetricsService {
     return ret;
   }
 
-  private long queryTracesCount() {
-    Long ret = jdbcTemplate.queryForObject(QUERY_TRACES_COUNT, Long.class);
+  private long querySpansCount() {
+    Long ret = jdbcTemplate.queryForObject(QUERY_SPANS_COUNT, Long.class);
     return ret == null ? 0 : ret;
   }
 

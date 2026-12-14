@@ -2,8 +2,8 @@ package org.dlog.webapp.metrics;
 
 /** Snapshot of application metrics displayed on the metrics page */
 public class MetricsData {
-  /** Amount of distinct traces present in DB */
-  private long tracesCount;
+  /** Total count of span rows present in DB */
+  private long spansCount;
 
   /** Total size of all logs data stored on disk, bytes */
   private long storedLogsSizeBytes;
@@ -34,12 +34,12 @@ public class MetricsData {
   /** Average count of log events per second accounted during the last 30 minutes */
   private double eventsPerSecondLast30Minutes;
 
-  public long getTracesCount() {
-    return tracesCount;
+  public long getSpansCount() {
+    return spansCount;
   }
 
-  public void setTracesCount(long tracesCount) {
-    this.tracesCount = tracesCount;
+  public void setSpansCount(long spansCount) {
+    this.spansCount = spansCount;
   }
 
   public long getStoredLogsSizeBytes() {
