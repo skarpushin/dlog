@@ -1,11 +1,11 @@
 package org.dlog.webapp.inbound.via_own_server.handlers;
 
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.Set;
+import java.time.Duration;
 import org.dlog.shared.dto.DLogCredentials;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.netty.DLogCredentialsMapper;
@@ -20,14 +20,27 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
 
   public static final int NON_AUTH_PACKETS_COUNT_THRESHOLD = 10;
 
-  private static final Set<String> NON_AUTH_PACKETS_FOR_IPS =
-      Collections.synchronizedSet(new HashSet<>());
-  private static final Set<String> INVALID_AUTH_PACKETS_FROM_IPS =
-      Collections.synchronizedSet(new HashSet<>());
-  private static final Set<String> NON_WHITELISTED_IPS_FOR_USER =
-      Collections.synchronizedSet(new HashSet<>());
-  private static final Set<String> NON_WHITELISTED_IPS =
-      Collections.synchronizedSet(new HashSet<>());
+  /**
+   * The trackers below only deduplicate the warn logs: they remember the keys which were already
+   * reported as offending. They must be bounded (size + expiry), otherwise on a public endpoint
+   * every distinct scanner IP or bad-credential "ip-user" combination ever seen is retained for the
+   * whole JVM lifetime and memory grows monotonically.
+   */
+  private static final long MAX_TRACKED_KEYS = 10_000;
+
+  private static final Duration TRACKED_KEY_TTL = Duration.ofHours(1);
+
+  private static final Cache<String, Boolean> NON_AUTH_PACKETS_FOR_IPS = newTrackedKeysCache();
+  private static final Cache<String, Boolean> INVALID_AUTH_PACKETS_FROM_IPS = newTrackedKeysCache();
+  private static final Cache<String, Boolean> NON_WHITELISTED_IPS_FOR_USER = newTrackedKeysCache();
+  private static final Cache<String, Boolean> NON_WHITELISTED_IPS = newTrackedKeysCache();
+
+  private static Cache<String, Boolean> newTrackedKeysCache() {
+    return CacheBuilder.newBuilder()
+        .maximumSize(MAX_TRACKED_KEYS)
+        .expireAfterWrite(TRACKED_KEY_TTL)
+        .build();
+  }
 
   private final IpWhitelistCheck ipWhitelistCheck;
   private final UserAuthCheck userAuthCheck;
@@ -83,11 +96,11 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
       ChannelHandlerContext ctx, DLogCredentials credentials, String ip) {
     String key = ip + "-" + credentials.getUser();
     if (userAuthCheck.isCredentialsOk(credentials)) {
-      INVALID_AUTH_PACKETS_FROM_IPS.remove(key);
+      INVALID_AUTH_PACKETS_FROM_IPS.invalidate(key);
       return true;
     }
 
-    if (INVALID_AUTH_PACKETS_FROM_IPS.add(key)) {
+    if (INVALID_AUTH_PACKETS_FROM_IPS.asMap().putIfAbsent(key, Boolean.TRUE) == null) {
       log.warn(
           "Invalid User Name \"{}\" or Password \"{}\" came from IP \"{}\"",
           credentials.getUser(),
@@ -102,11 +115,11 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
   private boolean performUserIpCheck(String ip, String user, ChannelHandlerContext ctx) {
     String key = ip + "-" + user;
     if (userAuthCheck.isIpWhitelistedForUser(ip, user)) {
-      NON_WHITELISTED_IPS_FOR_USER.remove(key);
+      NON_WHITELISTED_IPS_FOR_USER.invalidate(key);
       return true;
     }
 
-    if (NON_WHITELISTED_IPS_FOR_USER.add(key)) {
+    if (NON_WHITELISTED_IPS_FOR_USER.asMap().putIfAbsent(key, Boolean.TRUE) == null) {
       log.warn("IP \"{}\" is not whitelisted for User \"{}\"", ip, user);
     }
     reject(ctx);
@@ -123,10 +136,10 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
       LogEventData msg, String ip, ChannelHandlerContext ctx) {
     try {
       DLogCredentials ret = DLogCredentialsMapper.map(msg);
-      NON_AUTH_PACKETS_FOR_IPS.remove(ip);
+      NON_AUTH_PACKETS_FOR_IPS.invalidate(ip);
       return ret;
     } catch (IllegalArgumentException iae) {
-      if (NON_AUTH_PACKETS_FOR_IPS.add(ip)) {
+      if (NON_AUTH_PACKETS_FOR_IPS.asMap().putIfAbsent(ip, Boolean.TRUE) == null) {
         log.warn("IP \"{}\" sent a packet which does not contain auth information", ip);
       }
 
@@ -139,11 +152,11 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
 
   private boolean performIpWhitelistCheck(ChannelHandlerContext ctx, String ip) {
     if (ipWhitelistCheck.isWhitelisted(ip)) {
-      NON_WHITELISTED_IPS.remove(ip);
+      NON_WHITELISTED_IPS.invalidate(ip);
       return true;
     }
 
-    if (NON_WHITELISTED_IPS.add(ip)) {
+    if (NON_WHITELISTED_IPS.asMap().putIfAbsent(ip, Boolean.TRUE) == null) {
       log.warn("IP whitelist verification failed for {}", ip);
     }
     reject(ctx);
