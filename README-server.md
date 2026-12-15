@@ -572,3 +572,15 @@ docker compose up -d           # start again without rebuilding
 - **App fails to start**: check `docker compose logs app`.
 - **`app.jar` inside image is read-only**: by design (`chmod 0500`); log data is
   written to the `log-data` volume.
+
+#### Deployment fails due to liquibase lock acquisition timeout
+Liquibase uses database session-level locks (PostgreSQL advisory locks or MySQL/MariaDB named locks)
+so a database connection ending releases the migration lock automatically instead of leaving a stale
+row in `DATABASECHANGELOGLOCK`. If an older application version is still waiting on that table lock,
+first confirm that no application instance is running a migration, then release the stale lock with:
+
+```sql
+UPDATE DATABASECHANGELOGLOCK
+SET LOCKED = FALSE, LOCKGRANTED = NULL, LOCKEDBY = NULL
+WHERE ID = 1;
+```
