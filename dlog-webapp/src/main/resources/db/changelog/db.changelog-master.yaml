@@ -21,3 +21,9 @@ databaseChangeLog:
   - include:
       file: changes/007-add-bucket.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changes/008-add-exception-roots-index.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/009-add-exception-user-indexes.yaml
+      relativeToChangelogFile: true

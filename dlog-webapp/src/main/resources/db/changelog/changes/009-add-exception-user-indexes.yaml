@@ -1,0 +1,63 @@
+databaseChangeLog:
+  - changeSet:
+      id: 009-add-exception-roots-user-indexes-postgresql
+      author: dlog
+      dbms: postgresql
+      runInTransaction: false
+      comment: >-
+        Adds exception-only root-span indexes for searches across identified users and for a
+        specific user ID or IP. The indexes are partial to keep them limited to matching rows.
+        CREATE INDEX CONCURRENTLY cannot run in a transaction; dropping first heals INVALID
+        indexes left over from failed concurrent builds.
+      changes:
+        - sql:
+            sql: DROP INDEX IF EXISTS idx_exception_roots_with_user
+        - sql:
+            sql: >-
+              CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_exception_roots_with_user ON spans
+              (finished_at DESC, id DESC)
+              WHERE has_exception AND parent_span_id IS NULL AND user_id IS NOT NULL
+        - sql:
+            sql: DROP INDEX IF EXISTS idx_exception_roots_user
+        - sql:
+            sql: >-
+              CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_exception_roots_user ON spans
+              (user_id, finished_at DESC, id DESC)
+              WHERE has_exception AND parent_span_id IS NULL
+        - sql:
+            sql: DROP INDEX IF EXISTS idx_exception_roots_ip
+        - sql:
+            sql: >-
+              CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_exception_roots_ip ON spans
+              (ip, finished_at DESC, id DESC)
+              WHERE has_exception AND parent_span_id IS NULL
+  - changeSet:
+      id: 009-add-exception-roots-user-indexes-mariadb
+      author: dlog
+      dbms: mariadb,mysql
+      comment: >-
+        MariaDB and MySQL do not support partial indexes. Extend the exception-root index with
+        user and IP columns so the list can evaluate those filters from the index; the existing
+        user and IP indexes also remain available for specific-user searches.
+      changes:
+        - dropIndex:
+            tableName: spans
+            indexName: idx_exception_roots
+        - createIndex:
+            tableName: spans
+            indexName: idx_exception_roots
+            columns:
+              - column:
+                  name: has_exception
+              - column:
+                  name: parent_span_id
+              - column:
+                  name: finished_at
+                  descending: true
+              - column:
+                  name: id
+                  descending: true
+              - column:
+                  name: user_id
+              - column:
+                  name: ip

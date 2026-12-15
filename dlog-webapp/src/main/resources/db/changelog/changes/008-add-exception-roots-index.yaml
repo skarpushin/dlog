@@ -1,0 +1,40 @@
+databaseChangeLog:
+  - changeSet:
+      id: 008-add-exception-roots-index-postgresql
+      author: dlog
+      dbms: postgresql
+      runInTransaction: false
+      comment: >-
+        Accelerates the exceptions-only root-span list while keeping the index limited to matching
+        rows. The partial predicate covers the default root-span query, but not requests that show
+        non-root spans. CREATE INDEX CONCURRENTLY cannot run in a transaction; dropping first
+        heals an INVALID index left over from a failed concurrent build.
+      changes:
+        - sql:
+            sql: DROP INDEX IF EXISTS idx_exception_roots
+        - sql:
+            sql: >-
+              CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_exception_roots ON spans
+              (finished_at DESC, id DESC) WHERE has_exception AND parent_span_id IS NULL
+  - changeSet:
+      id: 008-add-exception-roots-index-mariadb
+      author: dlog
+      dbms: mariadb,mysql
+      comment: >-
+        MariaDB and MySQL do not support partial indexes, so put the exception and root-span
+        equality filters before the descending list order in a composite index.
+      changes:
+        - createIndex:
+            tableName: spans
+            indexName: idx_exception_roots
+            columns:
+              - column:
+                  name: has_exception
+              - column:
+                  name: parent_span_id
+              - column:
+                  name: finished_at
+                  descending: true
+              - column:
+                  name: id
+                  descending: true

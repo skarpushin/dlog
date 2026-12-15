@@ -41,7 +41,11 @@ class DatabaseMigrationConfigTest {
             "004-add-tenant-id",
             "005-prune-spans-indexes",
             "006-nullable-parent-span-id",
-            "007-add-bucket");
+            "007-add-bucket",
+            "008-add-exception-roots-index-postgresql",
+            "008-add-exception-roots-index-mariadb",
+            "009-add-exception-roots-user-indexes-postgresql",
+            "009-add-exception-roots-user-indexes-mariadb");
     assertEquals(expectedIds, changeLog.getChangeSets().stream().map(ChangeSet::getId).toList());
   }
 
