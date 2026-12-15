@@ -40,15 +40,15 @@ class QueryToSqlPostgresExImplTest {
     QueryToSql qts = new QueryToSqlPostgresExImpl(new SqlTypeOverridesDefaultImpl());
     EasyCrudService<String, SpanRow> svc = Mockito.mock(EasyCrudService.class);
 
-    // Trace detail page / index page filters: string equality + boolean
+    // Trace detail page / index page filters: IS NULL + boolean
     Query<String, SpanRow> q = new Query<>(svc);
     q.eq("traceId", "30hrPTCQ");
-    q.eq("parentSpanId", "");
+    q.isNull("parentSpanId");
     q.isFalse("noTraceId");
     MapSqlParameterSource params = new MapSqlParameterSource();
     String sql = qts.buildFilter(q, params);
     assertTrue(sql.contains("trace_id = :arg0"), sql);
-    assertTrue(sql.contains("parent_span_id = :arg1"), sql);
+    assertTrue(sql.contains("parent_span_id IS NULL"), sql);
     assertFalse(sql.contains("lower("), sql);
 
     // Cleanup deletes / candidate scans: IN

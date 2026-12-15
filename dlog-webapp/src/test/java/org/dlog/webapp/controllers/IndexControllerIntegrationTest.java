@@ -880,7 +880,7 @@ class IndexControllerIntegrationTest {
       int n = firstIndex + i;
       String id = idPrefix + String.format("%06d", n);
       long ts = baseMillis + i * 1000L;
-      rows.add(new Object[] {id, "", id, ts, ts, "bulk-service", "1.0", Boolean.FALSE});
+      rows.add(new Object[] {id, null, id, ts, ts, "bulk-service", "1.0", Boolean.FALSE});
     }
     jdbc.batchUpdate(
         "INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at, service_name,"
@@ -899,7 +899,9 @@ class IndexControllerIntegrationTest {
       int n = firstIndex + i;
       String id = idPrefix + String.format("%06d", n);
       rows.add(
-          new Object[] {id, "", id, finishedAt, finishedAt, "bulk-service", "1.0", Boolean.FALSE});
+          new Object[] {
+            id, null, id, finishedAt, finishedAt, "bulk-service", "1.0", Boolean.FALSE
+          });
     }
     jdbc.batchUpdate(
         "INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at, service_name,"

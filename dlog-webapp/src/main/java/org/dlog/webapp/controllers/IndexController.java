@@ -245,7 +245,7 @@ public class IndexController {
     }
 
     if (!showNonRootSpans) {
-      q.eq(SpanRow::getParentSpanId, "");
+      q.isNull(SpanRow::getParentSpanId);
     }
     if (!showNoTraceId) {
       q.eq(SpanRow::isNoTraceId, false);
@@ -419,11 +419,11 @@ public class IndexController {
   }
 
   private String resolveRootSpanAction(String traceId) {
-    // root spans store an empty string as parentSpanId; take the earliest one like the index does
+    // root spans have no parent span (NULL parentSpanId); take the earliest one like the index does
     return spanRowService
         .query()
         .eq(SpanRow::getTraceId, traceId)
-        .eq(SpanRow::getParentSpanId, "")
+        .isNull(SpanRow::getParentSpanId)
         .findAll(orderByStartedAt)
         .stream()
         .map(SpanRow::getAction)

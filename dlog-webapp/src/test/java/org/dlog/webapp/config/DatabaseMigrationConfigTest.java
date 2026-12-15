@@ -9,6 +9,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import liquibase.changelog.ChangeLogParameters;
+import liquibase.changelog.ChangeSet;
 import liquibase.changelog.DatabaseChangeLog;
 import liquibase.parser.ChangeLogParserFactory;
 import liquibase.resource.ClassLoaderResourceAccessor;
@@ -29,7 +30,18 @@ class DatabaseMigrationConfigTest {
             .getParser(MASTER_CHANGELOG, resourceAccessor)
             .parse(MASTER_CHANGELOG, new ChangeLogParameters(), resourceAccessor);
 
-    assertEquals(5, changeLog.getChangeSets().size());
+    // Ordered id list instead of a count: adding a changeset means adding a line here, so the
+    // list acts as a checklist (a bare count was missed when 005 and 006 were added)
+    List<String> expectedIds =
+        List.of(
+            "001-create-schema",
+            "002-add-no-trace-id",
+            "003-add-search-indexes",
+            "003-add-action-trgm-index",
+            "004-add-tenant-id",
+            "005-prune-spans-indexes",
+            "006-nullable-parent-span-id");
+    assertEquals(expectedIds, changeLog.getChangeSets().stream().map(ChangeSet::getId).toList());
   }
 
   @Test

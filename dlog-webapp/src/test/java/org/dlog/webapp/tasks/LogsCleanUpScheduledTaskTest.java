@@ -101,6 +101,7 @@ class LogsCleanUpScheduledTaskTest {
     doReturn(spanQuery)
         .when(spanQuery)
         .eq(any(SerializableFunction.class), ArgumentMatchers.<String>any());
+    doReturn(spanQuery).when(spanQuery).isNull(any(SerializableFunction.class));
     doReturn(spanQuery)
         .when(spanQuery)
         .le(any(SerializableFunction.class), ArgumentMatchers.<Long>any());
@@ -139,7 +140,7 @@ class LogsCleanUpScheduledTaskTest {
   private static SpanRow trace(String traceId) {
     SpanRow ret = new SpanRow();
     ret.setTraceId(traceId);
-    ret.setParentSpanId("");
+    ret.setParentSpanId(null); // root spans have no parent span
     return ret;
   }
 

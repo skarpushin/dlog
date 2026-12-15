@@ -10,8 +10,7 @@ public class SpanRowParameterSourceBuilder implements ParameterSourceBuilder<Spa
   public SqlParameterSource buildParameterSource(SpanRow spanRow) {
     MapSqlParameterSource ret = new MapSqlParameterSource();
     ret.addValue("id", spanRow.getId());
-    ret.addValue(
-        "parent_span_id", spanRow.getParentSpanId() == null ? "" : spanRow.getParentSpanId());
+    ret.addValue("parent_span_id", spanRow.getParentSpanId());
     ret.addValue("trace_id", spanRow.getTraceId());
     ret.addValue("started_at", spanRow.getStartedAt());
     ret.addValue("finished_at", spanRow.getFinishedAt());

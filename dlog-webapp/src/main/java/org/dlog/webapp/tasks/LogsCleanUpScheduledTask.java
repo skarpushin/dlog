@@ -132,7 +132,7 @@ public class LogsCleanUpScheduledTask {
       List<SpanRow> page =
           spanRowService
               .query()
-              .eq(SpanRow::getParentSpanId, "")
+              .isNull(SpanRow::getParentSpanId)
               .findPage(new Top(SIZE_PASS_PAGE_SIZE), OrderBy.Asc(SpanRow.FN_FINISHED_AT));
       if (page.isEmpty()) {
         // No traces left in the database, yet the folder is still over the limit: the remaining
@@ -164,7 +164,7 @@ public class LogsCleanUpScheduledTask {
         spanRowService
             .query()
             .le(SpanRow::getFinishedAt, System.currentTimeMillis() - maxAge.toMillis())
-            .eq(SpanRow::getParentSpanId, "");
+            .isNull(SpanRow::getParentSpanId);
 
     List<SpanRow> page;
     while (!(page = q.findPage(new Top(AGE_PASS_PAGE_SIZE), OrderBy.Asc(SpanRow.FN_FINISHED_AT)))

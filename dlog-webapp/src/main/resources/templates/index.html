@@ -618,8 +618,8 @@
             </a>
         </td>
         <td class="min-width" th:if="${showNonRootSpans}">
-            <!-- root spans store an empty string as parentSpanId: hide both links then -->
-            <a th:unless="${#strings.isEmpty(dto.row.parentSpanId)}" class="raw-link"
+            <!-- root spans have no parent span (NULL parentSpanId): hide both links then -->
+            <a th:unless="7" class="raw-link"
                th:href="@{/span/{spanId}/raw(spanId=${dto.row.parentSpanId},recursive=true)}"
                title="Open raw view" aria-label="Open raw view">
                 <img th:src="@{/img/raw-view.svg}" alt="">

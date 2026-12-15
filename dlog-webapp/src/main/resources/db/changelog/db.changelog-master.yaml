@@ -15,3 +15,6 @@ databaseChangeLog:
   - include:
       file: changes/005-prune-spans-indexes.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changes/006-nullable-parent-span-id.yaml
+      relativeToChangelogFile: true

@@ -1,0 +1,27 @@
+databaseChangeLog:
+  - changeSet:
+      id: 006-nullable-parent-span-id
+      author: dlog
+      comment: >-
+        Replaces the empty-string root-span marker in parent_span_id with the conventional NULL.
+        The column was NOT NULL DEFAULT '' since 001, and SpanRowParameterSourceBuilder coalesced
+        the null parentSpanId of root spans (DLogContextFactoryImpl.createRoot) to '' on write;
+        queries identified root spans with parent_span_id = ''. NULL is the natural marker for
+        "no parent span" and removes the implicit convention. Backfills existing rows to NULL,
+        drops the NOT NULL constraint (catalog-only, no table rewrite) and the default so new
+        root-span rows store NULL. Root-span queries switch from parent_span_id = '' to
+        parent_span_id IS NULL; the (parent_span_id, finished_at DESC) composite index serves
+        IS NULL the same way. Note: the constraint is dropped before the backfill so UPDATE can
+        assign NULL. Client-side semantics are unchanged: the wire format always carried null
+        for root spans (LogsPersistServiceImpl.validateEvent enforces it).
+      changes:
+        - dropNotNullConstraint:
+            tableName: spans
+            columnName: parent_span_id
+            # required by Liquibase on mariadb; postgres ignores it
+            columnDataType: varchar(10)
+        - sql:
+            sql: UPDATE spans SET parent_span_id = NULL WHERE parent_span_id = ''
+        - dropDefaultValue:
+            tableName: spans
+            columnName: parent_span_id
