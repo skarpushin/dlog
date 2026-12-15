@@ -15,7 +15,9 @@ import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
  *
  * <p>Extracted from the persistence service so the hash definition has a single dedicated home: it
  * must stay byte-stable across releases, otherwise already registered exceptions would get new hash
- * rows after deploy.
+ * rows after deploy. JDK reflection accessor frames are excluded because their shape depends on the
+ * runtime's reflection strategy; changing this normalization may intentionally change hashes for
+ * exceptions whose traces contain those frames.
  */
 public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
 
@@ -59,6 +61,15 @@ public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
     "$1", "$1", Matcher.quoteReplacement("$Proxy"), "$1", "", "", "$1", "", "$1",
   };
 
+  private static final Pattern REFLECTION_PLUMBING_CLASS_PATTERN =
+      Pattern.compile(
+          "^(?:jdk\\.internal\\.reflect|sun\\.reflect)\\.(?:"
+              + "NativeMethodAccessorImpl|NativeConstructorAccessorImpl|"
+              + "DelegatingMethodAccessorImpl|DelegatingConstructorAccessorImpl|"
+              + "Generated\\w*Accessor\\d*|"
+              + "DirectMethodHandleAccessor(?:\\$NativeAccessor)?|"
+              + "DirectConstructorHandleAccessor(?:\\$NativeAccessor)?)$");
+
   /**
    * Strips dynamic, run-specific fragments (counters, random ids, memory addresses) from generated
    * class names so that logically identical stack traces produce the same exception hash. Plain
@@ -95,13 +106,18 @@ public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
       }
       if (ex.getStackTrace() != null) {
         for (StackTraceRow row : ex.getStackTrace()) {
-          if (row != null) {
+          if (row != null && !isReflectionPlumbingFrame(row)) {
             ret.append(stripDynamicNameFragments(row.toString()));
           }
         }
       }
     }
     return ret.toString();
+  }
+
+  private static boolean isReflectionPlumbingFrame(StackTraceRow row) {
+    String className = row.getClassName();
+    return className != null && REFLECTION_PLUMBING_CLASS_PATTERN.matcher(className).matches();
   }
 
   @Override

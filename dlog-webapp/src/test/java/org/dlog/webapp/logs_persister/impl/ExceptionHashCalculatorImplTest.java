@@ -2,6 +2,7 @@ package org.dlog.webapp.logs_persister.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -47,6 +48,110 @@ class ExceptionHashCalculatorImplTest {
 
     assertEquals(hashOf(trace1), hashOf(trace2));
     assertEquals(srcOf(trace1), srcOf(trace2));
+  }
+
+  /** Native reflection inflation and generated accessors must have identical hash input. */
+  @Test
+  void reflectionInflationVariants_mustHashTheSame() {
+    ExceptionDescription nativeAccessorTrace =
+        exceptionWithFrames(
+            frame(
+                "com.aion.emr.portal.authentication.AuthenticationService",
+                "authenticate",
+                "AuthenticationService.java:162"),
+            frame("jdk.internal.reflect.NativeMethodAccessorImpl", "invoke0", null),
+            frame("jdk.internal.reflect.NativeMethodAccessorImpl", "invoke", null),
+            frame("jdk.internal.reflect.DelegatingMethodAccessorImpl", "invoke", null),
+            frame("java.lang.reflect.Method", "invoke", "Method.java:568"),
+            frame(
+                "com.aion.emr.portal.authentication.AuthenticationController",
+                "getToken",
+                "AuthenticationController.java:354"));
+    ExceptionDescription generatedAccessorTrace =
+        exceptionWithFrames(
+            frame(
+                "com.aion.emr.portal.authentication.AuthenticationService",
+                "authenticate",
+                "AuthenticationService.java:162"),
+            frame("jdk.internal.reflect.GeneratedMethodAccessor912", "invoke", null),
+            frame("jdk.internal.reflect.DelegatingMethodAccessorImpl", "invoke", null),
+            frame("java.lang.reflect.Method", "invoke", "Method.java:568"),
+            frame(
+                "com.aion.emr.portal.authentication.AuthenticationController",
+                "getToken",
+                "AuthenticationController.java:354"));
+
+    assertEquals(hashOf(nativeAccessorTrace), hashOf(generatedAccessorTrace));
+    assertEquals(srcOf(nativeAccessorTrace), srcOf(generatedAccessorTrace));
+    assertTrue(
+        srcOf(nativeAccessorTrace).contains("java.lang.reflect.Method.invoke(Method.java:568)"));
+  }
+
+  /** Accessor classes from JDK 8, 17, and 18+ are plumbing regardless of their method names. */
+  @ParameterizedTest
+  @MethodSource("reflectionPlumbingFrames")
+  void reflectionPlumbingFrames_mustBeExcludedFromHashSource(String className, String methodName) {
+    ExceptionDescription expected =
+        exceptionWithFrames(
+            frame("com.example.Service", "run", "Service.java:10"),
+            frame("java.lang.reflect.Method", "invoke", "Method.java:568"));
+    ExceptionDescription withReflectionFrame =
+        exceptionWithFrames(
+            frame("com.example.Service", "run", "Service.java:10"),
+            frame(className, methodName, null),
+            frame("java.lang.reflect.Method", "invoke", "Method.java:568"));
+
+    assertEquals(srcOf(expected), srcOf(withReflectionFrame));
+  }
+
+  static Stream<Arguments> reflectionPlumbingFrames() {
+    return Stream.of(
+        Arguments.of("jdk.internal.reflect.NativeMethodAccessorImpl", "invoke0"),
+        Arguments.of("jdk.internal.reflect.NativeMethodAccessorImpl", "invoke"),
+        Arguments.of("jdk.internal.reflect.NativeConstructorAccessorImpl", "newInstance0"),
+        Arguments.of("jdk.internal.reflect.NativeConstructorAccessorImpl", "newInstance"),
+        Arguments.of("jdk.internal.reflect.DelegatingMethodAccessorImpl", "invoke"),
+        Arguments.of("jdk.internal.reflect.DelegatingConstructorAccessorImpl", "newInstance"),
+        Arguments.of("jdk.internal.reflect.GeneratedMethodAccessor96", "invoke"),
+        Arguments.of("sun.reflect.GeneratedConstructorAccessor13", "newInstance"),
+        Arguments.of("sun.reflect.NativeMethodAccessorImpl", "invoke"),
+        Arguments.of("sun.reflect.NativeConstructorAccessorImpl", "newInstance"),
+        Arguments.of("sun.reflect.DelegatingMethodAccessorImpl", "invoke"),
+        Arguments.of("sun.reflect.DelegatingConstructorAccessorImpl", "newInstance"),
+        Arguments.of("jdk.internal.reflect.DirectMethodHandleAccessor", "invoke"),
+        Arguments.of("jdk.internal.reflect.DirectMethodHandleAccessor$NativeAccessor", "invoke"),
+        Arguments.of("jdk.internal.reflect.DirectConstructorHandleAccessor", "newInstance"),
+        Arguments.of(
+            "jdk.internal.reflect.DirectConstructorHandleAccessor$NativeAccessor", "newInstance"));
+  }
+
+  private static ExceptionDescription exceptionWithFrames(StackTraceRow... frames) {
+    ExceptionDescription ret = new ExceptionDescription();
+    ret.setExceptionClass("com.example.TestException");
+    ret.setStackTrace(frames);
+    return ret;
+  }
+
+  @Test
+  void similarlyNamedApplicationFrame_mustNotBeExcluded() {
+    ExceptionDescription expected =
+        exceptionWithFrames(frame("com.example.Service", "run", "Service.java:10"));
+    ExceptionDescription applicationFrame =
+        exceptionWithFrames(
+            frame("com.example.Service", "run", "Service.java:10"),
+            frame("com.example.NativeMethodAccessorImpl", "invoke", null));
+
+    assertNotEquals(srcOf(expected), srcOf(applicationFrame));
+  }
+
+  @Test
+  void nullClassNameFrame_mustBeHandledWithoutFiltering() {
+    ExceptionDescription trace =
+        exceptionWithFrames(
+            frame(null, "invoke", null),
+            frame("java.lang.reflect.Method", "invoke", "Method.java:568"));
+
+    assertTrue(srcOf(trace).contains("null.invoke(Unknown source)"));
   }
 
   /** Proxy class counters and dynamic module numbers must not affect the hash either. */
