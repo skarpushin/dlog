@@ -12,3 +12,6 @@ databaseChangeLog:
   - include:
       file: changes/004-add-tenant-id.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changes/005-prune-spans-indexes.yaml
+      relativeToChangelogFile: true

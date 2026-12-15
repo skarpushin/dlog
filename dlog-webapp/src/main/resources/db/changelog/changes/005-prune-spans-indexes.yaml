@@ -1,0 +1,48 @@
+databaseChangeLog:
+  - changeSet:
+      id: 005-prune-spans-indexes
+      author: dlog
+      comment: >-
+        Retires redundant/unused indexes on spans: 15 indexes (~857MB for ~320MB of table data)
+        made every ingest write maintain up to 15 b-trees, and the DB was mostly index.
+        - id_UNIQUE duplicated the pk_spans constraint (a MySQL dump artifact: MySQL creates
+        both PRIMARY KEY and UNIQUE KEY for such column definitions).
+        - idx_node was never selectable: no code path queries node_ip/node_name.
+        - idx_service (service_name, service_version, started_at) is superseded by
+        idx_service_finished_at: same leftmost service_name column, plus it matches the
+        ORDER BY finished_at DESC the service filter actually uses.
+        - idx_parent_span_id is superseded by spans_parent_span_id_finished_at_index
+        (leftmost prefix covers plain parent_span_id equality).
+        - idx_no_trace_id had no selectivity: the app only filters no_trace_id=false, which is
+        ~99.9% of rows; those queries are served by idx_finished_at / the parent composite.
+        - idx_user is replaced by idx_user_finished_at (user_id, finished_at DESC) to match the
+        user-filter query shape (filter + ORDER BY finished_at DESC LIMIT), consistent with how
+        idx_ip, idx_service_finished_at and idx_tenant_id are built.
+      changes:
+        - dropIndex:
+            tableName: spans
+            indexName: id_UNIQUE
+        - dropIndex:
+            tableName: spans
+            indexName: idx_node
+        - dropIndex:
+            tableName: spans
+            indexName: idx_service
+        - dropIndex:
+            tableName: spans
+            indexName: idx_parent_span_id
+        - dropIndex:
+            tableName: spans
+            indexName: idx_no_trace_id
+        - dropIndex:
+            tableName: spans
+            indexName: idx_user
+        - createIndex:
+            tableName: spans
+            indexName: idx_user_finished_at
+            columns:
+              - column:
+                  name: user_id
+              - column:
+                  name: finished_at
+                  descending: true
