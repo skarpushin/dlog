@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.github.skarpushin</groupId>
         <artifactId>dlog-parent</artifactId>
-        <version>1.6.0</version>
+        <version>1.8.0</version>
         <relativePath>../dlog-parent</relativePath>
     </parent>
     <artifactId>dlog-bom</artifactId>
@@ -27,12 +27,12 @@
             <dependency>
                 <groupId>com.github.skarpushin</groupId>
                 <artifactId>dlog-shared</artifactId>
-                <version>1.6.0</version>
+                <version>1.8.0</version>
             </dependency>
             <dependency>
                 <groupId>com.github.skarpushin</groupId>
                 <artifactId>dlog-client</artifactId>
-                <version>1.6.0</version>
+                <version>1.8.0</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
