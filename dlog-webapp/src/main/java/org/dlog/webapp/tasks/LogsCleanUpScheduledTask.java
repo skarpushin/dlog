@@ -22,6 +22,7 @@ import org.dlog.webapp.db.rows.ExceptionInstanceRow;
 import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.metrics.StoredLogsSizeCache;
+import org.dlog.webapp.utils.StorageSize;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -320,7 +321,7 @@ public class LogsCleanUpScheduledTask {
    */
   private void deleteFileDirectlySafely(Path file, CleanupStats stats) {
     try {
-      long freedBytes = Files.size(file);
+      long freedBytes = StorageSize.allocatedBytes(file);
       Files.delete(file);
       stats.traceDeleted(freedBytes);
       sizeCache.subtractFreedBytes(freedBytes);

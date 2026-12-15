@@ -147,7 +147,13 @@ public class ServicesConfig {
   @Bean
   LogLinesIoService linesIoService(
       @Value("${logdata.storage.base-path}") String basePath,
-      @Value("${logs-persist.shards:4}") int persistShards) {
-    return new LogLinesIoServiceFileBasedImpl(basePath, persistShards);
+      @Value("${logs-persist.shards:4}") int persistShards,
+      StoredLogsSizeCache storedLogsSizeCache) {
+    return new LogLinesIoServiceFileBasedImpl(
+        basePath,
+        persistShards,
+        LogsPersistServiceImpl.MAX_AGE,
+        LogsPersistServiceImpl.MAINTENANCE_INTERVAL,
+        storedLogsSizeCache);
   }
 }

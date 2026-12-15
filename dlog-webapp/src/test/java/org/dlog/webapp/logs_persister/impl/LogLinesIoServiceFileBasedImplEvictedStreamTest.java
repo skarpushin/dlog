@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import org.dlog.shared.dto.LogEventData;
+import org.dlog.webapp.utils.StorageSize;
 import org.dlog.webapp.utils.TraceIdShards;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -45,9 +46,14 @@ class LogLinesIoServiceFileBasedImplEvictedStreamTest {
 
   @Test
   void streamEvictedFromCacheWithoutDeferredCloseIsClosedBySafetyNet() throws Exception {
+    List<Long> reportedBytes = new ArrayList<>();
     LogLinesIoServiceFileBasedImpl io =
         new LogLinesIoServiceFileBasedImpl(
-            tempDir.toString(), 2, DEFERRED_CLOSE_MAX_AGE, DEFERRED_CLOSE_POLLING);
+            tempDir.toString(),
+            2,
+            DEFERRED_CLOSE_MAX_AGE,
+            DEFERRED_CLOSE_POLLING,
+            reportedBytes::add);
     try {
       // Small payloads stay inside the GZIPOutputStream buffer, so without a close the file only
       // contains the gzip header and pump reads zero lines
@@ -61,6 +67,11 @@ class LogLinesIoServiceFileBasedImplEvictedStreamTest {
       // No cache op happened while the entry idled, so Guava's maintenance (and thus the removal
       // listener) has not run yet: force it.
       outCache.cleanUp();
+
+      Path traceFile =
+          LogLinesIoServiceFileBasedImpl.bucketDir(tempDir.toString(), "leaky", BUCKET_MILLIS)
+              .resolve("leaky");
+      assertEquals(List.of(StorageSize.allocatedBytes(traceFile)), reportedBytes);
 
       List<String> messages = new ArrayList<>();
       io.pump("leaky", BUCKET_MILLIS, dto -> messages.add(dto.getMessage()));

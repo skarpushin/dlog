@@ -90,7 +90,7 @@
         </td>
     </tr>
     <tr>
-        <td class="min-width">Stored logs size</td>
+        <td class="min-width">Stored logs size (on disk)</td>
         <td>
             <span th:text="${T(org.apache.commons.io.FileUtils).byteCountToDisplaySize(metrics.storedLogsSizeBytes)}
                         + ' (' + ${metrics.storedLogsSizeBytes} + ' bytes)'">0 bytes</span>

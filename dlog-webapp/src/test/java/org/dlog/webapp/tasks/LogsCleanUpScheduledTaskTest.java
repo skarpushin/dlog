@@ -41,6 +41,7 @@ import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.impl.LogLinesIoServiceFileBasedImpl;
 import org.dlog.webapp.metrics.StoredLogsSizeCache;
+import org.dlog.webapp.utils.StorageSize;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -64,9 +65,8 @@ import org.summerb.utils.easycrud.api.dto.PagerParams;
  * LogsCleanUpScheduledTask#AGE_PASS_PAGE_SIZE} traces.
  *
  * <p>And that the bytes freed by a run are reported back to the {@link StoredLogsSizeCache}
- * snapshot, so the next run (60 seconds later, while the snapshot is only re-measured every 5
- * minutes) sees the reduced size instead of deleting the same over-the-limit amount again - which
- * would wipe all stored logs, as happened in production.
+ * snapshot, so the next run sees the reduced size instead of deleting the same over-the-limit
+ * amount again - which would wipe all stored logs, as happened in production.
  *
  * <p>And that the orphaned files sweep removes only aged files whose traces do not exist in the
  * database, while a whole {@link LogsCleanUpScheduledTask#cleanup()} run emits at most one log
@@ -159,9 +159,10 @@ class LogsCleanUpScheduledTaskTest {
 
   @Test
   void freedBytesAreSubtractedSoLoopStopsOnceBelowThreshold() throws Exception {
-    // 100 bytes on disk, threshold 50: removing one 100-byte trace file must close the loop
-    writeTraceFile("t1", "t1", 100);
-    LogsCleanUpScheduledTask task = newTask(50);
+    Path traceFile = writeTraceFile("t1", "t1", 100);
+    long fileBytes = StorageSize.allocatedBytes(traceFile);
+    // The threshold is just below the file's allocated size: removing it closes the loop.
+    LogsCleanUpScheduledTask task = newTask(fileBytes - 1);
 
     // the page is served only once: if freed bytes were not subtracted, the size pass would ask
     // for more pages and the findPage call count below would catch it
@@ -169,7 +170,7 @@ class LogsCleanUpScheduledTaskTest {
     when(spanQuery.findPage(any(PagerParams.class), any(OrderBy[].class)))
         .thenAnswer(
             inv -> pageServed.compareAndSet(false, true) ? List.of(trace("t1")) : List.of());
-    when(logLinesIoService.delete(anyString(), anyLong())).thenReturn(100L);
+    when(logLinesIoService.delete(anyString(), anyLong())).thenReturn(fileBytes);
 
     task.cleanup();
 
@@ -186,8 +187,9 @@ class LogsCleanUpScheduledTaskTest {
     // Regression test of the production incident: every run started from the same 5-minutes-
     // stale cached size and deleted the same over-the-limit amount again, until the database
     // was empty and all stored logs were gone
-    writeTraceFile("t1", "t1", 100);
-    LogsCleanUpScheduledTask task = newTask(50);
+    Path traceFile = writeTraceFile("t1", "t1", 100);
+    long fileBytes = StorageSize.allocatedBytes(traceFile);
+    LogsCleanUpScheduledTask task = newTask(fileBytes - 1);
 
     // the page is served only once for BOTH runs: the second run must not enter the size pass
     // at all, because the first run's freed bytes are reflected in the cached snapshot
@@ -195,7 +197,7 @@ class LogsCleanUpScheduledTaskTest {
     when(spanQuery.findPage(any(PagerParams.class), any(OrderBy[].class)))
         .thenAnswer(
             inv -> pageServed.compareAndSet(false, true) ? List.of(trace("t1")) : List.of());
-    when(logLinesIoService.delete(anyString(), anyLong())).thenReturn(100L);
+    when(logLinesIoService.delete(anyString(), anyLong())).thenReturn(fileBytes);
 
     task.cleanup();
     task.cleanup();
@@ -210,8 +212,8 @@ class LogsCleanUpScheduledTaskTest {
 
   @Test
   void underThresholdDirectoryIsNotCleanedUp() throws Exception {
-    Files.write(tempDir.resolve("small"), new byte[10]);
-    LogsCleanUpScheduledTask task = newTask(100);
+    Path smallFile = Files.write(tempDir.resolve("small"), new byte[10]);
+    LogsCleanUpScheduledTask task = newTask(StorageSize.allocatedBytes(smallFile) + 1);
 
     task.cleanup();
 
@@ -224,7 +226,7 @@ class LogsCleanUpScheduledTaskTest {
   @Test
   void loopTerminatesWhenNoMoreTracesExistEvenIfNothingWasFreed() throws Exception {
     Path t1 = writeTraceFile("t1", "t1", 100);
-    LogsCleanUpScheduledTask task = newTask(50);
+    LogsCleanUpScheduledTask task = newTask(StorageSize.allocatedBytes(t1) - 1);
 
     when(spanQuery.findPage(any(PagerParams.class), any(OrderBy[].class)))
         .thenReturn(List.of(trace("t1")))
@@ -244,14 +246,15 @@ class LogsCleanUpScheduledTaskTest {
   @Test
   void sizePassDeletesTheWholePageEvenWhenThresholdIsCrossedMidPage() throws Exception {
     // ballast file makes the cached folder size exceed the threshold
-    Files.write(tempDir.resolve("ballast"), new byte[100]);
-    LogsCleanUpScheduledTask task = newTask(90);
+    Path ballast = Files.write(tempDir.resolve("ballast"), new byte[100]);
+    long ballastBytes = StorageSize.allocatedBytes(ballast);
+    LogsCleanUpScheduledTask task = newTask(ballastBytes - 1);
 
     when(spanQuery.findPage(any(PagerParams.class), any(OrderBy[].class)))
         .thenReturn(List.of(trace("t1"), trace("t2"), trace("t3")))
         .thenReturn(List.of());
-    // each trace frees 10 bytes: the threshold is crossed already after the first trace
-    when(logLinesIoService.delete(anyString(), anyLong())).thenReturn(10L);
+    // The threshold is crossed after the first trace; the whole page is still processed.
+    when(logLinesIoService.delete(anyString(), anyLong())).thenReturn(ballastBytes);
 
     task.cleanup();
 
@@ -266,15 +269,16 @@ class LogsCleanUpScheduledTaskTest {
   @Test
   void failureToDeleteOneTracesFilesDoesNotAbortTheRun() throws Exception {
     // ballast file makes the cached folder size exceed the threshold
-    Files.write(tempDir.resolve("ballast"), new byte[1100]);
-    LogsCleanUpScheduledTask task = newTask(1000);
+    Path ballast = Files.write(tempDir.resolve("ballast"), new byte[1100]);
+    long ballastBytes = StorageSize.allocatedBytes(ballast);
+    LogsCleanUpScheduledTask task = newTask(ballastBytes - 1);
 
     when(spanQuery.findPage(any(PagerParams.class), any(OrderBy[].class)))
         .thenReturn(List.of(trace("t1"), trace("t2")))
         .thenReturn(List.of());
     when(logLinesIoService.delete("t1", BUCKET_MILLIS))
         .thenThrow(new RuntimeException("disk on fire"));
-    when(logLinesIoService.delete("t2", BUCKET_MILLIS)).thenReturn(1100L);
+    when(logLinesIoService.delete("t2", BUCKET_MILLIS)).thenReturn(ballastBytes);
 
     task.cleanup();
 
@@ -329,8 +333,8 @@ class LogsCleanUpScheduledTaskTest {
   @Test
   void orphanSweepRemovesAgedOrphansButKeepsFreshAndKnownFiles() throws Exception {
     // ballast file makes the cached folder size exceed the threshold
-    Files.write(tempDir.resolve("ballast"), new byte[110]);
-    LogsCleanUpScheduledTask task = newTask(100);
+    Path ballast = Files.write(tempDir.resolve("ballast"), new byte[110]);
+    LogsCleanUpScheduledTask task = newTask(StorageSize.allocatedBytes(ballast) - 1);
 
     // orphan: an aged file whose trace does not exist in the database
     Path orphan = writeTraceFile("orphan1", "orphan1", 10);
@@ -400,15 +404,20 @@ class LogsCleanUpScheduledTaskTest {
 
   @Test
   void cleanupEmitsSingleLogRecordWithDeletedTracesFreedSpaceAndDuration() throws Exception {
-    writeTraceFile("t1", "t1", 100);
-    LogsCleanUpScheduledTask task = newTask(50); // over threshold: space cleanup kicks in
+    Path t1 = writeTraceFile("t1", "t1", 100);
+    Path t2 = writeTraceFile("t2", "t2", 10);
+    Path t3 = writeTraceFile("t3", "t3", 20);
+    long t1Bytes = StorageSize.allocatedBytes(t1);
+    long t2Bytes = StorageSize.allocatedBytes(t2);
+    long t3Bytes = StorageSize.allocatedBytes(t3);
+    LogsCleanUpScheduledTask task = newTask(t1Bytes - 1);
 
-    // space cleanup removes "t1", deleteOldLogs removes "t2" and "t3"
+    // The size pass removes all three traces in pages until the allocated size is under the limit.
     when(spanQuery.findPage(any(PagerParams.class), any(OrderBy[].class)))
         .thenReturn(List.of(trace("t1")))
         .thenReturn(List.of(trace("t2"), trace("t3")))
         .thenReturn(List.of());
-    when(logLinesIoService.delete(anyString(), anyLong())).thenReturn(100L, 10L, 20L);
+    when(logLinesIoService.delete(anyString(), anyLong())).thenReturn(t1Bytes, t2Bytes, t3Bytes);
 
     List<LogEvent> events = captureTaskLogEvents(task::cleanup);
 
@@ -418,8 +427,8 @@ class LogsCleanUpScheduledTaskTest {
     assertEquals(Level.INFO, event.getLevel());
     String message = event.getMessage().getFormattedMessage();
     assertTrue(message.contains("deleted 3 traces"), message);
-    // freed space: 100 + 10 + 20 bytes
-    assertTrue(message.contains(FileUtils.byteCountToDisplaySize(130)), message);
+    assertTrue(
+        message.contains(FileUtils.byteCountToDisplaySize(t1Bytes + t2Bytes + t3Bytes)), message);
     assertTrue(message.matches(".*took \\d+ ms.*"), message);
     // deletion rates are reported as well
     assertTrue(message.matches(".*\\(\\d+/sec traces, \\d+/sec bytes\\).*"), message);
@@ -427,8 +436,8 @@ class LogsCleanUpScheduledTaskTest {
 
   @Test
   void cleanupDoesNotLogWhenNothingWasDeleted() throws Exception {
-    Files.write(tempDir.resolve("small"), new byte[10]);
-    LogsCleanUpScheduledTask task = newTask(100); // under threshold
+    Path smallFile = Files.write(tempDir.resolve("small"), new byte[10]);
+    LogsCleanUpScheduledTask task = newTask(StorageSize.allocatedBytes(smallFile) + 1);
 
     List<LogEvent> events = captureTaskLogEvents(task::cleanup);
 

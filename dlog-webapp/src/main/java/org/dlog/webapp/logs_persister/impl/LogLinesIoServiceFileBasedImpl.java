@@ -29,8 +29,10 @@ import java.util.zip.GZIPOutputStream;
 import org.apache.commons.io.FileUtils;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
+import org.dlog.webapp.logs_persister.PersistedBytesCounter;
 import org.dlog.webapp.utils.IdleTrigger;
 import org.dlog.webapp.utils.KeyedDebouncingCaller;
+import org.dlog.webapp.utils.StorageSize;
 import org.dlog.webapp.utils.TraceIdShards;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,6 +57,7 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
   private final int shardsCount;
   private final Duration deferredCloseMaxAge;
   private final Duration deferredClosePollingPeriod;
+  private final PersistedBytesCounter persistedBytesCounter;
   private final Gson gson = new GsonBuilder().create();
   private final Shard[] shards;
 
@@ -67,7 +70,8 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
         basePath,
         shardsCount,
         LogsPersistServiceImpl.MAX_AGE,
-        LogsPersistServiceImpl.MAINTENANCE_INTERVAL);
+        LogsPersistServiceImpl.MAINTENANCE_INTERVAL,
+        PersistedBytesCounter.NO_OP);
   }
 
   /**
@@ -80,13 +84,36 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
       int shardsCount,
       Duration deferredCloseMaxAge,
       Duration deferredClosePollingPeriod) {
+    this(
+        basePath,
+        shardsCount,
+        deferredCloseMaxAge,
+        deferredClosePollingPeriod,
+        PersistedBytesCounter.NO_OP);
+  }
+
+  /**
+   * @param deferredCloseMaxAge how long an open trace stream may stay unflushed before the
+   *     deferred-close maintenance closes it and makes the persisted lines readable
+   * @param deferredClosePollingPeriod how often the deferred-close checker thread wakes up
+   * @param persistedBytesCounter receives the allocated size of each closed file; it must be cheap
+   *     and non-blocking because it is invoked while holding the shard synchronization root
+   */
+  public LogLinesIoServiceFileBasedImpl(
+      String basePath,
+      int shardsCount,
+      Duration deferredCloseMaxAge,
+      Duration deferredClosePollingPeriod,
+      PersistedBytesCounter persistedBytesCounter) {
     Preconditions.checkArgument(shardsCount >= 1, "shardsCount must be >= 1");
     Preconditions.checkNotNull(deferredCloseMaxAge, "deferredCloseMaxAge required");
     Preconditions.checkNotNull(deferredClosePollingPeriod, "deferredClosePollingPeriod required");
+    Preconditions.checkNotNull(persistedBytesCounter, "persistedBytesCounter required");
     this.basePath = basePath;
     this.shardsCount = shardsCount;
     this.deferredCloseMaxAge = deferredCloseMaxAge;
     this.deferredClosePollingPeriod = deferredClosePollingPeriod;
+    this.persistedBytesCounter = persistedBytesCounter;
     ensureParentDirReady(basePath);
 
     this.shards = new Shard[shardsCount];
@@ -177,7 +204,7 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
       while (true) {
         Path filePath = determinePathForTraceId(traceId, i, bucketMillis);
         try {
-          long fileSize = Files.size(filePath);
+          long fileSize = StorageSize.allocatedBytes(filePath);
           Files.delete(filePath);
           // Count the file only after it was actually deleted
           deletedSize += fileSize;
@@ -265,6 +292,8 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
    */
   private record TraceFileKey(String traceId, long bucketMillis) {}
 
+  private record TraceStream(OutputStream out, Path path) {}
+
   private final class Shard {
     private final Object syncRoot = new Object();
 
@@ -274,9 +303,9 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
      * dropped the pending item under cap pressure) is closed by the cache's removal listener
      * instead - see {@link Shard#Shard()}
      */
-    private final Cache<TraceFileKey, OutputStream> outCache;
+    private final Cache<TraceFileKey, TraceStream> outCache;
 
-    private final KeyedDebouncingCaller<TraceFileKey, OutputStream> postponedClose =
+    private final KeyedDebouncingCaller<TraceFileKey, TraceStream> postponedClose =
         new KeyedDebouncingCaller<>(
             this::closeStream, deferredCloseMaxAge, deferredClosePollingPeriod);
 
@@ -301,7 +330,7 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
               // here. The cache is only accessed under syncRoot, so the stream is never closed
               // while it is still being written to.
               .removalListener(
-                  (RemovalNotification<TraceFileKey, OutputStream> notification) -> {
+                  (RemovalNotification<TraceFileKey, TraceStream> notification) -> {
                     if (notification.getCause() == RemovalCause.EXPIRED
                         && notification.getValue() != null) {
                       releaseStream(notification.getValue());
@@ -342,21 +371,21 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
      *     performance reasons we handle closing such streams separately
      */
     private OutputStream getOutputStream(String traceId, long bucketMillis) {
-      OutputStream ret;
+      TraceStream ret;
       TraceFileKey key = new TraceFileKey(traceId, bucketMillis);
       try {
         ret = outCache.getIfPresent(key);
         if (ret == null) {
           Path filePath = determinePathForTraceIdForWriting(traceId, bucketMillis);
           Files.createDirectories(filePath.getParent());
-          ret =
+          OutputStream out =
               Files.newOutputStream(
                   filePath,
                   StandardOpenOption.CREATE,
                   StandardOpenOption.WRITE,
                   StandardOpenOption.APPEND);
 
-          ret = new GZIPOutputStream(ret, 4096);
+          ret = new TraceStream(new GZIPOutputStream(out, 4096), filePath);
 
           outCache.put(key, ret);
         }
@@ -365,21 +394,26 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
         throw new RuntimeException("Failed to obtain OutputStream for traceId " + traceId, e);
       }
 
-      return ret;
+      return ret.out();
     }
 
-    private void closeStream(TraceFileKey key, OutputStream outputStream) {
+    private void closeStream(TraceFileKey key, TraceStream stream) {
       outCache.invalidate(key);
-      releaseStream(outputStream);
+      releaseStream(stream);
     }
 
-    /** Flushes and closes the stream, ignoring I/O errors */
-    private static void releaseStream(OutputStream outputStream) {
+    /** Flushes and closes the stream, then reports its allocated file size. */
+    private void releaseStream(TraceStream stream) {
       try {
-        outputStream.flush();
-        outputStream.close();
+        stream.out().flush();
+        stream.out().close();
       } catch (IOException e) {
-        // don't really care
+        return;
+      }
+      try {
+        persistedBytesCounter.addPersistedBytes(StorageSize.allocatedBytes(stream.path()));
+      } catch (RuntimeException e) {
+        log.warn("Failed to report the size of closed log file {}", stream.path(), e);
       }
     }
   }

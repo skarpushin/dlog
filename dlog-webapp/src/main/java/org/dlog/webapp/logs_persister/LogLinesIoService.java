@@ -27,7 +27,7 @@ public interface LogLinesIoService {
   /**
    * Delete files persisted for traceId
    *
-   * @return total size in bytes of the deleted files, 0 if nothing was deleted
+   * @return total allocated (on-disk) size in bytes of the deleted files, 0 if nothing was deleted
    */
   long delete(String traceId, long bucketMillis);
 

@@ -157,8 +157,9 @@ shipped `application.properties` sets the same value) and applies two clean-up p
 
 * **Size pass** - while the storage folder occupies more than `maintenance.max-logs-size` in
   allocated on-disk bytes, the oldest traces are deleted until the folder is back under the limit.
-  Allocated size can exceed the sum of apparent file sizes, especially for many small files. The value is a human-readable
-  size: a plain byte count or `<n> KB`/`MB`/`GB` with a space before the unit (1024-based), e.g.
+  Allocated size can exceed the sum of apparent file sizes, especially for many small files. The
+  value is a human-readable size: a plain byte count or `<n> KB`/`MB`/`GB` with a space before the
+  unit (1024-based), e.g.
   `50 GB`, not `50GB`. The property is required (no code default); the shipped
   `application.properties` sets `10 GB`.
 * **Age pass** - traces whose root span finished more than `maintenance.cleanup.maxage-days` days
@@ -169,8 +170,9 @@ Both passes delete whole traces: all span rows of the trace, its exception insta
 stored log file(s). They are built to keep up with ingestion: traces are deleted in batched pages
 of 500 with a single `DELETE` query per table per page, the size pass starts from the cached
 folder size (seeded once at startup and updated as files close or are deleted, see the metrics
-endpoint) instead of re-scanning the folder on every run, reports the bytes it freed back to that cache (so the next run does not
-delete the same over-the-limit amount again), and a short `fixedDelay` between runs (never
+endpoint) instead of re-scanning the folder on every run, reports the bytes it freed back to that
+cache (so the next run does not delete the same over-the-limit amount again), and a short
+`fixedDelay` between runs (never
 overlapping) bounds how far the backlog can grow. Every run logs the deleted traces/sec and freed
 bytes/sec rates.
 

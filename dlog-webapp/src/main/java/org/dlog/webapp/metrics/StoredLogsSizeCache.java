@@ -1,40 +1,63 @@
 package org.dlog.webapp.metrics;
 
-import java.io.File;
-import java.util.concurrent.TimeUnit;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
-import org.apache.commons.io.FileUtils;
+import java.util.stream.Stream;
+import org.dlog.webapp.logs_persister.PersistedBytesCounter;
+import org.dlog.webapp.utils.StorageSize;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 
 /**
- * Maintains in-memory cached snapshot of the total size of the stored logs directory. Recursive
- * walk of the directory may contain hundreds of thousands of files, so it is way too expensive to
- * be done per-request. Instead, the size is re-calculated on a background schedule (every {@link
- * #REFRESH_RATE_MINUTES} minutes) and consumers just read the latest snapshot along with the moment
- * of time it was calculated at. If nobody has refreshed it yet, the size is calculated on the spot
- * (that may happen only for the very first request right after application startup)
+ * Maintains an in-memory running total of allocated bytes used by stored log files. The total is
+ * seeded with one recursive walk at startup, then updated when streams close and files are deleted.
+ * Files still being written are not counted until their stream closes (at most about one minute
+ * later); external file changes can leave the total inaccurate until the next restart. Directory
+ * allocation is not included. If nobody has seeded the cache yet, the size is calculated on the
+ * spot.
  */
-public class StoredLogsSizeCache {
+public class StoredLogsSizeCache implements PersistedBytesCounter {
   private static final Logger log = LoggerFactory.getLogger(StoredLogsSizeCache.class);
 
-  /** Interval of the background re-calculation of the stored logs size */
-  public static final int REFRESH_RATE_MINUTES = 5;
-
-  private final File directory;
+  private final Path directory;
   private final LongSupplier clock;
 
   private final AtomicReference<Snapshot> snapshotRef = new AtomicReference<>();
 
   public StoredLogsSizeCache(String basePath, LongSupplier clock) {
-    this.directory = new File(basePath);
+    this.directory = Path.of(basePath);
     this.clock = clock;
   }
 
-  /** Re-calculates stored logs size and remembers it along with the moment of calculation */
-  @Scheduled(fixedRate = REFRESH_RATE_MINUTES, timeUnit = TimeUnit.MINUTES, initialDelay = 0)
+  /**
+   * Seeds the stored logs size and remembers the moment of calculation.
+   *
+   * <p>When it runs:
+   *
+   * <ul>
+   *   <li>Once, on the Spring scheduler thread, right after the application context has started.
+   *       {@code @Scheduled} with only {@code initialDelay} and no {@code fixedRate}, {@code
+   *       fixedDelay} or {@code cron} is a one-time task; it is never repeated. After the seed, the
+   *       total is maintained incrementally via {@link #addPersistedBytes(long)} and {@link
+   *       #subtractFreedBytes(long)}.
+   *   <li>On demand from {@link #get()} if the cache has not been seeded yet: either a read arrived
+   *       before the scheduled seed ran, or {@link #reset()} cleared the snapshot.
+   * </ul>
+   *
+   * <p>Why not {@code @EventListener(ApplicationReadyEvent.class)}: such listeners run
+   * synchronously on the main startup thread (the application has no {@code @EnableAsync}), so the
+   * recursive walk over the whole sharded logs tree would delay reporting the application as
+   * started, proportionally to the number of stored files. As a scheduled task the walk runs in the
+   * background instead; any reader that comes earlier just seeds the cache itself through {@link
+   * #get()}, and the {@code synchronized} modifier guarantees the walk is not performed
+   * concurrently.
+   */
+  @Scheduled(initialDelay = 0)
   public synchronized void refresh() {
     long sizeBytes;
     try {
@@ -48,7 +71,7 @@ public class StoredLogsSizeCache {
             e);
         return;
       }
-      log.warn("Failed to calculate stored logs size, reporting zero", e);
+      log.warn("Failed to seed stored logs size, reporting zero", e);
       sizeBytes = 0;
     }
     snapshotRef.set(new Snapshot(sizeBytes, clock.getAsLong()));
@@ -56,7 +79,7 @@ public class StoredLogsSizeCache {
 
   /**
    * @return the most recent snapshot of the stored logs size, calculating it on the spot if it has
-   *     never been calculated yet
+   *     never been seeded yet
    */
   public Snapshot get() {
     Snapshot ret = snapshotRef.get();
@@ -75,11 +98,9 @@ public class StoredLogsSizeCache {
   /**
    * Adjusts the cached snapshot by subtracting the given number of bytes without re-scanning the
    * directory. Consumers that delete stored logs themselves (the clean-up task) report the bytes
-   * they freed this way: otherwise every run within one refresh interval would start from the same
-   * stale over-the-limit size and delete the same excessive amount over and over again. No-op if
-   * the size was never calculated yet or {@code bytes} is not positive; the reported size never
-   * goes below zero. The next {@link #refresh()} replaces the adjusted value with a real
-   * measurement anyway.
+   * they freed this way so later clean-up runs start from the adjusted total rather than deleting
+   * the same excessive amount repeatedly. No-op if the size was never seeded or {@code bytes} is
+   * not positive; the reported size never goes below zero.
    */
   public void subtractFreedBytes(long bytes) {
     if (bytes <= 0) {
@@ -96,15 +117,41 @@ public class StoredLogsSizeCache {
         new Snapshot(Math.max(0, current.getSizeBytes() - bytes), current.getAsOfMillis())));
   }
 
+  /** Adds allocated bytes for a file that has just been closed. No-op before the initial seed. */
+  @Override
+  public void addPersistedBytes(long bytes) {
+    if (bytes <= 0) {
+      return;
+    }
+    Snapshot current;
+    do {
+      current = snapshotRef.get();
+      if (current == null) {
+        return;
+      }
+    } while (!snapshotRef.compareAndSet(
+        current, new Snapshot(current.getSizeBytes() + bytes, current.getAsOfMillis())));
+  }
+
+  /** Clears the snapshot so the next read re-seeds from the current contents of the directory. */
+  public void reset() {
+    snapshotRef.set(null);
+  }
+
   /**
-   * Recursively sums sizes of all files in the logs directory. Missing directory is reported as
-   * zero-size. Visible for tests
+   * Recursively sums allocated sizes of regular files in the logs directory. Directory blocks are
+   * not counted, matching the running total updates on file close and deletion. Missing directory
+   * is reported as zero-size. Visible for tests.
    */
   protected long calculateSize() {
-    if (!directory.isDirectory()) {
+    if (!Files.isDirectory(directory)) {
       return 0;
     }
-    return FileUtils.sizeOfDirectory(directory);
+    try (Stream<Path> files = Files.walk(directory)) {
+      return files.filter(Files::isRegularFile).mapToLong(StorageSize::allocatedBytes).sum();
+    } catch (IOException e) {
+      throw new UncheckedIOException("Failed to walk stored logs directory " + directory, e);
+    }
   }
 
   /**

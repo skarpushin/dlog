@@ -10,8 +10,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 import org.dlog.shared.dto.LogEventData;
+import org.dlog.webapp.utils.StorageSize;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -147,7 +149,10 @@ class LogLinesIoServiceFileBasedImplTest {
       Files.write(traceDir.resolve("t1"), new byte[100]);
       Files.write(traceDir.resolve("t1_1"), new byte[50]);
 
-      assertEquals(150, io.delete("t1", BUCKET_MILLIS));
+      assertEquals(
+          StorageSize.allocatedBytes(traceDir.resolve("t1"))
+              + StorageSize.allocatedBytes(traceDir.resolve("t1_1")),
+          io.delete("t1", BUCKET_MILLIS));
       assertFalse(Files.exists(traceDir.resolve("t1")));
       assertFalse(Files.exists(traceDir.resolve("t1_1")));
 
@@ -172,13 +177,99 @@ class LogLinesIoServiceFileBasedImplTest {
       Path traceFile =
           LogLinesIoServiceFileBasedImpl.bucketDir(tempDir.toString(), "trace-z", BUCKET_MILLIS)
               .resolve("trace-z");
-      long expectedSize = Files.size(traceFile);
+      long expectedSize = StorageSize.allocatedBytes(traceFile);
       assertTrue(expectedSize > 0);
       assertEquals(expectedSize, io.delete("trace-z", BUCKET_MILLIS));
       assertFalse(Files.exists(traceFile));
     } finally {
       io.deleteAll();
     }
+  }
+
+  @Test
+  void reportsAllocatedBytesAfterDeferredClose() throws Exception {
+    List<Long> reportedBytes = new CopyOnWriteArrayList<>();
+    LogLinesIoServiceFileBasedImpl io =
+        new LogLinesIoServiceFileBasedImpl(
+            tempDir.toString(),
+            2,
+            DEFERRED_CLOSE_MAX_AGE,
+            DEFERRED_CLOSE_POLLING,
+            reportedBytes::add);
+    Path traceFile =
+        LogLinesIoServiceFileBasedImpl.bucketDir(tempDir.toString(), "trace-close", BUCKET_MILLIS)
+            .resolve("trace-close");
+    try {
+      io.persistLogEvent(event("trace-close", "span-1", "close"), BUCKET_MILLIS);
+
+      waitForReports(reportedBytes, 1);
+
+      assertEquals(List.of(StorageSize.allocatedBytes(traceFile)), reportedBytes);
+    } finally {
+      io.deleteAll();
+    }
+  }
+
+  @Test
+  void reportsRolloverFilesSeparately() throws Exception {
+    List<Long> reportedBytes = new CopyOnWriteArrayList<>();
+    LogLinesIoServiceFileBasedImpl io =
+        new LogLinesIoServiceFileBasedImpl(
+            tempDir.toString(),
+            2,
+            DEFERRED_CLOSE_MAX_AGE,
+            DEFERRED_CLOSE_POLLING,
+            reportedBytes::add);
+    Path traceDir =
+        LogLinesIoServiceFileBasedImpl.bucketDir(tempDir.toString(), "trace-roll", BUCKET_MILLIS);
+    try {
+      io.persistLogEvent(event("trace-roll", "span-1", "first"), BUCKET_MILLIS);
+      waitForReports(reportedBytes, 1);
+      io.persistLogEvent(event("trace-roll", "span-2", "second"), BUCKET_MILLIS);
+      waitForReports(reportedBytes, 2);
+
+      assertEquals(
+          List.of(
+              StorageSize.allocatedBytes(traceDir.resolve("trace-roll")),
+              StorageSize.allocatedBytes(traceDir.resolve("trace-roll_1"))),
+          reportedBytes);
+    } finally {
+      io.deleteAll();
+    }
+  }
+
+  @Test
+  void reportsZeroWhenFileIsDeletedBeforeStreamClose() throws Exception {
+    List<Long> reportedBytes = new CopyOnWriteArrayList<>();
+    LogLinesIoServiceFileBasedImpl io =
+        new LogLinesIoServiceFileBasedImpl(
+            tempDir.toString(),
+            2,
+            DEFERRED_CLOSE_MAX_AGE,
+            DEFERRED_CLOSE_POLLING,
+            reportedBytes::add);
+    Path traceFile =
+        LogLinesIoServiceFileBasedImpl.bucketDir(tempDir.toString(), "trace-gone", BUCKET_MILLIS)
+            .resolve("trace-gone");
+    try {
+      io.persistLogEvent(event("trace-gone", "span-1", "deleted"), BUCKET_MILLIS);
+      Files.delete(traceFile);
+
+      waitForReports(reportedBytes, 1);
+
+      assertEquals(List.of(0L), reportedBytes);
+    } finally {
+      io.deleteAll();
+    }
+  }
+
+  private static void waitForReports(List<Long> reportedBytes, int expectedCount)
+      throws InterruptedException {
+    long deadline = System.currentTimeMillis() + 5_000;
+    while (reportedBytes.size() < expectedCount && System.currentTimeMillis() < deadline) {
+      Thread.sleep(25);
+    }
+    assertEquals(expectedCount, reportedBytes.size());
   }
 
   @Test

@@ -13,8 +13,8 @@ import org.springframework.jdbc.support.JdbcUtils;
 
 /**
  * Collects metrics on request. Spans count and oldest trace are simple DB aggregates, stored logs
- * size is served from periodically refreshed {@link StoredLogsSizeCache}, index DB size is provided
- * by dialect-specific {@link IndexDbSizeProvider} bean. Events rate is taken from {@link
+ * size is served from startup-seeded running-total {@link StoredLogsSizeCache}, index DB size is
+ * provided by dialect-specific {@link IndexDbSizeProvider} bean. Events rate is taken from {@link
  * LogEventsRateCounter} which is maintained in real-time
  */
 public class MetricsServiceImpl implements MetricsService {
