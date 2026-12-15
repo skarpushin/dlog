@@ -3,6 +3,8 @@ package org.dlog.webapp.logs_persister.impl;
 import com.google.common.base.Preconditions;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
+import com.google.common.cache.RemovalCause;
+import com.google.common.cache.RemovalNotification;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import java.io.*;
@@ -258,12 +260,16 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
     private final Object syncRoot = new Object();
 
     /**
-     * Such cache is needed to optimize performance. We close streams using {@link #postponedClose}
+     * Such cache is needed to optimize performance. We close streams using {@link #postponedClose}.
+     * A stream that leaves the cache without the deferred close having run (KeyedDebouncingCaller
+     * dropped the pending item under cap pressure) is closed by the cache's removal listener
+     * instead - see {@link Shard#Shard()}
      */
     private final Cache<String, OutputStream> outCache;
 
     private final KeyedDebouncingCaller<String, OutputStream> postponedClose =
-        new KeyedDebouncingCaller<>(this::closeStream, deferredCloseMaxAge, deferredClosePollingPeriod);
+        new KeyedDebouncingCaller<>(
+            this::closeStream, deferredCloseMaxAge, deferredClosePollingPeriod);
 
     /** We do not need syncRoot here because writes are supposed to be called single-threaded */
     private final IdleTrigger postponedCloseTrigger =
@@ -275,7 +281,24 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
 
     private Shard() {
       // TBD: Consider pulling out "3 seconds" to settings.
-      outCache = CacheBuilder.newBuilder().expireAfterAccess(Duration.ofSeconds(3)).build();
+      outCache =
+          CacheBuilder.newBuilder()
+              .expireAfterAccess(Duration.ofSeconds(3))
+              // Safety net against file handle leaks: normally the stream is closed by
+              // postponedClose (at most deferredCloseMaxAge after the last write), which also
+              // removes the entry from the cache. EXPIRED means the entry left the cache without
+              // the deferred close having run - only possible when KeyedDebouncingCaller dropped
+              // the pending item under pending-items cap pressure - so the stream must be closed
+              // here. The cache is only accessed under syncRoot, so the stream is never closed
+              // while it is still being written to.
+              .removalListener(
+                  (RemovalNotification<String, OutputStream> notification) -> {
+                    if (notification.getCause() == RemovalCause.EXPIRED
+                        && notification.getValue() != null) {
+                      releaseStream(notification.getValue());
+                    }
+                  })
+              .build();
     }
 
     /**
@@ -335,8 +358,13 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
     }
 
     private void closeStream(String traceId, OutputStream outputStream) {
+      outCache.invalidate(traceId);
+      releaseStream(outputStream);
+    }
+
+    /** Flushes and closes the stream, ignoring I/O errors */
+    private static void releaseStream(OutputStream outputStream) {
       try {
-        outCache.invalidate(traceId);
         outputStream.flush();
         outputStream.close();
       } catch (IOException e) {

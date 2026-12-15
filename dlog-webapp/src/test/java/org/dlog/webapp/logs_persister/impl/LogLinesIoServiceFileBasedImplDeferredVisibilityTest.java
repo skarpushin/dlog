@@ -1,7 +1,5 @@
 package org.dlog.webapp.logs_persister.impl;
 
-import org.dlog.webapp.utils.IdleTrigger;
-import org.dlog.webapp.utils.KeyedDebouncingCaller;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.InputStream;
@@ -13,6 +11,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.dlog.shared.dto.LogEventData;
+import org.dlog.webapp.utils.IdleTrigger;
+import org.dlog.webapp.utils.KeyedDebouncingCaller;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -22,18 +22,18 @@ import org.junit.jupiter.api.io.TempDir;
  * runs: the persisted lines occasionally never became visible to {@code pump} although the same
  * test passed in isolation.
  *
- * <p>Root cause: {@link IdleTrigger} fired on {@code now >= expiresAt} while
- * the paired {@link KeyedDebouncingCaller} only acts on {@code now > expiresAt}. A
- * checker wake landing exactly on the expiry millisecond consumed the deferred-close trigger
- * ({@code processedAt = expiresAt}) without ever running {@code closeStream}, so the gzip line file
- * stayed unflushed (and therefore unreadable) forever.
+ * <p>Root cause: {@link IdleTrigger} fired on {@code now >= expiresAt} while the paired {@link
+ * KeyedDebouncingCaller} only acts on {@code now > expiresAt}. A checker wake landing exactly on
+ * the expiry millisecond consumed the deferred-close trigger ({@code processedAt = expiresAt})
+ * without ever running {@code closeStream}, so the gzip line file stayed unflushed (and therefore
+ * unreadable) forever.
  *
  * <p>Repeats the exact failing scenario many times in fresh directories (mimicking fresh
  * {@code @TempDir}s per method) and fails if any iteration's lines do not become readable in the
  * exact {@code [single, batched]} order within the deadline. On failure it dumps the internal state
  * of the deferred-close machinery: the {@code IdleTrigger} checker thread state, its {@code
- * expiresAt}/{@code processedAt} counters, the {@code KeyedDebouncingCaller} items map, and the on-disk
- * file/gzip completeness.
+ * expiresAt}/{@code processedAt} counters, the {@code KeyedDebouncingCaller} items map, and the
+ * on-disk file/gzip completeness.
  *
  * <p>Uses a short deferred-close window with the same 1:1 max-age/polling ratio as the production
  * 2s/2s window (200ms/200ms). The ratio is what makes a checker wake able to land exactly on the
