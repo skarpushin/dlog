@@ -445,6 +445,7 @@ Input variables:
 | `J` | average stored JSON bytes per event (message text + ~400 B metadata) | 600 | 600 |
 | `D` | average trace duration, seconds | 0.02 | 0.15 |
 | `R` | retention, days | 45 | 45 |
+| `C` | concurrent ingestion connections (producer nodes * DLog appenders per node) | 150 | 150 |
 
 Derived variables (all resource formulas below reference only these and the inputs):
 
@@ -452,22 +453,26 @@ Derived variables (all resource formulas below reference only these and the inpu
 |---|---|---|---|
 | `EPS` | events per second = `T * E` | 6.4 | 706 |
 | `F` | allocated bytes per trace file = `4,096 * ceil(max(400, E * J / 8) / 4,096)` | 4,096 | 4,096 |
-| `N` | concurrently open log-file streams = `T * (D + 4)` | 13 | 83 |
+| `N` | concurrently open log-file streams = `T * (D + 4)` (a stream closes 2-4 s after its last write) | 13 | 83 |
 | `H` | Java heap, GB = `0.75 + EPS / 10,000` | 0.75 | 0.82 |
+| `L` | stored logs over retention, GB = `T * 86,400 * R * F / (1024 * 1024 * 1024)` | ~48 | ~295 |
 | `DB` | index DB size over retention, GB = `T * S * 86,400 * 700 * R / (1024 * 1024 * 1024)` | ~8.4 | ~220 |
+| `DB_DAY` | index DB growth per day, GB = `DB / R` | ~0.19 | ~4.9 |
 
 Resource formulas:
 
 | Resource | Formula | Example 1 | Example 2 |
 |---|---|---|---|
 | app vCPU | `max(2, ceil(EPS / 3,000))`; +1 if "Log contains" search is used frequently | 2 | 2 |
-| `RAM_APP`, GB | `1.25 * (H + 0.0003 * N + 0.55)` | 1.63, round up to 2 | 1.74, round up to 2 |
-| `MaxRAMPercentage` | `H / RAM_APP * 100`; `MaxDirectMemorySize` stays `256m` | ~38% (of 2 GB), 256m | ~41% (of 2 GB), 256m |
-| Postgres vCPU | `max(1, ceil(T * S / 250))` | 1 | 1 |
-| `RAM_DB`, GB | `max(2, 0.1 * DB)` | 2 | 22 |
-| log-data volume, GB | `T * 86,400 * R * F * 1.5 / (1024 * 1024 * 1024)` | ~71 | ~442 |
-| DB volume, GB | `DB * 1.5` | ~13 | ~330 |
-| log-data inodes | `T * 86,400 * R` (verify the filesystem supports it) | ~12.4M | ~77M |
+| `RAM_APP`, GB | `1.25 * (H + 0.0003 * (N + C) + 0.55)` | 1.69, round up to 2 | 1.80, round up to 2 |
+| `MaxRAMPercentage` | `H / RAM_APP * 100` | ~38% (of 2 GB) | ~41% (of 2 GB) |
+| `MaxDirectMemorySize`, MiB | `max(256, 8 * app vCPU + C / 8 + 64)` | 256 | 256 |
+| Postgres vCPU | `max(1, ceil(T * S / 250))` (each span costs ~4-5 statements: lookups, an insert and a deferred update) | 1 | 1 |
+| `RAM_DB`, GB | `max(2, 1 + 0.25 * DB_DAY)`, round up to the next instance size (keeps the newest ~6 hours of rows and indexes cached) | 2 | 2.2, round up to 4 |
+| `MAINTENANCE_MAX_LOGS_SIZE` | at least `L`, otherwise the size pass, not `R`, limits retention (shipped default `10 GB`) | `48 GB` | `295 GB` |
+| log-data volume, GB | `L * 1.5` | ~71 | ~442 |
+| DB volume, GB | `DB * 1.5 + 2` (`+ 2` for WAL; SSD-class IOPS) | ~15 | ~331 |
+| log-data inodes | `(T * 86,400 + 3,722) * R` (one file per trace plus the per-day folders; verify the filesystem supports it) | ~12.6M | ~77.4M |
 
 ## Running DLog locally from sources
 

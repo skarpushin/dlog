@@ -35,6 +35,6 @@ ENV TZ=UTC
 # 40% heap + capped direct memory (Netty ingestion buffers) keep total JVM usage predictable;
 # deployments can still override via JAVA_TOOL_OPTIONS.
 # What these flags mean and how to recalculate them for other task sizes:
-# README-server.md, "Sizing JVM memory (heap and direct memory)"
+# README-server.md, "Sizing the deployment for the expected workload"
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=40 -XX:MaxDirectMemorySize=256m"
 CMD ["java", "-jar", "/home/java/app.jar"]
