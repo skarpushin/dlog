@@ -10,12 +10,14 @@ import java.util.List;
 import java.util.Map;
 import org.dlog.webapp.config.DLogRoles;
 import org.dlog.webapp.db.ExceptionOccurrenceReportItem;
+import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.dao.AffectedString;
 import org.dlog.webapp.db.dao.ExceptionCount;
 import org.dlog.webapp.db.dao.ExceptionHashRowService;
 import org.dlog.webapp.db.dao.ExceptionInstanceRowService;
 import org.dlog.webapp.db.rows.ExceptionHashRow;
 import org.dlog.webapp.db.rows.ExceptionInstanceRow;
+import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.utils.TimeZones;
 import org.springframework.security.access.annotation.Secured;
 import org.springframework.stereotype.Controller;
@@ -32,12 +34,15 @@ import org.summerb.utils.easycrud.api.dto.Top;
 public class ExceptionsController {
   private final ExceptionHashRowService exceptionHashRowService;
   private final ExceptionInstanceRowService exceptionInstanceRowService;
+  private final SpanRowService spanRowService;
 
   public ExceptionsController(
       ExceptionHashRowService exceptionHashRowService,
-      ExceptionInstanceRowService exceptionInstanceRowService) {
+      ExceptionInstanceRowService exceptionInstanceRowService,
+      SpanRowService spanRowService) {
     this.exceptionHashRowService = exceptionHashRowService;
     this.exceptionInstanceRowService = exceptionInstanceRowService;
+    this.spanRowService = spanRowService;
   }
 
   @GetMapping("/exceptions")
@@ -114,8 +119,18 @@ public class ExceptionsController {
                 exceptionInstanceRowService.orderBy(ExceptionInstanceRow::getSeenAt).desc())
             .getItems();
 
+    Map<String, SpanRow> spansById = new HashMap<>();
+    List<ExceptionInstanceRow> instancesWithSpan =
+        instances.stream().filter(instance -> instance.getSpanId() != null).toList();
+    if (!instancesWithSpan.isEmpty()) {
+      spanRowService
+          .getByIds(instancesWithSpan, ExceptionInstanceRow::getSpanId)
+          .forEach(span -> spansById.put(span.getId(), span));
+    }
+
     model.addAttribute("row", row);
     model.addAttribute("instances", instances);
+    model.addAttribute("spansById", spansById);
     model.addAttribute("tf", tf.getCode());
 
     return "exception-info";

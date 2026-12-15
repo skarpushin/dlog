@@ -4,20 +4,45 @@
     <title>Exception Info</title>
     <meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>
     <style>
-        body { font-family: Arial, sans-serif; margin:0; padding:0; background-color:#F2F2F2; }
-        .menu { background:#4A4E69; color:#E0E5DF; padding:8px; display:flex; justify-content:space-between; align-items:center; }
-        .menu a { color:#E0E5DF; margin-right:12px; text-decoration:none; }
-        .menu a.active { font-weight:bold; text-decoration:underline; }
-        .sub-menu { background:#22223B; color:#F2E9E4; padding:6px 8px; }
-        .sub-menu a { color:#F2E9E4; margin-right:12px; text-decoration:none; }
-        .sub-menu a.active { font-weight:bold; }
-        table { font-size:0.9em; width:calc(100% - 6px); margin:6px 3px; border-collapse:collapse; }
-        th, td { padding:3px; text-align:left; border:1px solid #ddd; }
-        th { background-color:#4A4E69; color:#E0E5DF; }
-        .min-width { width:1%; white-space:nowrap; }
-        .block { background:#ffffff; margin:6px; padding:8px; border-radius:4px; }
+        body { font-family: Arial, sans-serif; margin: 0; padding: 0; background-color: #F2F2F2; }
+        .menu { background: #4A4E69; color: #E0E5DF; padding: 8px; display: flex; justify-content: space-between; align-items: center; }
+        .menu a { color: #E0E5DF; margin-right: 12px; text-decoration: none; }
+        .menu a.active { font-weight: bold; text-decoration: underline; }
+        .sub-menu { background: #22223B; color: #F2E9E4; padding: 6px 8px; }
+        .sub-menu a { color: #F2E9E4; margin-right: 12px; text-decoration: none; }
+        .sub-menu a.active { font-weight: bold; }
+        table { font-size: 0.9em; width: calc(100% - 6px); margin: 6px 3px; border-collapse: collapse; }
+        th, td { padding: 3px; text-align: left; border: 1px solid #ddd; }
+        th { background-color: #4A4E69; color: #E0E5DF; }
+        .min-width { width: 1%; white-space: nowrap; }
+        .block { background: #ffffff; margin: 6px; padding: 8px; border-radius: 4px; }
         .mono { font-family: Consolas, monospace; white-space: pre-wrap; }
-        .no-instances-hint { padding: 6px 3px; color:#22223B; }
+        .no-instances-hint { padding: 6px 3px; color: #22223B; }
+        .raw-link { display: inline-flex; vertical-align: middle; margin-right: 4px; color: #4A4E69; line-height: 0; }
+        .raw-link:hover { filter: brightness(0.6); }
+        .raw-link img { width: 14px; height: 14px; display: block; }
+        table.hide-col-node-ip .col-node-ip,
+        table.hide-col-node .col-node,
+        table.hide-col-service-version .col-service-version,
+        table.hide-col-tenant .col-tenant { display: none; }
+        .settings-menu { position: relative; font-size: 0.9em; margin-right: 12px; }
+        .settings-menu summary { cursor: pointer; opacity: 0.8; list-style: none; white-space: nowrap; }
+        .settings-menu summary::-webkit-details-marker { display: none; }
+        .settings-menu .settings-panel {
+            position: absolute; right: 0; z-index: 500; margin-top: 6px; padding: 10px 14px;
+            background-color: #4A4E69; color: #E0E5DF; border-radius: 4px;
+            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45); width: 300px; box-sizing: border-box;
+        }
+        .settings-panel .setting { margin-bottom: 12px; }
+        .settings-panel .settings-apply {
+            width: 100%; padding: 5px 15px; border: none; border-radius: 4px;
+            color: #F2E9E4; background-color: #22223B; cursor: pointer;
+        }
+        .settings-panel .settings-apply:hover { color: #fff; }
+        .settings-panel .setting-title { font-weight: bold; margin: 0; }
+        .settings-panel .setting-desc { margin: 2px 0 4px 0; font-size: 0.9em; opacity: 0.8; }
+        .settings-panel select { width: 100%; }
+        .settings-panel .columns-list label { display: block; margin: 2px 0; }
     </style>
 </head>
 <body>
@@ -27,7 +52,36 @@
         <a th:href="@{/exceptions}" class="active">Exceptions</a>
         <a th:href="@{/metrics}">Metrics</a>
     </div>
-    <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
+    <div style="display: flex; align-items: center;">
+        <details class="settings-menu">
+            <summary title="Page settings (remembered for this browser)">Page Settings</summary>
+            <div class="settings-panel">
+                <div class="setting">
+                    <label class="setting-title" for="timezone-select">Timezone</label>
+                    <div class="setting-desc">Timezone used to display all timestamps on this page.</div>
+                    <select id="timezone-select">
+                        <option th:each="zone : ${availableTimeZones}"
+                                th:value="${zone}"
+                                th:text="${zone}"
+                                th:selected="${zone == tz.id}"></option>
+                    </select>
+                </div>
+                <div class="setting">
+                    <div class="setting-title">Columns</div>
+                    <div class="setting-desc">Show or hide optional table columns.</div>
+                    <div class="columns-list" id="columns-list">
+                        <label><input type="checkbox" data-col="tenant" checked> Tenant ID</label>
+                        <label><input type="checkbox" data-col="node-ip" checked> Node IP</label>
+                        <label><input type="checkbox" data-col="node" checked> Node</label>
+                        <label><input type="checkbox" data-col="service-version" checked> Service Version</label>
+                    </div>
+                </div>
+                <button type="button" id="settings-apply" class="settings-apply"
+                        title="Apply the changed settings; reloads the page">Apply changes</button>
+            </div>
+        </details>
+        <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
+    </div>
 </div>
 <div class="block" th:if="${error}">
     <strong th:text="${error}">Not found</strong>
@@ -40,14 +94,8 @@
     .format(T(org.dlog.webapp.controllers.IndexController).DATE_TIME_W_SECONDS_FORMAT)}">0
     </div>
 
-    <h3>Snooze alerts</h3>
-    <div th:text="${row.snoozeAlerts} ? 'Yes' : 'No'">No</div>
-
     <h3>Message chain example</h3>
     <div class="mono" th:text="${row.messageChainExample}">message</div>
-
-    <h3>Stack trace example</h3>
-    <div class="mono" th:text="${row.stackTraceExample}">stack</div>
 </div>
 
 <!-- the timeframe selector controls the occurrences list,
@@ -73,23 +121,128 @@
             <th class="min-width">SpanId</th>
             <th class="min-width">User</th>
             <th class="min-width">Service</th>
-            <th class="min-width">Version</th>
             <th class="min-width">Action</th>
+            <th class="min-width">User IP</th>
+            <th class="min-width col-tenant">Tenant ID</th>
+            <th class="min-width col-node-ip">Node IP</th>
+            <th class="min-width col-node">Node</th>
+            <th class="min-width col-service-version">Service Version</th>
         </tr>
-        <tr th:each="r : ${instances}">
+        <tr th:each="r : ${instances}" th:with="span=${#strings.isEmpty(r.spanId) ? null : spansById[r.spanId]}">
             <td class="min-width" th:text="${T(java.time.Instant).ofEpochMilli(r.seenAt)
             .atZone(tz)
             .format(T(org.dlog.webapp.controllers.IndexController).DATE_TIME_W_SECONDS_FORMAT)}">0</td>
-            <td class="min-width"><a th:href="@{/trace/{traceId}(traceId=${r.traceId})}" th:text="${r.traceId}">trace</a></td>
-            <td class="min-width"><a th:href="@{/span/{spanId}(spanId=${r.spanId})}" th:text="${r.spanId}">span</a></td>
-            <td class="min-width" th:text="${r.userId}">user</td>
-            <td class="min-width" th:text="${r.serviceName}">service</td>
-            <td class="min-width" th:text="${r.serviceVersion}">ver</td>
-            <td class="min-width" th:text="${r.action}">action</td>
+            <td class="min-width">
+                <a th:if="${!#strings.isEmpty(r.traceId)}" th:href="@{/trace/{traceId}/raw(traceId=${r.traceId})}"
+                   class="raw-link" title="Open raw view" aria-label="Open raw view">
+                    <img th:src="@{/img/raw-view.svg}" alt="">
+                </a><a th:if="${!#strings.isEmpty(r.traceId)}" th:href="@{/trace/{traceId}(traceId=${r.traceId})}"
+                       th:text="${r.traceId}">trace</a>
+            </td>
+            <td class="min-width">
+                <a th:if="${!#strings.isEmpty(r.spanId)}" th:href="@{/span/{spanId}/raw(spanId=${r.spanId})}"
+                   class="raw-link" title="Open raw view" aria-label="Open raw view">
+                    <img th:src="@{/img/raw-view.svg}" alt="">
+                </a><a th:if="${!#strings.isEmpty(r.spanId)}" th:href="@{/span/{spanId}(spanId=${r.spanId})}"
+                       th:text="${r.spanId}">span</a>
+            </td>
+            <td class="min-width" th:text="${span != null ? span.userId : r.userId}">user</td>
+            <td class="min-width" th:text="${span != null ? span.serviceName : r.serviceName}">service</td>
+            <td class="min-width" th:text="${span != null ? span.action : r.action}">action</td>
+            <td class="min-width" th:text="${span != null ? span.ip : ''}">user IP</td>
+            <td class="min-width col-tenant" th:text="${span != null ? span.tenantId : ''}">tenant</td>
+            <td class="min-width col-node-ip" th:text="${span != null ? span.nodeIp : ''}">node IP</td>
+            <td class="min-width col-node" th:text="${span != null ? span.nodeName : ''}">node</td>
+            <td class="min-width col-service-version"
+                th:text="${span != null ? span.serviceVersion : r.serviceVersion}">version</td>
         </tr>
     </table>
     </div>
 </th:block>
+
+<div class="block" th:if="${row}">
+    <h3>Stack trace example</h3>
+    <div class="mono" th:text="${row.stackTraceExample}">stack</div>
+</div>
+
+<script>
+    (function () {
+        const menu = document.querySelector('details.settings-menu');
+        const applyButton = document.getElementById('settings-apply');
+        const timezoneSelect = document.getElementById('timezone-select');
+        const table = document.querySelector('table');
+        const checkboxes = document.querySelectorAll('#columns-list input[type="checkbox"]');
+        const storageKey = 'exception-hidden-columns';
+        let hiddenColumns = [];
+        try {
+            const stored = localStorage.getItem(storageKey);
+            if (stored) {
+                hiddenColumns = JSON.parse(stored);
+            }
+        } catch (e) {
+            hiddenColumns = [];
+        }
+        if (!Array.isArray(hiddenColumns)) {
+            hiddenColumns = [];
+        }
+
+        function applyColumns() {
+            checkboxes.forEach(function (checkbox) {
+                const col = checkbox.getAttribute('data-col');
+                const hidden = hiddenColumns.includes(col);
+                checkbox.checked = !hidden;
+                if (table) {
+                    table.classList.toggle('hide-col-' + col, hidden);
+                }
+            });
+        }
+
+        applyColumns();
+        const appliedTimezone = timezoneSelect.value;
+        const appliedColumns = new Set(
+            Array.from(checkboxes)
+                .filter(function (checkbox) { return checkbox.checked; })
+                .map(function (checkbox) { return checkbox.getAttribute('data-col'); })
+        );
+
+        function isDirty() {
+            if (timezoneSelect.value !== appliedTimezone) {
+                return true;
+            }
+            return Array.from(checkboxes).some(function (checkbox) {
+                return checkbox.checked !== appliedColumns.has(checkbox.getAttribute('data-col'));
+            });
+        }
+
+        applyButton.addEventListener('click', function () {
+            if (!isDirty()) {
+                menu.open = false;
+                return;
+            }
+            document.cookie = 'timezone=' + encodeURIComponent(timezoneSelect.value)
+                + ';path=/;max-age=31536000;SameSite=Lax';
+            try {
+                hiddenColumns = [];
+                checkboxes.forEach(function (checkbox) {
+                    if (!checkbox.checked) {
+                        hiddenColumns.push(checkbox.getAttribute('data-col'));
+                    }
+                });
+                localStorage.setItem(storageKey, JSON.stringify(hiddenColumns));
+            } catch (e) {
+                // storage unavailable: the choice just won't survive a reload
+            }
+            window.location.reload();
+        });
+
+        menu.addEventListener('toggle', function () {
+            if (!menu.open) {
+                timezoneSelect.value = appliedTimezone;
+                applyColumns();
+            }
+        });
+    })();
+</script>
 
 </body>
 </html>
