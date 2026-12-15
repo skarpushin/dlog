@@ -1,0 +1,22 @@
+databaseChangeLog:
+  - changeSet:
+      id: 007-add-bucket
+      author: dlog
+      changes:
+        - delete:
+            tableName: exception_instances
+        - delete:
+            tableName: exception_hashes
+        - delete:
+            tableName: spans
+        - customChange:
+            class: org.dlog.webapp.config.DeleteFlatLayoutLogFilesChange
+            basePath: ${logdataBasePath}
+        - addColumn:
+            tableName: spans
+            columns:
+              - column:
+                  name: bucket
+                  type: bigint
+                  constraints:
+                    nullable: false

@@ -51,6 +51,7 @@ class LogLinesIoServiceFileBasedImplDeferredVisibilityTest {
   private static final Duration DEFERRED_CLOSE_POLLING = Duration.ofMillis(200);
 
   private static final long WAIT_MILLIS = 2_000;
+  private static final long BUCKET_MILLIS = 1_735_787_045_000L;
 
   @TempDir Path tempDir;
 
@@ -63,8 +64,8 @@ class LogLinesIoServiceFileBasedImplDeferredVisibilityTest {
           new LogLinesIoServiceFileBasedImpl(
               dir.toString(), 2, DEFERRED_CLOSE_MAX_AGE, DEFERRED_CLOSE_POLLING);
       try {
-        io.persistLogEvent(event("trace-x", "span-x1", "single"));
-        io.persistLogEvents(List.of(event("trace-x", "span-x2", "batched")));
+        io.persistLogEvent(event("trace-x", "span-x1", "single"), BUCKET_MILLIS);
+        io.persistLogEvents(List.of(event("trace-x", "span-x2", "batched")), BUCKET_MILLIS);
 
         List<String> messages = pollWithProgress(io, dir, iteration);
         if (messages == null) {
@@ -96,7 +97,7 @@ class LogLinesIoServiceFileBasedImplDeferredVisibilityTest {
     List<String> collected = new ArrayList<>();
     while (System.currentTimeMillis() < deadline) {
       collected.clear();
-      io.pump("trace-x", dto -> collected.add(dto.getMessage()));
+      io.pump("trace-x", BUCKET_MILLIS, dto -> collected.add(dto.getMessage()));
       if (collected.size() >= 2) {
         return collected;
       }

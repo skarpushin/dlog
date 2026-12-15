@@ -14,6 +14,7 @@ public class SpanRowParameterSourceBuilder implements ParameterSourceBuilder<Spa
     ret.addValue("trace_id", spanRow.getTraceId());
     ret.addValue("started_at", spanRow.getStartedAt());
     ret.addValue("finished_at", spanRow.getFinishedAt());
+    ret.addValue("bucket", spanRow.getBucket());
     ret.addValue("service_name", spanRow.getServiceName());
     ret.addValue("service_version", spanRow.getServiceVersion());
     ret.addValue("node_ip", spanRow.getNodeIp());

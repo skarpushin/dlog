@@ -7,8 +7,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -141,10 +144,11 @@ public class LogsCleanUpScheduledTask {
         return;
       }
 
-      List<String> traceIds = page.stream().map(SpanRow::getTraceId).distinct().toList();
+      List<SpanRow> traces = uniqueTraceRows(page);
+      List<String> traceIds = traces.stream().map(SpanRow::getTraceId).toList();
       deleteAllSpansForTraceIds(traceIds);
-      for (String traceId : traceIds) {
-        occupiedSpace -= deleteTraceFilesSafely(traceId, stats);
+      for (SpanRow row : traces) {
+        occupiedSpace -= deleteTraceFilesSafely(row, stats);
       }
     }
   }
@@ -170,10 +174,11 @@ public class LogsCleanUpScheduledTask {
     while (!(page = q.findPage(new Top(AGE_PASS_PAGE_SIZE), OrderBy.Asc(SpanRow.FN_FINISHED_AT)))
         .isEmpty()) {
       // Rows are deleted from DB in batches: one query per table for the whole page
-      List<String> traceIds = page.stream().map(SpanRow::getTraceId).distinct().toList();
+      List<SpanRow> traces = uniqueTraceRows(page);
+      List<String> traceIds = traces.stream().map(SpanRow::getTraceId).toList();
       deleteAllSpansForTraceIds(traceIds);
-      for (String traceId : traceIds) {
-        deleteTraceFilesSafely(traceId, stats);
+      for (SpanRow row : traces) {
+        deleteTraceFilesSafely(row, stats);
       }
     }
   }
@@ -186,9 +191,10 @@ public class LogsCleanUpScheduledTask {
    *
    * @return bytes freed up on disk, zero if nothing (or not everything) could be deleted
    */
-  private long deleteTraceFilesSafely(String traceId, CleanupStats stats) {
+  private long deleteTraceFilesSafely(SpanRow row, CleanupStats stats) {
+    String traceId = row.getTraceId();
     try {
-      long freedBytes = logLinesIoService.delete(traceId);
+      long freedBytes = logLinesIoService.delete(traceId, row.getBucket());
       stats.traceDeleted(freedBytes);
       // Otherwise the next run would see the same stale pre-deletion size and delete the same
       // over-the-limit amount again
@@ -210,7 +216,8 @@ public class LogsCleanUpScheduledTask {
    * always fresher than that, while rows of an aged trace get deleted within seconds by the passes
    * above. A file is deleted only after the database confirmed none of its possible trace ids
    * (files are named "{traceId}" or "{traceId}_{n}") exists anymore. The number of files processed
-   * per run is bounded to keep a single run finite.
+   * per run is bounded to keep a single run finite. Direct files under the storage root are also
+   * checked for leftovers from the legacy flat layout.
    */
   private void deleteOrphanedFiles(CleanupStats stats) {
     if (!Files.isDirectory(directory)) {
@@ -222,15 +229,42 @@ public class LogsCleanUpScheduledTask {
             + "log files not modified within {} as orphans",
         maxAge);
     int swept = 0;
-    try (DirectoryStream<Path> files = Files.newDirectoryStream(directory)) {
-      for (Path file : files) {
-        if (swept >= ORPHAN_SWEEP_MAX_FILES) {
-          log.info("Orphaned files sweep stopped early: {} files processed in this run", swept);
-          break;
+    try (DirectoryStream<Path> topLevelEntries = Files.newDirectoryStream(directory)) {
+      for (Path dateDir : topLevelEntries) {
+        if (Files.isRegularFile(dateDir)) {
+          if (swept >= ORPHAN_SWEEP_MAX_FILES) {
+            log.info("Orphaned files sweep stopped early: {} files processed in this run", swept);
+            return;
+          }
+          if (sweepFileIfOrphaned(dateDir, orphanedBefore, stats)) {
+            swept++;
+          }
+          continue;
         }
-        if (sweepFileIfOrphaned(file, orphanedBefore, stats)) {
-          swept++;
+        if (!Files.isDirectory(dateDir)) {
+          continue;
         }
+        try (DirectoryStream<Path> prefixDirs = Files.newDirectoryStream(dateDir)) {
+          for (Path prefixDir : prefixDirs) {
+            if (!Files.isDirectory(prefixDir)) {
+              continue;
+            }
+            try (DirectoryStream<Path> files = Files.newDirectoryStream(prefixDir)) {
+              for (Path file : files) {
+                if (swept >= ORPHAN_SWEEP_MAX_FILES) {
+                  log.info(
+                      "Orphaned files sweep stopped early: {} files processed in this run", swept);
+                  return;
+                }
+                if (sweepFileIfOrphaned(file, orphanedBefore, stats)) {
+                  swept++;
+                }
+              }
+            }
+            deleteIfEmpty(prefixDir);
+          }
+        }
+        deleteIfEmpty(dateDir);
       }
     } catch (IOException e) {
       log.warn("Failed to sweep orphaned log files in {}", directory, e);
@@ -258,13 +292,26 @@ public class LogsCleanUpScheduledTask {
     if (traceExists(traceId) || (!traceId.equals(fileName) && traceExists(fileName))) {
       return false;
     }
-    long freedBytes = deleteTraceFilesSafely(traceId, stats);
-    if (freedBytes == 0 && !traceId.equals(fileName)) {
-      // Deleting by trace id stops at the first missing file of the trace's file family - if
-      // only a higher-index shard file survived, remove this already confirmed orphan directly
-      deleteFileDirectlySafely(file, stats);
-    }
+    deleteFileDirectlySafely(file, stats);
     return true;
+  }
+
+  private static void deleteIfEmpty(Path directory) {
+    try (DirectoryStream<Path> children = Files.newDirectoryStream(directory)) {
+      if (!children.iterator().hasNext()) {
+        Files.deleteIfExists(directory);
+      }
+    } catch (IOException e) {
+      // A non-empty directory or one concurrently changed by another cleanup run is harmless.
+    }
+  }
+
+  private static List<SpanRow> uniqueTraceRows(List<SpanRow> rows) {
+    Map<String, SpanRow> rowsByTrace = new LinkedHashMap<>();
+    for (SpanRow row : rows) {
+      rowsByTrace.putIfAbsent(row.getTraceId(), row);
+    }
+    return new ArrayList<>(rowsByTrace.values());
   }
 
   /**

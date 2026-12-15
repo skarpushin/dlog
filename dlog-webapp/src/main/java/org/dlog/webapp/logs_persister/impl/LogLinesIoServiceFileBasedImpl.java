@@ -15,13 +15,15 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
-import java.util.stream.Stream;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import org.apache.commons.io.FileUtils;
@@ -117,12 +119,13 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
   }
 
   @Override
-  public void persistLogEvent(LogEventData dto) {
-    shards[TraceIdShards.shardFor(dto.getTraceId(), shardsCount)].persist(List.of(dto));
+  public void persistLogEvent(LogEventData dto, long bucketMillis) {
+    shards[TraceIdShards.shardFor(dto.getTraceId(), shardsCount)].persist(
+        List.of(dto), bucketMillis);
   }
 
   @Override
-  public void persistLogEvents(Collection<LogEventData> events) {
+  public void persistLogEvents(Collection<LogEventData> events, long bucketMillis) {
     if (events == null || events.isEmpty()) {
       return;
     }
@@ -137,30 +140,42 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
           .add(event);
     }
     for (Map.Entry<Integer, List<LogEventData>> shardBatch : eventsByShard.entrySet()) {
-      shards[shardBatch.getKey()].persist(shardBatch.getValue());
+      shards[shardBatch.getKey()].persist(shardBatch.getValue(), bucketMillis);
     }
   }
 
-  private Path determinePathForTraceIdForWriting(String traceId) {
+  public static Path bucketDir(String basePath, String traceId, long bucketMillis) {
+    String date =
+        LocalDate.ofInstant(Instant.ofEpochMilli(bucketMillis), ZoneOffset.UTC).toString();
+    String normalizedTraceId = traceId == null || traceId.isBlank() ? "_" : traceId;
+    String prefix = normalizedTraceId.substring(0, Math.min(2, normalizedTraceId.length()));
+    return Path.of(basePath, date, prefix);
+  }
+
+  private Path determinePathForTraceIdForWriting(String traceId, long bucketMillis) {
     int i = 0;
     Path filePath;
-    while ((filePath = determinePathForTraceId(traceId, i)).toFile().exists()) {
+    while ((filePath = determinePathForTraceId(traceId, i, bucketMillis)).toFile().exists()) {
       i++;
     }
     return filePath;
   }
 
-  private Path determinePathForTraceId(String traceId, int shardIdx) {
-    return shardIdx == 0 ? Path.of(basePath, traceId) : Path.of(basePath, traceId + "_" + shardIdx);
+  private Path determinePathForTraceId(String traceId, int shardIdx, long bucketMillis) {
+    String fileName = traceId == null || traceId.isBlank() ? "_" : traceId;
+    if (shardIdx > 0) {
+      fileName += "_" + shardIdx;
+    }
+    return bucketDir(basePath, traceId, bucketMillis).resolve(fileName);
   }
 
   @Override
-  public long delete(String traceId) {
+  public long delete(String traceId, long bucketMillis) {
     long deletedSize = 0;
     try {
       int i = 0;
       while (true) {
-        Path filePath = determinePathForTraceId(traceId, i);
+        Path filePath = determinePathForTraceId(traceId, i, bucketMillis);
         try {
           long fileSize = Files.size(filePath);
           Files.delete(filePath);
@@ -179,9 +194,10 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
   }
 
   @Override
-  public void pump(String traceId, Function<LogEventData, Boolean> consumer) {
+  public void pump(String traceId, long bucketMillis, Function<LogEventData, Boolean> consumer) {
     pumpJson(
         traceId,
+        bucketMillis,
         line -> {
           LogEventData dto;
           try {
@@ -198,10 +214,10 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
   }
 
   @Override
-  public void pumpJson(String traceId, Function<String, Boolean> consumer) {
+  public void pumpJson(String traceId, long bucketMillis, Function<String, Boolean> consumer) {
     int i = 0;
     Path filePath;
-    while ((filePath = determinePathForTraceId(traceId, i)).toFile().exists()) {
+    while ((filePath = determinePathForTraceId(traceId, i, bucketMillis)).toFile().exists()) {
       pumpLinesFromFile(consumer, filePath);
       i++;
     }
@@ -209,17 +225,8 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
 
   @Override
   public void deleteAll() {
-    try (Stream<Path> pathStream = Files.walk(Paths.get(basePath))) {
-      pathStream
-          .filter(Files::isRegularFile)
-          .forEach(
-              path -> {
-                try {
-                  Files.delete(path);
-                } catch (IOException e) {
-                  log.warn("Failed to delete file: {}", path, e);
-                }
-              });
+    try {
+      FileUtils.cleanDirectory(new File(basePath));
     } catch (IOException e) {
       log.warn("deleteAll failed within {}", basePath, e);
     }
@@ -256,6 +263,8 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
    * machinery previously shared by all events, so writes of different traces can proceed in
    * parallel.
    */
+  private record TraceFileKey(String traceId, long bucketMillis) {}
+
   private final class Shard {
     private final Object syncRoot = new Object();
 
@@ -265,9 +274,9 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
      * dropped the pending item under cap pressure) is closed by the cache's removal listener
      * instead - see {@link Shard#Shard()}
      */
-    private final Cache<String, OutputStream> outCache;
+    private final Cache<TraceFileKey, OutputStream> outCache;
 
-    private final KeyedDebouncingCaller<String, OutputStream> postponedClose =
+    private final KeyedDebouncingCaller<TraceFileKey, OutputStream> postponedClose =
         new KeyedDebouncingCaller<>(
             this::closeStream, deferredCloseMaxAge, deferredClosePollingPeriod);
 
@@ -292,7 +301,7 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
               // here. The cache is only accessed under syncRoot, so the stream is never closed
               // while it is still being written to.
               .removalListener(
-                  (RemovalNotification<String, OutputStream> notification) -> {
+                  (RemovalNotification<TraceFileKey, OutputStream> notification) -> {
                     if (notification.getCause() == RemovalCause.EXPIRED
                         && notification.getValue() != null) {
                       releaseStream(notification.getValue());
@@ -309,11 +318,11 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
      *
      * @param events events of traces mapped to this shard, in submission order
      */
-    private void persist(List<LogEventData> events) {
+    private void persist(List<LogEventData> events, long bucketMillis) {
       try {
         synchronized (syncRoot) {
           for (LogEventData dto : events) {
-            OutputStream out = getOutputStream(dto.getTraceId());
+            OutputStream out = getOutputStream(dto.getTraceId(), bucketMillis);
 
             out.write(gson.toJson(dto).getBytes(StandardCharsets.UTF_8));
             out.write('\n');
@@ -332,12 +341,14 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
      * @return OutputStream where to write log content. IMPORTANT: No need to close it! For
      *     performance reasons we handle closing such streams separately
      */
-    private OutputStream getOutputStream(String traceId) {
+    private OutputStream getOutputStream(String traceId, long bucketMillis) {
       OutputStream ret;
+      TraceFileKey key = new TraceFileKey(traceId, bucketMillis);
       try {
-        ret = outCache.getIfPresent(traceId);
+        ret = outCache.getIfPresent(key);
         if (ret == null) {
-          Path filePath = determinePathForTraceIdForWriting(traceId);
+          Path filePath = determinePathForTraceIdForWriting(traceId, bucketMillis);
+          Files.createDirectories(filePath.getParent());
           ret =
               Files.newOutputStream(
                   filePath,
@@ -347,9 +358,9 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
 
           ret = new GZIPOutputStream(ret, 4096);
 
-          outCache.put(traceId, ret);
+          outCache.put(key, ret);
         }
-        postponedClose.postpone(traceId, ret);
+        postponedClose.postpone(key, ret);
       } catch (IOException e) {
         throw new RuntimeException("Failed to obtain OutputStream for traceId " + traceId, e);
       }
@@ -357,8 +368,8 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
       return ret;
     }
 
-    private void closeStream(String traceId, OutputStream outputStream) {
-      outCache.invalidate(traceId);
+    private void closeStream(TraceFileKey key, OutputStream outputStream) {
+      outCache.invalidate(key);
       releaseStream(outputStream);
     }
 

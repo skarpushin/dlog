@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -18,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -37,6 +39,7 @@ import org.dlog.webapp.db.dao.ExceptionInstanceRowService;
 import org.dlog.webapp.db.rows.ExceptionInstanceRow;
 import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
+import org.dlog.webapp.logs_persister.impl.LogLinesIoServiceFileBasedImpl;
 import org.dlog.webapp.metrics.StoredLogsSizeCache;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,10 +54,10 @@ import org.summerb.utils.easycrud.api.dto.PagerParams;
 /**
  * Verifies that the space cleanup pass ({@code eliminateExcessiveSpaceConsumption}) deletes traces
  * in batched pages: one {@code findPage} per page of the oldest traces, one query per table per
- * page, and the bytes reported by {@link LogLinesIoService#delete(String)} subtracted locally - so
- * there is no directory re-scan and no repeated page requests after every deleted trace. A page is
- * processed as a whole even when the threshold is crossed in the middle, and a failure to delete
- * one trace's files neither aborts the run nor affects the other traces.
+ * page, and the bytes reported by {@link LogLinesIoService#delete(String, long)} subtracted locally
+ * - so there is no directory re-scan and no repeated page requests after every deleted trace. A
+ * page is processed as a whole even when the threshold is crossed in the middle, and a failure to
+ * delete one trace's files neither aborts the run nor affects the other traces.
  *
  * <p>Also verifies that the age pass ({@code deleteOldLogs}) deletes DB rows in batches: one query
  * per table for a whole page of traces, requested by pages of {@link
@@ -71,6 +74,8 @@ import org.summerb.utils.easycrud.api.dto.PagerParams;
  * duration and the deletion rates.
  */
 class LogsCleanUpScheduledTaskTest {
+
+  private static final long BUCKET_MILLIS = Instant.now().minus(Duration.ofDays(31)).toEpochMilli();
 
   @TempDir Path tempDir;
 
@@ -140,14 +145,22 @@ class LogsCleanUpScheduledTaskTest {
   private static SpanRow trace(String traceId) {
     SpanRow ret = new SpanRow();
     ret.setTraceId(traceId);
+    ret.setBucket(BUCKET_MILLIS);
     ret.setParentSpanId(null); // root spans have no parent span
     return ret;
+  }
+
+  private Path writeTraceFile(String traceId, String fileName, int bytes) throws IOException {
+    Path traceDir =
+        LogLinesIoServiceFileBasedImpl.bucketDir(tempDir.toString(), traceId, BUCKET_MILLIS);
+    Files.createDirectories(traceDir);
+    return Files.write(traceDir.resolve(fileName), new byte[bytes]);
   }
 
   @Test
   void freedBytesAreSubtractedSoLoopStopsOnceBelowThreshold() throws Exception {
     // 100 bytes on disk, threshold 50: removing one 100-byte trace file must close the loop
-    Files.write(tempDir.resolve("t1"), new byte[100]);
+    writeTraceFile("t1", "t1", 100);
     LogsCleanUpScheduledTask task = newTask(50);
 
     // the page is served only once: if freed bytes were not subtracted, the size pass would ask
@@ -156,11 +169,11 @@ class LogsCleanUpScheduledTaskTest {
     when(spanQuery.findPage(any(PagerParams.class), any(OrderBy[].class)))
         .thenAnswer(
             inv -> pageServed.compareAndSet(false, true) ? List.of(trace("t1")) : List.of());
-    when(logLinesIoService.delete(anyString())).thenReturn(100L);
+    when(logLinesIoService.delete(anyString(), anyLong())).thenReturn(100L);
 
     task.cleanup();
 
-    verify(logLinesIoService, times(1)).delete("t1");
+    verify(logLinesIoService, times(1)).delete("t1", BUCKET_MILLIS);
     // 1 page request of the size pass + 1 of the age pass
     verify(spanQuery, times(2)).findPage(any(PagerParams.class), any(OrderBy[].class));
     verify(spanQuery, never()).findFirst(any(OrderBy[].class));
@@ -173,7 +186,7 @@ class LogsCleanUpScheduledTaskTest {
     // Regression test of the production incident: every run started from the same 5-minutes-
     // stale cached size and deleted the same over-the-limit amount again, until the database
     // was empty and all stored logs were gone
-    Files.write(tempDir.resolve("t1"), new byte[100]);
+    writeTraceFile("t1", "t1", 100);
     LogsCleanUpScheduledTask task = newTask(50);
 
     // the page is served only once for BOTH runs: the second run must not enter the size pass
@@ -182,13 +195,13 @@ class LogsCleanUpScheduledTaskTest {
     when(spanQuery.findPage(any(PagerParams.class), any(OrderBy[].class)))
         .thenAnswer(
             inv -> pageServed.compareAndSet(false, true) ? List.of(trace("t1")) : List.of());
-    when(logLinesIoService.delete(anyString())).thenReturn(100L);
+    when(logLinesIoService.delete(anyString(), anyLong())).thenReturn(100L);
 
     task.cleanup();
     task.cleanup();
 
     // across both runs "t1" is deleted exactly once - rows once, files once
-    verify(logLinesIoService, times(1)).delete("t1");
+    verify(logLinesIoService, times(1)).delete("t1", BUCKET_MILLIS);
     verify(spanRowService, times(1)).deleteByQuery(any());
     verify(exceptionInstanceRowService, times(1)).deleteByQuery(any());
     // run 1: size pass page + age pass page; run 2: age pass page only (size pass is under cap)
@@ -203,29 +216,29 @@ class LogsCleanUpScheduledTaskTest {
     task.cleanup();
 
     verify(spanQuery, never()).findFirst(any(OrderBy[].class));
-    verify(logLinesIoService, never()).delete(anyString());
+    verify(logLinesIoService, never()).delete(anyString(), anyLong());
     verify(spanRowService, never()).deleteByQuery(any());
     verify(exceptionInstanceRowService, never()).deleteByQuery(any());
   }
 
   @Test
   void loopTerminatesWhenNoMoreTracesExistEvenIfNothingWasFreed() throws Exception {
-    Files.write(tempDir.resolve("t1"), new byte[100]);
+    Path t1 = writeTraceFile("t1", "t1", 100);
     LogsCleanUpScheduledTask task = newTask(50);
 
     when(spanQuery.findPage(any(PagerParams.class), any(OrderBy[].class)))
         .thenReturn(List.of(trace("t1")))
         .thenReturn(List.of());
     // no log files for that trace on disk: nothing is subtracted, usage stays over threshold
-    when(logLinesIoService.delete(anyString())).thenReturn(0L);
+    when(logLinesIoService.delete(anyString(), anyLong())).thenReturn(0L);
 
     task.cleanup();
 
     // second findPage() returns no traces, so the run switches to the orphaned files sweep;
     // the fresh t1 file may still belong to a live trace, so the sweep must keep it
     verify(spanQuery, times(3)).findPage(any(PagerParams.class), any(OrderBy[].class));
-    verify(logLinesIoService, times(1)).delete("t1");
-    assertTrue(Files.exists(tempDir.resolve("t1")));
+    verify(logLinesIoService, times(1)).delete("t1", BUCKET_MILLIS);
+    assertTrue(Files.exists(t1));
   }
 
   @Test
@@ -238,16 +251,16 @@ class LogsCleanUpScheduledTaskTest {
         .thenReturn(List.of(trace("t1"), trace("t2"), trace("t3")))
         .thenReturn(List.of());
     // each trace frees 10 bytes: the threshold is crossed already after the first trace
-    when(logLinesIoService.delete(anyString())).thenReturn(10L);
+    when(logLinesIoService.delete(anyString(), anyLong())).thenReturn(10L);
 
     task.cleanup();
 
     // the whole page is processed: rows and files of all its traces are gone
     assertEquals(List.of(Set.of("t1", "t2", "t3")), asSets(spanInValues));
     assertEquals(List.of(Set.of("t1", "t2", "t3")), asSets(exceptionInValues));
-    verify(logLinesIoService, times(1)).delete("t1");
-    verify(logLinesIoService, times(1)).delete("t2");
-    verify(logLinesIoService, times(1)).delete("t3");
+    verify(logLinesIoService, times(1)).delete("t1", BUCKET_MILLIS);
+    verify(logLinesIoService, times(1)).delete("t2", BUCKET_MILLIS);
+    verify(logLinesIoService, times(1)).delete("t3", BUCKET_MILLIS);
   }
 
   @Test
@@ -259,14 +272,15 @@ class LogsCleanUpScheduledTaskTest {
     when(spanQuery.findPage(any(PagerParams.class), any(OrderBy[].class)))
         .thenReturn(List.of(trace("t1"), trace("t2")))
         .thenReturn(List.of());
-    when(logLinesIoService.delete("t1")).thenThrow(new RuntimeException("disk on fire"));
-    when(logLinesIoService.delete("t2")).thenReturn(1100L);
+    when(logLinesIoService.delete("t1", BUCKET_MILLIS))
+        .thenThrow(new RuntimeException("disk on fire"));
+    when(logLinesIoService.delete("t2", BUCKET_MILLIS)).thenReturn(1100L);
 
     task.cleanup();
 
     // the failed trace does not prevent the rest of the page from being processed
-    verify(logLinesIoService, times(1)).delete("t1");
-    verify(logLinesIoService, times(1)).delete("t2");
+    verify(logLinesIoService, times(1)).delete("t1", BUCKET_MILLIS);
+    verify(logLinesIoService, times(1)).delete("t2", BUCKET_MILLIS);
     // rows of the whole page were deleted before the files, in one query per table
     verify(spanRowService, times(1)).deleteByQuery(any());
     verify(exceptionInstanceRowService, times(1)).deleteByQuery(any());
@@ -305,11 +319,11 @@ class LogsCleanUpScheduledTaskTest {
         List.of(0L, 0L, 0L), pages.getAllValues().stream().map(PagerParams::getOffset).toList());
 
     // log files are still removed for every trace
-    verify(logLinesIoService, times(1)).delete("t1");
-    verify(logLinesIoService, times(1)).delete("t2");
-    verify(logLinesIoService, times(1)).delete("t3");
-    verify(logLinesIoService, times(1)).delete("t4");
-    verify(logLinesIoService, times(1)).delete("t5");
+    verify(logLinesIoService, times(1)).delete("t1", BUCKET_MILLIS);
+    verify(logLinesIoService, times(1)).delete("t2", BUCKET_MILLIS);
+    verify(logLinesIoService, times(1)).delete("t3", BUCKET_MILLIS);
+    verify(logLinesIoService, times(1)).delete("t4", BUCKET_MILLIS);
+    verify(logLinesIoService, times(1)).delete("t5", BUCKET_MILLIS);
   }
 
   @Test
@@ -319,16 +333,22 @@ class LogsCleanUpScheduledTaskTest {
     LogsCleanUpScheduledTask task = newTask(100);
 
     // orphan: an aged file whose trace does not exist in the database
-    Path orphan = Files.write(tempDir.resolve("orphan1"), new byte[10]);
+    Path orphan = writeTraceFile("orphan1", "orphan1", 10);
     // orphan shard file: "{traceId}_{n}" of a trace that does not exist in the database
-    Path orphanShard = Files.write(tempDir.resolve("oldtrace_2"), new byte[10]);
+    Path orphanShard = writeTraceFile("oldtrace", "oldtrace_2", 10);
+    // legacy flat-layout orphan: it is directly under the storage root
+    Path flatOrphan = Files.write(tempDir.resolve("flat-orphan"), new byte[10]);
     // fresh file: may belong to a trace whose rows are not flushed yet - must be kept
-    Path fresh = Files.write(tempDir.resolve("fresh"), new byte[10]);
+    Path fresh = writeTraceFile("fresh", "fresh", 10);
+    Path flatFresh = Files.write(tempDir.resolve("flat-fresh"), new byte[10]);
     // aged file whose trace still exists in the database - must be kept
-    Path known = Files.write(tempDir.resolve("known"), new byte[10]);
+    Path known = writeTraceFile("known", "known", 10);
+    Path flatKnown = Files.write(tempDir.resolve("flat-known"), new byte[10]);
     ageFile(orphan, Duration.ofDays(31));
     ageFile(orphanShard, Duration.ofDays(31));
     ageFile(known, Duration.ofDays(31));
+    ageFile(flatOrphan, Duration.ofDays(31));
+    ageFile(flatKnown, Duration.ofDays(31));
 
     when(spanQuery.findPage(any(PagerParams.class), any(OrderBy[].class))).thenReturn(List.of());
     // traceExists() probes eq(traceId, <id>) followed by findFirst(); record the probed trace id
@@ -345,36 +365,21 @@ class LogsCleanUpScheduledTaskTest {
         .when(spanQuery)
         .eq(any(SerializableFunction.class), ArgumentMatchers.<String>any());
     when(spanQuery.findFirst(any(OrderBy[].class)))
-        .thenAnswer(inv -> "known".equals(probedTraceId.get()) ? trace("known") : null);
-    // mimic the real file-based IO service: delete removes the whole "{traceId}" file family
-    doAnswer(
-            inv -> {
-              String traceId = inv.getArgument(0);
-              long freed = 0;
-              for (int i = 0; ; i++) {
-                Path file = tempDir.resolve(i == 0 ? traceId : traceId + "_" + i);
-                if (!Files.exists(file)) {
-                  break;
-                }
-                freed += Files.size(file);
-                Files.delete(file);
-              }
-              return freed;
-            })
-        .when(logLinesIoService)
-        .delete(anyString());
-
+        .thenAnswer(
+            inv ->
+                Set.of("known", "flat-known").contains(probedTraceId.get())
+                    ? trace(probedTraceId.get())
+                    : null);
     task.cleanup();
 
-    verify(logLinesIoService, times(1)).delete("orphan1");
-    // the shard file is deleted via its base trace id, which removes the whole file family
-    verify(logLinesIoService, times(1)).delete("oldtrace");
-    verify(logLinesIoService, never()).delete("fresh");
-    verify(logLinesIoService, never()).delete("known");
+    verify(logLinesIoService, never()).delete(anyString(), anyLong());
     assertFalse(Files.exists(orphan));
     assertFalse(Files.exists(orphanShard));
+    assertFalse(Files.exists(flatOrphan));
     assertTrue(Files.exists(fresh));
     assertTrue(Files.exists(known));
+    assertTrue(Files.exists(flatFresh));
+    assertTrue(Files.exists(flatKnown));
     assertTrue(Files.exists(tempDir.resolve("ballast")));
   }
 
@@ -395,7 +400,7 @@ class LogsCleanUpScheduledTaskTest {
 
   @Test
   void cleanupEmitsSingleLogRecordWithDeletedTracesFreedSpaceAndDuration() throws Exception {
-    Files.write(tempDir.resolve("t1"), new byte[100]);
+    writeTraceFile("t1", "t1", 100);
     LogsCleanUpScheduledTask task = newTask(50); // over threshold: space cleanup kicks in
 
     // space cleanup removes "t1", deleteOldLogs removes "t2" and "t3"
@@ -403,7 +408,7 @@ class LogsCleanUpScheduledTaskTest {
         .thenReturn(List.of(trace("t1")))
         .thenReturn(List.of(trace("t2"), trace("t3")))
         .thenReturn(List.of());
-    when(logLinesIoService.delete(anyString())).thenReturn(100L, 10L, 20L);
+    when(logLinesIoService.delete(anyString(), anyLong())).thenReturn(100L, 10L, 20L);
 
     List<LogEvent> events = captureTaskLogEvents(task::cleanup);
 

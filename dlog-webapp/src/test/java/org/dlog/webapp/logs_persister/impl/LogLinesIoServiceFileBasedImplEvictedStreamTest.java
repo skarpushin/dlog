@@ -39,6 +39,8 @@ class LogLinesIoServiceFileBasedImplEvictedStreamTest {
   /** Hardcoded as {@code expireAfterAccess} in the Shard constructor; must idle longer */
   private static final long CACHE_TTL_MILLIS = 3_000;
 
+  private static final long BUCKET_MILLIS = 1_735_787_045_000L;
+
   @TempDir Path tempDir;
 
   @Test
@@ -50,7 +52,8 @@ class LogLinesIoServiceFileBasedImplEvictedStreamTest {
       // Small payloads stay inside the GZIPOutputStream buffer, so without a close the file only
       // contains the gzip header and pump reads zero lines
       io.persistLogEvents(
-          List.of(event("leaky", "span-1", "buffered-1"), event("leaky", "span-2", "buffered-2")));
+          List.of(event("leaky", "span-1", "buffered-1"), event("leaky", "span-2", "buffered-2")),
+          BUCKET_MILLIS);
 
       Cache<?, ?> outCache = outCacheOf(io, "leaky");
       Thread.sleep(CACHE_TTL_MILLIS + 500); // let the entry go idle past expireAfterAccess
@@ -60,7 +63,7 @@ class LogLinesIoServiceFileBasedImplEvictedStreamTest {
       outCache.cleanUp();
 
       List<String> messages = new ArrayList<>();
-      io.pump("leaky", dto -> messages.add(dto.getMessage()));
+      io.pump("leaky", BUCKET_MILLIS, dto -> messages.add(dto.getMessage()));
       assertEquals(List.of("buffered-1", "buffered-2"), messages);
     } finally {
       io.deleteAll();

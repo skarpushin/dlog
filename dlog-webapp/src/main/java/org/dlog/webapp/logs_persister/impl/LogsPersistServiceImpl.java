@@ -386,12 +386,12 @@ public class LogsPersistServiceImpl implements LogsPersistService {
 
       SpanRow row = findSpanRowById(event.getSpanId());
       if (row == null) {
-        createNewSpan(event);
+        row = createNewSpan(event);
       } else {
         refreshSpan(row, event);
       }
 
-      logLinesIoService.persistLogEvent(event);
+      logLinesIoService.persistLogEvent(event, row.getBucket());
     }
 
     /**
@@ -516,7 +516,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       }
     }
 
-    private void createNewSpan(LogEventData dto) {
+    private SpanRow createNewSpan(LogEventData dto) {
       try {
         SpanRow ret = new SpanRow();
         ret.setId(dto.getSpanId());
@@ -524,6 +524,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
         ret.setParentSpanId(dto.getParentSpanId());
         ret.setStartedAt(dto.getTimeStamp());
         ret.setFinishedAt(dto.getTimeStamp());
+        ret.setBucket(resolveBucket(dto));
         ret.setServiceName(dto.getServiceName());
         ret.setServiceVersion(dto.getServiceVersion());
         ret.setNodeIp(dto.getNodeIp());
@@ -536,9 +537,25 @@ public class LogsPersistServiceImpl implements LogsPersistService {
         ret.setNoTraceId(isNoTraceId(dto));
         ret = spanRowService.create(ret);
         spanUpdates.put(ret.getId(), ret);
+        return ret;
       } catch (Exception e) {
         throw new RuntimeException("Failed to create new span " + dto.getSpanId(), e);
       }
+    }
+
+    private long resolveBucket(LogEventData dto) {
+      if (StringUtils.hasText(dto.getParentSpanId())) {
+        SpanRow parent = findSpanRowById(dto.getParentSpanId());
+        if (parent != null) {
+          return parent.getBucket();
+        }
+      }
+
+      Long traceBucket = spanRowService.findTraceBucket(dto.getTraceId());
+      if (traceBucket != null) {
+        return traceBucket;
+      }
+      return dto.getTimeStamp();
     }
 
     private boolean isHasException(LogEventData dto) {

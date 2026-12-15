@@ -175,7 +175,7 @@ public class IndexController {
       int scanned = 0;
       while (scanned < candidates.size() && matched.size() < pageSize) {
         SpanRow candidate = candidates.get(scanned++);
-        if (traceContains(candidate.getTraceId(), lowerCase)) {
+        if (traceContains(candidate, lowerCase)) {
           matched.add(candidate);
         }
       }
@@ -455,8 +455,14 @@ public class IndexController {
   }
 
   private void renderTrace(String traceId, PrintWriter out, ZoneId tz) {
+    Long bucketMillis = spanRowService.findTraceBucket(traceId);
+    if (bucketMillis == null) {
+      return;
+    }
+
     logLinesIoService.pump(
         traceId,
+        bucketMillis,
         event -> {
           outLine(event, out, tz);
           return true;
@@ -497,8 +503,14 @@ public class IndexController {
       outSpanHeader(spanRow, out, tz);
     }
 
+    Long bucketMillis = spanRowService.findTraceBucket(traceId);
+    if (bucketMillis == null) {
+      return;
+    }
+
     logLinesIoService.pump(
         traceId,
+        bucketMillis,
         event -> {
           if (recursive) {
             if (!spanIds.contains(event.getSpanId())) {
@@ -727,11 +739,12 @@ public class IndexController {
     return ret.substring(dotPos + 1);
   }
 
-  private boolean traceContains(String traceId, String needleLower) {
+  private boolean traceContains(SpanRow spanRow, String needleLower) {
     AtomicBoolean found = new AtomicBoolean(false);
     try {
       logLinesIoService.pump(
-          traceId,
+          spanRow.getTraceId(),
+          spanRow.getBucket(),
           event -> {
             try {
               // Message
@@ -771,7 +784,7 @@ public class IndexController {
             return true;
           });
     } catch (Exception e) {
-      log.warn("Failed to pump logs for trace {}", traceId, e);
+      log.warn("Failed to pump logs for trace {}", spanRow.getTraceId(), e);
     }
     return found.get();
   }

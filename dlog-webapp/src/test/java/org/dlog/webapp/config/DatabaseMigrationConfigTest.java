@@ -40,7 +40,8 @@ class DatabaseMigrationConfigTest {
             "003-add-action-trgm-index",
             "004-add-tenant-id",
             "005-prune-spans-indexes",
-            "006-nullable-parent-span-id");
+            "006-nullable-parent-span-id",
+            "007-add-bucket");
     assertEquals(expectedIds, changeLog.getChangeSets().stream().map(ChangeSet::getId).toList());
   }
 

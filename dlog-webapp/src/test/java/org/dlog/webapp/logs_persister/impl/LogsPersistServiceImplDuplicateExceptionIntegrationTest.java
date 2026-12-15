@@ -33,6 +33,7 @@ import org.dlog.webapp.db.dao.SpanRowDao;
 import org.dlog.webapp.db.dao.SpanRowDaoImpl;
 import org.dlog.webapp.db.dao.SpanRowParameterSourceBuilder;
 import org.dlog.webapp.db.rows.ExceptionHashRow;
+import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.LogsPersistService;
@@ -212,8 +213,72 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
               .queryForObject(
                   "SELECT has_exception FROM spans WHERE id = ?", Boolean.class, spanId),
           "span must be marked as having exception");
+      assertEquals(
+          event.getTimeStamp(),
+          queryLong(jdbc, "SELECT bucket FROM spans WHERE id = ?", spanId),
+          "the first span establishes its trace bucket");
 
-      assertEquals(List.of(message), pollLines(ctx.getBean(LogLinesIoService.class), traceId, 1));
+      assertEquals(
+          List.of(message),
+          pollLines(ctx.getBean(LogLinesIoService.class), traceId, event.getTimeStamp(), 1));
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void spansInheritTheFirstTraceBucketRegardlessOfArrivalOrder(
+      String db, String profile, String dbCode) {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      LogsPersistService persister = ctx.getBean(LogsPersistService.class);
+      JdbcTemplate jdbc = jdbcTemplate(ctx);
+      long startedAt = 1_725_000_000_000L;
+
+      String parentFirstTrace = "pft" + dbCode;
+      String parentId = "pr" + dbCode;
+      String parentChildId = "pc" + dbCode;
+      persister.persist(bucketEvent(parentFirstTrace, parentId, null, startedAt));
+      persister.persist(bucketEvent(parentFirstTrace, parentChildId, parentId, startedAt + 1_000));
+      assertEquals(
+          startedAt,
+          queryLong(jdbc, "SELECT bucket FROM spans WHERE id = ?", parentChildId),
+          "a child must use its parent's bucket");
+
+      String traceFallbackTrace = "tft" + dbCode;
+      String existingSpanId = "ex" + dbCode;
+      String fallbackChildId = "fc" + dbCode;
+      persister.persist(bucketEvent(traceFallbackTrace, existingSpanId, null, startedAt + 2_000));
+      persister.persist(
+          bucketEvent(traceFallbackTrace, fallbackChildId, "mp" + dbCode, startedAt + 3_000));
+      assertEquals(
+          startedAt + 2_000,
+          queryLong(jdbc, "SELECT bucket FROM spans WHERE id = ?", fallbackChildId),
+          "when the parent is missing, a child must use an existing trace bucket");
+
+      String emptyTrace = "et" + dbCode;
+      String emptyTraceSpan = "es" + dbCode;
+      persister.persist(bucketEvent(emptyTrace, emptyTraceSpan, null, startedAt + 4_000));
+      assertEquals(
+          startedAt + 4_000,
+          queryLong(jdbc, "SELECT bucket FROM spans WHERE id = ?", emptyTraceSpan),
+          "the first span must establish its trace bucket from startedAt");
+
+      String childFirstTrace = "cft" + dbCode;
+      String lateRootId = "lr" + dbCode;
+      String earlyChildId = "ec" + dbCode;
+      persister.persist(bucketEvent(childFirstTrace, earlyChildId, lateRootId, startedAt + 5_000));
+      persister.persist(bucketEvent(childFirstTrace, lateRootId, null, startedAt + 6_000));
+      assertEquals(
+          startedAt + 5_000,
+          queryLong(jdbc, "SELECT bucket FROM spans WHERE id = ?", lateRootId),
+          "a root arriving after a child must adopt the child's bucket");
+
+      SpanRow parentRow = ctx.getBean(SpanRowService.class).findById(parentId);
+      parentRow.setBucket(startedAt + 99_000);
+      ctx.getBean(SpanRowDao.class).update(parentRow);
+      assertEquals(
+          startedAt,
+          queryLong(jdbc, "SELECT bucket FROM spans WHERE id = ?", parentId),
+          "the deferred span update must not modify the established bucket");
     }
   }
 
@@ -236,7 +301,8 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
       String spanA = "t" + dbCode + "1";
       String traceB = "c" + dbCode + "2";
       String spanB = "t" + dbCode + "2";
-      persister.persist(exceptionEvent(traceA, spanA, exceptionClass, "first occurrence"));
+      LogEventData eventA = exceptionEvent(traceA, spanA, exceptionClass, "first occurrence");
+      persister.persist(eventA);
 
       // Fresh instance => cold exceptionHashRowCache; DB row must be found and reused
       LogsPersistServiceImpl coldCache =
@@ -248,7 +314,8 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
               ctx.getBean(ExceptionInstanceRowService.class),
               ctx.getBean(LogEventsRateCounter.class),
               2);
-      coldCache.persist(exceptionEvent(traceB, spanB, exceptionClass, "second occurrence"));
+      LogEventData eventB = exceptionEvent(traceB, spanB, exceptionClass, "second occurrence");
+      coldCache.persist(eventB);
 
       assertEquals(
           1,
@@ -272,8 +339,8 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
           "both instances must reference the same hash row");
 
       LogLinesIoService io = ctx.getBean(LogLinesIoService.class);
-      assertEquals(List.of("first occurrence"), pollLines(io, traceA, 1));
-      assertEquals(List.of("second occurrence"), pollLines(io, traceB, 1));
+      assertEquals(List.of("first occurrence"), pollLines(io, traceA, eventA.getTimeStamp(), 1));
+      assertEquals(List.of("second occurrence"), pollLines(io, traceB, eventB.getTimeStamp(), 1));
     }
   }
 
@@ -313,10 +380,12 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
     }
 
     @Bean
-    SpringLiquibase springLiquibase(DataSource dataSource) {
+    SpringLiquibase springLiquibase(
+        DataSource dataSource, @Value("${logdata.storage.base-path}") String basePath) {
       SpringLiquibase ret = new SpringLiquibase();
       ret.setDataSource(dataSource);
       ret.setChangeLog("classpath:/db/changelog/db.changelog-master.yaml");
+      ret.setChangeLogParameters(Map.of("logdataBasePath", basePath));
       return ret;
     }
 
@@ -443,7 +512,8 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
     return jdbc.queryForObject(sql, Long.class, args);
   }
 
-  private static List<String> pollLines(LogLinesIoService io, String traceId, int expectedCount)
+  private static List<String> pollLines(
+      LogLinesIoService io, String traceId, long bucketMillis, int expectedCount)
       throws InterruptedException {
     long deadline = System.currentTimeMillis() + 2_000;
     List<String> collected = new ArrayList<>();
@@ -451,6 +521,7 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
       collected.clear();
       io.pump(
           traceId,
+          bucketMillis,
           dto -> {
             collected.add(dto.getMessage());
             return true;
@@ -486,6 +557,21 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
     ex.setMessage(message);
     ex.setStackTrace(stackFrames());
     ret.setExceptionsChain(new ExceptionDescription[] {ex});
+    return ret;
+  }
+
+  private static LogEventData bucketEvent(
+      String traceId, String spanId, String parentSpanId, long timestamp) {
+    LogEventData ret = new LogEventData();
+    ret.setTraceId(traceId);
+    ret.setSpanId(spanId);
+    ret.setParentSpanId(parentSpanId);
+    ret.setTimeStamp(timestamp);
+    ret.setMessage("bucket test event");
+    ret.setSeverity("INFO");
+    ret.setThread("it-thread");
+    ret.setServiceName("it-service");
+    ret.setServiceVersion("1.0");
     return ret;
   }
 

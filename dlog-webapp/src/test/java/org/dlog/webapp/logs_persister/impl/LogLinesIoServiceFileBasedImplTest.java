@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
@@ -28,6 +29,7 @@ import org.junit.jupiter.api.io.TempDir;
  */
 class LogLinesIoServiceFileBasedImplTest {
 
+  private static final long BUCKET_MILLIS = Instant.parse("2025-01-02T03:04:05Z").toEpochMilli();
   private static final Duration DEFERRED_CLOSE_MAX_AGE = Duration.ofMillis(200);
   private static final Duration DEFERRED_CLOSE_POLLING = Duration.ofMillis(200);
 
@@ -47,6 +49,7 @@ class LogLinesIoServiceFileBasedImplTest {
   private static <T> List<T> pumpUntil(
       LogLinesIoServiceFileBasedImpl io,
       String traceId,
+      long bucketMillis,
       int expectedCount,
       Function<LogEventData, T> mapper)
       throws InterruptedException {
@@ -54,7 +57,7 @@ class LogLinesIoServiceFileBasedImplTest {
     List<T> collected = new ArrayList<>();
     while (System.currentTimeMillis() < deadline) {
       collected.clear();
-      io.pump(traceId, dto -> collected.add(mapper.apply(dto)));
+      io.pump(traceId, bucketMillis, dto -> collected.add(mapper.apply(dto)));
       if (collected.size() >= expectedCount) {
         return collected;
       }
@@ -76,12 +79,14 @@ class LogLinesIoServiceFileBasedImplTest {
       }
       batch.add(event("trace-b", "span-b0", "other trace"));
 
-      io.persistLogEvents(batch);
+      io.persistLogEvents(batch, BUCKET_MILLIS);
 
       List<String> traceA =
-          pumpUntil(io, "trace-a", 10, dto -> dto.getSpanId() + ":" + dto.getMessage());
+          pumpUntil(
+              io, "trace-a", BUCKET_MILLIS, 10, dto -> dto.getSpanId() + ":" + dto.getMessage());
       List<String> traceB =
-          pumpUntil(io, "trace-b", 1, dto -> dto.getSpanId() + ":" + dto.getMessage());
+          pumpUntil(
+              io, "trace-b", BUCKET_MILLIS, 1, dto -> dto.getSpanId() + ":" + dto.getMessage());
 
       for (int i = 0; i < 10; i++) {
         assertEquals("span-a" + i + ":message " + i, traceA.get(i));
@@ -99,10 +104,10 @@ class LogLinesIoServiceFileBasedImplTest {
         new LogLinesIoServiceFileBasedImpl(
             tempDir.toString(), 2, DEFERRED_CLOSE_MAX_AGE, DEFERRED_CLOSE_POLLING);
     try {
-      io.persistLogEvent(event("trace-x", "span-x1", "single"));
-      io.persistLogEvents(List.of(event("trace-x", "span-x2", "batched")));
+      io.persistLogEvent(event("trace-x", "span-x1", "single"), BUCKET_MILLIS);
+      io.persistLogEvents(List.of(event("trace-x", "span-x2", "batched")), BUCKET_MILLIS);
 
-      List<String> messages = pumpUntil(io, "trace-x", 2, LogEventData::getMessage);
+      List<String> messages = pumpUntil(io, "trace-x", BUCKET_MILLIS, 2, LogEventData::getMessage);
 
       assertEquals(List.of("single", "batched"), messages);
     } finally {
@@ -120,10 +125,10 @@ class LogLinesIoServiceFileBasedImplTest {
       for (int i = 0; i < 6; i++) {
         batch.add(event("one-trace", "span-" + i, "m" + i));
       }
-      io.persistLogEvents(batch);
+      io.persistLogEvents(batch, BUCKET_MILLIS);
 
       // Line format is unchanged: one JSON object per line, so every persisted event pumps back
-      List<String> spanIds = pumpUntil(io, "one-trace", 6, LogEventData::getSpanId);
+      List<String> spanIds = pumpUntil(io, "one-trace", BUCKET_MILLIS, 6, LogEventData::getSpanId);
       assertEquals(6, spanIds.size());
       assertTrue(spanIds.stream().allMatch(id -> id.startsWith("span-")));
     } finally {
@@ -136,17 +141,20 @@ class LogLinesIoServiceFileBasedImplTest {
     LogLinesIoServiceFileBasedImpl io = new LogLinesIoServiceFileBasedImpl(tempDir.toString());
     try {
       // a trace may have several shard files: traceId, traceId_1, ...
-      Files.write(tempDir.resolve("t1"), new byte[100]);
-      Files.write(tempDir.resolve("t1_1"), new byte[50]);
+      Path traceDir =
+          LogLinesIoServiceFileBasedImpl.bucketDir(tempDir.toString(), "t1", BUCKET_MILLIS);
+      Files.createDirectories(traceDir);
+      Files.write(traceDir.resolve("t1"), new byte[100]);
+      Files.write(traceDir.resolve("t1_1"), new byte[50]);
 
-      assertEquals(150, io.delete("t1"));
-      assertFalse(Files.exists(tempDir.resolve("t1")));
-      assertFalse(Files.exists(tempDir.resolve("t1_1")));
+      assertEquals(150, io.delete("t1", BUCKET_MILLIS));
+      assertFalse(Files.exists(traceDir.resolve("t1")));
+      assertFalse(Files.exists(traceDir.resolve("t1_1")));
 
       // nothing left to delete
-      assertEquals(0, io.delete("t1"));
+      assertEquals(0, io.delete("t1", BUCKET_MILLIS));
       // unknown trace never had files
-      assertEquals(0, io.delete("unknown"));
+      assertEquals(0, io.delete("unknown", BUCKET_MILLIS));
     } finally {
       io.deleteAll();
     }
@@ -158,13 +166,53 @@ class LogLinesIoServiceFileBasedImplTest {
         new LogLinesIoServiceFileBasedImpl(
             tempDir.toString(), 2, DEFERRED_CLOSE_MAX_AGE, DEFERRED_CLOSE_POLLING);
     try {
-      io.persistLogEvent(event("trace-z", "span-z1", "sized"));
-      pumpUntil(io, "trace-z", 1, LogEventData::getSpanId);
+      io.persistLogEvent(event("trace-z", "span-z1", "sized"), BUCKET_MILLIS);
+      pumpUntil(io, "trace-z", BUCKET_MILLIS, 1, LogEventData::getSpanId);
 
-      long expectedSize = Files.size(tempDir.resolve("trace-z"));
+      Path traceFile =
+          LogLinesIoServiceFileBasedImpl.bucketDir(tempDir.toString(), "trace-z", BUCKET_MILLIS)
+              .resolve("trace-z");
+      long expectedSize = Files.size(traceFile);
       assertTrue(expectedSize > 0);
-      assertEquals(expectedSize, io.delete("trace-z"));
-      assertFalse(Files.exists(tempDir.resolve("trace-z")));
+      assertEquals(expectedSize, io.delete("trace-z", BUCKET_MILLIS));
+      assertFalse(Files.exists(traceFile));
+    } finally {
+      io.deleteAll();
+    }
+  }
+
+  @Test
+  void bucketDirectoryUsesUtcDateAndRawTracePrefix() {
+    long justAfterMidnightInUtc = Instant.parse("2025-01-02T00:30:00Z").toEpochMilli();
+
+    assertEquals(
+        tempDir.resolve("2025-01-02").resolve("Ab"),
+        LogLinesIoServiceFileBasedImpl.bucketDir(
+            tempDir.toString(), "AbC123", justAfterMidnightInUtc));
+    assertEquals(
+        tempDir.resolve("2025-01-02").resolve("x"),
+        LogLinesIoServiceFileBasedImpl.bucketDir(tempDir.toString(), "x", justAfterMidnightInUtc));
+    assertEquals(
+        tempDir.resolve("2025-01-02").resolve("_"),
+        LogLinesIoServiceFileBasedImpl.bucketDir(tempDir.toString(), " ", justAfterMidnightInUtc));
+  }
+
+  @Test
+  void pumpsTraceFileFamiliesFromSeparateBuckets() throws Exception {
+    LogLinesIoServiceFileBasedImpl io =
+        new LogLinesIoServiceFileBasedImpl(
+            tempDir.toString(), 2, DEFERRED_CLOSE_MAX_AGE, DEFERRED_CLOSE_POLLING);
+    long laterBucket = Instant.parse("2025-01-03T03:04:05Z").toEpochMilli();
+    try {
+      io.persistLogEvent(event("trace-old", "span-old", "old bucket"), BUCKET_MILLIS);
+      io.persistLogEvent(event("trace-old", "span-new", "new bucket"), laterBucket);
+
+      List<String> oldBucket =
+          pumpUntil(io, "trace-old", BUCKET_MILLIS, 1, LogEventData::getMessage);
+      List<String> newBucket = pumpUntil(io, "trace-old", laterBucket, 1, LogEventData::getMessage);
+
+      assertEquals(List.of("old bucket"), oldBucket);
+      assertEquals(List.of("new bucket"), newBucket);
     } finally {
       io.deleteAll();
     }

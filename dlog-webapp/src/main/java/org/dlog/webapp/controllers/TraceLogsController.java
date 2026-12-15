@@ -8,6 +8,7 @@ import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.dlog.webapp.config.DLogRoles;
+import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,10 +41,13 @@ public class TraceLogsController {
   public static final String NDJSON_CONTENT_TYPE = "application/x-ndjson";
 
   private final LogLinesIoService logLinesIoService;
+  private final SpanRowService spanRowService;
   private final Gson gson;
 
-  public TraceLogsController(LogLinesIoService logLinesIoService, Gson gson) {
+  public TraceLogsController(
+      LogLinesIoService logLinesIoService, SpanRowService spanRowService, Gson gson) {
     this.logLinesIoService = logLinesIoService;
+    this.spanRowService = spanRowService;
     this.gson = gson;
   }
 
@@ -52,7 +56,8 @@ public class TraceLogsController {
       throws IOException {
     Preconditions.checkArgument(StringUtils.hasText(traceId), "Trace ID required");
 
-    if (!hasAnyEvents(traceId)) {
+    Long bucketMillis = spanRowService.findTraceBucket(traceId);
+    if (bucketMillis == null || !hasAnyEvents(traceId, bucketMillis)) {
       respondNotFound(response, gson, traceId);
       return;
     }
@@ -62,6 +67,7 @@ public class TraceLogsController {
     PrintWriter out = response.getWriter();
     logLinesIoService.pumpJson(
         traceId,
+        bucketMillis,
         json -> {
           out.println(json);
           return true;
@@ -74,10 +80,11 @@ public class TraceLogsController {
   }
 
   /** Probe pass: reads at most one line to decide between "trace exists" and "nothing stored". */
-  private boolean hasAnyEvents(String traceId) {
+  private boolean hasAnyEvents(String traceId, long bucketMillis) {
     AtomicBoolean found = new AtomicBoolean(false);
     logLinesIoService.pumpJson(
         traceId,
+        bucketMillis,
         json -> {
           found.set(true);
           return false;

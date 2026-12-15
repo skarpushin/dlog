@@ -509,6 +509,41 @@ class IndexControllerIntegrationTest {
     }
   }
 
+  /** The scaffolded scalar bucket query maps to a single Long, or null for an unknown trace */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void findTraceBucketReturnsSingleValueOrNull(String db, String profile, String dbCode) {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      JdbcTemplate jdbc = jdbcTemplate(ctx);
+      SpanRowService spanRowService = ctx.getBean(SpanRowService.class);
+      cleanLogDataTables(jdbc);
+
+      long bucket = Instant.parse("2025-01-02T03:04:05Z").toEpochMilli();
+      String traceId = "fb" + dbCode + "1";
+      jdbc.batchUpdate(
+          "INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at, bucket,"
+              + " service_name, service_version, has_exception) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          List.of(
+              new Object[] {
+                traceId, null, traceId, bucket, bucket, bucket, "svc", "1.0", Boolean.FALSE
+              },
+              new Object[] {
+                traceId + "c",
+                traceId,
+                traceId,
+                bucket - 1000,
+                bucket,
+                bucket,
+                "svc",
+                "1.0",
+                Boolean.FALSE
+              }));
+
+      assertEquals(bucket, spanRowService.findTraceBucket(traceId));
+      assertNull(spanRowService.findTraceBucket("no-such-trace-" + dbCode));
+    }
+  }
+
   /**
    * The log-contents search scans at most as many newest matching spans as the user selected (the
    * {@code scan-limit} cookie): matches outside the window are skipped and the UI is told that the
@@ -880,11 +915,11 @@ class IndexControllerIntegrationTest {
       int n = firstIndex + i;
       String id = idPrefix + String.format("%06d", n);
       long ts = baseMillis + i * 1000L;
-      rows.add(new Object[] {id, null, id, ts, ts, "bulk-service", "1.0", Boolean.FALSE});
+      rows.add(new Object[] {id, null, id, ts, ts, ts, "bulk-service", "1.0", Boolean.FALSE});
     }
     jdbc.batchUpdate(
-        "INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at, service_name,"
-            + " service_version, has_exception) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at, bucket,"
+            + " service_name, service_version, has_exception) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         rows);
   }
 
@@ -900,12 +935,12 @@ class IndexControllerIntegrationTest {
       String id = idPrefix + String.format("%06d", n);
       rows.add(
           new Object[] {
-            id, null, id, finishedAt, finishedAt, "bulk-service", "1.0", Boolean.FALSE
+            id, null, id, finishedAt, finishedAt, finishedAt, "bulk-service", "1.0", Boolean.FALSE
           });
     }
     jdbc.batchUpdate(
-        "INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at, service_name,"
-            + " service_version, has_exception) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at, bucket,"
+            + " service_name, service_version, has_exception) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         rows);
   }
 
@@ -991,10 +1026,12 @@ class IndexControllerIntegrationTest {
     }
 
     @Bean
-    SpringLiquibase springLiquibase(DataSource dataSource) {
+    SpringLiquibase springLiquibase(
+        DataSource dataSource, @Value("${logdata.storage.base-path}") String basePath) {
       SpringLiquibase ret = new SpringLiquibase();
       ret.setDataSource(dataSource);
       ret.setChangeLog("classpath:/db/changelog/db.changelog-master.yaml");
+      ret.setChangeLogParameters(Map.of("logdataBasePath", basePath));
       return ret;
     }
 
