@@ -49,6 +49,7 @@ public class ExceptionsController {
   public String exceptionsPage(
       Model model,
       @RequestParam(name = "tf", required = false) String timeframeCode,
+      @RequestParam(name = "sort", required = false) String sort,
       @CookieValue(name = TimeZones.COOKIE_NAME, required = false) String timezoneCookie) {
     Timeframe tf = Timeframe.fromCode(timeframeCode);
     long since = calculateSince(System.currentTimeMillis(), tf, TimeZones.resolve(timezoneCookie));
@@ -83,12 +84,18 @@ public class ExceptionsController {
     affectedServices.forEach(
         r -> ret.get(r.getExceptionId()).getAffectedServices().add(r.getStr()));
 
-    model.addAttribute(
-        "items",
-        ret.values().stream()
-            .sorted(Comparator.comparing(x -> x.getRow().getLastSeenAt()))
-            .toList());
+    String currentSort = "count_asc".equals(sort) || "count_desc".equals(sort) ? sort : null;
+    Comparator<ExceptionOccurrenceReportItem> comparator =
+        Comparator.comparingLong(x -> x.getRow().getLastSeenAt());
+    if ("count_asc".equals(currentSort)) {
+      comparator = Comparator.comparingLong(ExceptionOccurrenceReportItem::getCount);
+    } else if ("count_desc".equals(currentSort)) {
+      comparator = Comparator.comparingLong(ExceptionOccurrenceReportItem::getCount).reversed();
+    }
+
+    model.addAttribute("items", ret.values().stream().sorted(comparator).toList());
     model.addAttribute("tf", tf.getCode());
+    model.addAttribute("sort", currentSort);
 
     return "exceptions";
   }

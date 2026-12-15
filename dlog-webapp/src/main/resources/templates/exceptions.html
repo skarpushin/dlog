@@ -88,18 +88,21 @@
     <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
 </div>
 <div class="sub-menu">
-    <a th:classappend="${tf}=='30m' ? ' active'" th:href="@{/exceptions(tf='30m')}">Last 30 minutes</a>
-    <a th:classappend="${tf}=='1h' ? ' active'" th:href="@{/exceptions(tf='1h')}">Last hour</a>
-    <a th:classappend="${tf}=='today' ? ' active'" th:href="@{/exceptions(tf='today')}">Today</a>
-    <a th:classappend="${tf}=='7d' ? ' active'" th:href="@{/exceptions(tf='7d')}">Last 7 days</a>
-    <a th:classappend="${tf}=='30d' ? ' active'" th:href="@{/exceptions(tf='30d')}">Last 30 days</a>
+    <a th:classappend="${tf}=='30m' ? ' active'" th:href="@{/exceptions(tf='30m', sort=${sort})}">Last 30 minutes</a>
+    <a th:classappend="${tf}=='1h' ? ' active'" th:href="@{/exceptions(tf='1h', sort=${sort})}">Last hour</a>
+    <a th:classappend="${tf}=='today' ? ' active'" th:href="@{/exceptions(tf='today', sort=${sort})}">Today</a>
+    <a th:classappend="${tf}=='7d' ? ' active'" th:href="@{/exceptions(tf='7d', sort=${sort})}">Last 7 days</a>
+    <a th:classappend="${tf}=='30d' ? ' active'" th:href="@{/exceptions(tf='30d', sort=${sort})}">Last 30 days</a>
 </div>
 
 <table>
     <tr>
         <th class="min-width">ID</th>
         <th>Message chain example</th>
-        <th class="min-width">Count</th>
+        <th class="min-width">
+            <a th:href="@{/exceptions(tf=${tf}, sort=${sort == 'count_desc' ? 'count_asc' : 'count_desc'})}"
+               style="color: inherit; text-decoration: none;">Count<span th:if="${sort == 'count_asc'}"> ↑</span><span th:if="${sort == 'count_desc'}"> ↓</span></a>
+        </th>
         <th>Users</th>
         <th>Services</th>
         <th class="min-width">Last seen at</th>
@@ -113,7 +116,8 @@
                   class="ellipsis"></span>
         </td>
         <td class="min-width" th:text="${item.count}">0</td>
-        <td th:text="${#strings.setJoin(item.affectedUsers, ', ')}"></td>
+        <td th:text="${item.affectedUsersTrimmed}"
+            th:title="${#strings.setJoin(item.affectedUsers, ', ')}"></td>
         <td th:text="${#strings.setJoin(item.affectedServices, ', ')}"></td>
         <td class="min-width"
             th:text="${T(java.time.Instant).ofEpochMilli(item.row.lastSeenAt)

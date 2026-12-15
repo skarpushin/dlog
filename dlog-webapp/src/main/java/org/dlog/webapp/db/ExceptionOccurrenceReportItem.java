@@ -2,6 +2,7 @@ package org.dlog.webapp.db;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.dlog.webapp.db.rows.ExceptionHashRow;
 
 public class ExceptionOccurrenceReportItem {
@@ -20,6 +21,11 @@ public class ExceptionOccurrenceReportItem {
 
   public Set<String> getAffectedUsers() {
     return affectedUsers;
+  }
+
+  public String getAffectedUsersTrimmed() {
+    String users = affectedUsers.stream().sorted().limit(10).collect(Collectors.joining(", "));
+    return affectedUsers.size() > 10 ? users + ", ..." : users;
   }
 
   public void setAffectedUsers(Set<String> affectedUsers) {

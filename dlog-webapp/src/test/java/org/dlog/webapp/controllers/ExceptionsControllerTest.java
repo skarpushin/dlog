@@ -1,8 +1,10 @@
 package org.dlog.webapp.controllers;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -13,7 +15,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.Collection;
 import java.util.List;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import org.dlog.webapp.db.SpanRowService;
+import org.dlog.webapp.db.dao.AffectedString;
+import org.dlog.webapp.db.dao.ExceptionCount;
 import org.dlog.webapp.db.dao.ExceptionHashRowService;
 import org.dlog.webapp.db.dao.ExceptionInstanceRowService;
 import org.dlog.webapp.db.rows.ExceptionHashRow;
@@ -138,10 +145,88 @@ class ExceptionsControllerTest {
     verifyNoInteractions(spanRowService);
   }
 
+  @Test
+  void sortsExceptionsByOccurrenceCountInBothDirections() throws Exception {
+    stubExceptionsPage(List.of(), List.of());
+
+    String ascending =
+        mockMvc
+            .perform(get("/exceptions").param("sort", "count_asc"))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    String descending =
+        mockMvc
+            .perform(get("/exceptions").param("sort", "count_desc"))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+
+    assertTrue(ascending.indexOf(">3</td>") < ascending.indexOf(">8</td>"));
+    assertTrue(descending.indexOf(">8</td>") < descending.indexOf(">3</td>"));
+    assertTrue(ascending.contains("/exceptions?tf=30m&amp;sort=count_asc"));
+    assertTrue(ascending.contains("href=\"/exceptions?tf=30m&amp;sort=count_desc\""));
+  }
+
+  @Test
+  void trimsAffectedUsersAfterTenAndKeepsTheFullListInTheTooltip() throws Exception {
+    List<AffectedString> users =
+        IntStream.rangeClosed(1, 11)
+            .mapToObj(i -> affectedString(1L, "user-%02d".formatted(i)))
+            .toList();
+    stubExceptionsPage(users, List.of());
+
+    String html =
+        mockMvc
+            .perform(get("/exceptions"))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    Matcher usersCell = Pattern.compile("<td title=\"([^\"]*)\">([^<]*)</td>").matcher(html);
+
+    assertTrue(usersCell.find());
+    assertTrue(usersCell.group(1).contains("user-11"));
+    assertEquals(
+        "user-01, user-02, user-03, user-04, user-05, user-06, user-07, user-08, user-09, user-10, ...",
+        usersCell.group(2));
+  }
+
+  private void stubExceptionsPage(List<AffectedString> users, List<AffectedString> services) {
+    ExceptionCount lowCount = exceptionCount(1L, 3L);
+    ExceptionCount highCount = exceptionCount(2L, 8L);
+    when(exceptionInstanceRowService.getExceptionCounts(anyLong()))
+        .thenReturn(List.of(lowCount, highCount));
+    when(exceptionInstanceRowService.getAffectedUsers(anyLong())).thenReturn(users);
+    when(exceptionInstanceRowService.getAffectedServices(anyLong())).thenReturn(services);
+    when(exceptionHashRowService.getByIds(any(Collection.class), any(Function.class)))
+        .thenReturn(List.of(exception(1L, 1_700_000_000_000L), exception(2L, 1_700_000_000_001L)));
+  }
+
+  private static ExceptionCount exceptionCount(long exceptionId, long count) {
+    ExceptionCount ret = new ExceptionCount();
+    ret.setExceptionId(exceptionId);
+    ret.setCount(count);
+    return ret;
+  }
+
+  private static AffectedString affectedString(long exceptionId, String value) {
+    AffectedString ret = new AffectedString();
+    ret.setExceptionId(exceptionId);
+    ret.setStr(value);
+    return ret;
+  }
+
   private static ExceptionHashRow exception() {
+    return exception(42L, 1_700_000_000_000L);
+  }
+
+  private static ExceptionHashRow exception(long id, long lastSeenAt) {
     ExceptionHashRow ret = new ExceptionHashRow();
-    ret.setId(42L);
-    ret.setLastSeenAt(1_700_000_000_000L);
+    ret.setId(id);
+    ret.setLastSeenAt(lastSeenAt);
     ret.setMessageChainExample("exception-message");
     ret.setStackTraceExample("exception-stack");
     return ret;
