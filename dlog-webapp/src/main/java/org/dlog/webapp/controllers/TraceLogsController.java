@@ -7,9 +7,11 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.UnaryOperator;
 import org.dlog.webapp.config.DLogRoles;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
+import org.dlog.webapp.logs_persister.TraceEventsEnricher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.access.annotation.Secured;
@@ -29,6 +31,11 @@ import org.summerb.security.api.Roles;
  * persisted - no deserialization/re-serialization round trip. Events are streamed in the order they
  * were persisted, so clients must not rely on ordering within the same millisecond.
  *
+ * <p>{@code GET /api/trace/{traceId}/events} streams the same events the way the trace page renders
+ * them: an exception that has own code frames gets its filtered stack trace attached, see {@link
+ * TraceEventsEnricher}. Events without exceptions come out exactly as persisted, like in the first
+ * endpoint.
+ *
  * <p>A trace that has no stored events (unknown id or empty file) yields {@code 404} with a JSON
  * error body: the storage pump cannot distinguish a missing trace from an empty one, so emptiness
  * is detected with a cheap probe pass before the response body is streamed.
@@ -42,17 +49,36 @@ public class TraceLogsController {
 
   private final LogLinesIoService logLinesIoService;
   private final SpanRowService spanRowService;
+  private final TraceEventsEnricher traceEventsEnricher;
   private final Gson gson;
 
   public TraceLogsController(
-      LogLinesIoService logLinesIoService, SpanRowService spanRowService, Gson gson) {
+      LogLinesIoService logLinesIoService,
+      SpanRowService spanRowService,
+      TraceEventsEnricher traceEventsEnricher,
+      Gson gson) {
     this.logLinesIoService = logLinesIoService;
     this.spanRowService = spanRowService;
+    this.traceEventsEnricher = traceEventsEnricher;
     this.gson = gson;
   }
 
+  /** The events exactly as stored, for clients that read the storage format. */
   @GetMapping("/api/trace/{traceId}/logs")
   public void getTraceLogs(@PathVariable("traceId") String traceId, HttpServletResponse response)
+      throws IOException {
+    streamTrace(traceId, response, UnaryOperator.identity());
+  }
+
+  /** The events for rendering, with the filtered stack trace of each exception attached. */
+  @GetMapping("/api/trace/{traceId}/events")
+  public void getTraceEvents(@PathVariable("traceId") String traceId, HttpServletResponse response)
+      throws IOException {
+    streamTrace(traceId, response, traceEventsEnricher::enrich);
+  }
+
+  private void streamTrace(
+      String traceId, HttpServletResponse response, UnaryOperator<String> lineProcessor)
       throws IOException {
     Preconditions.checkArgument(StringUtils.hasText(traceId), "Trace ID required");
 
@@ -69,7 +95,7 @@ public class TraceLogsController {
         traceId,
         bucketMillis,
         json -> {
-          out.println(json);
+          out.println(lineProcessor.apply(json));
           return true;
         });
     out.flush();

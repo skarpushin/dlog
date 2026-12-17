@@ -1,0 +1,31 @@
+databaseChangeLog:
+  - changeSet:
+      id: 011-create-own-code-packages
+      author: dlog
+      comment: >-
+        Base packages of the services' own code. When an exception stack trace contains frames
+        from these packages, only those frames are used to calculate the exception hash.
+      changes:
+        - createTable:
+            tableName: own_code_packages
+            columns:
+              - column:
+                  name: id
+                  type: bigint
+                  autoIncrement: true
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+                    primaryKeyName: pk_own_code_packages
+              - column:
+                  name: base_package
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: own_code_packages
+            indexName: ux_own_code_packages_base_package
+            unique: true
+            columns:
+              - column:
+                  name: base_package

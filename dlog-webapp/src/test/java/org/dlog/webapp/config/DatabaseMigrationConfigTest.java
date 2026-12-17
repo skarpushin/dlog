@@ -45,7 +45,10 @@ class DatabaseMigrationConfigTest {
             "008-add-exception-roots-index-postgresql",
             "008-add-exception-roots-index-mariadb",
             "009-add-exception-roots-user-indexes-postgresql",
-            "009-add-exception-roots-user-indexes-mariadb");
+            "009-add-exception-roots-user-indexes-mariadb",
+            "010-add-filtered-stack-trace-example",
+            "011-create-own-code-packages",
+            "012-drop-snooze-alerts");
     assertEquals(expectedIds, changeLog.getChangeSets().stream().map(ChangeSet::getId).toList());
   }
 

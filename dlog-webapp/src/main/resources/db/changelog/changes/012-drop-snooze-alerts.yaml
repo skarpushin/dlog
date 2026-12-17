@@ -1,0 +1,10 @@
+databaseChangeLog:
+  - changeSet:
+      id: 012-drop-snooze-alerts
+      author: dlog
+      comment: >-
+        The exception alerts snoozing feature was never implemented, so its unused flag is removed.
+      changes:
+        - dropColumn:
+            tableName: exception_hashes
+            columnName: snooze_alerts

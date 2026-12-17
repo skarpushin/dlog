@@ -27,3 +27,12 @@ databaseChangeLog:
   - include:
       file: changes/009-add-exception-user-indexes.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changes/010-add-filtered-stack-trace-example.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/011-create-own-code-packages.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/012-drop-snooze-alerts.yaml
+      relativeToChangelogFile: true

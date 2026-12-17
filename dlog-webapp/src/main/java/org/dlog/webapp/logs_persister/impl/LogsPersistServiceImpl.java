@@ -23,6 +23,7 @@ import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.LogsPersistService;
+import org.dlog.webapp.logs_persister.OwnCodePackages;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
 import org.dlog.webapp.utils.IdleTrigger;
 import org.dlog.webapp.utils.KeyedDebouncingCaller;
@@ -62,6 +63,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
   private final ExceptionInstanceRowService exceptionInstanceRowService;
   private final LogEventsRateCounter logEventsRateCounter;
   private final ExceptionHashCalculator exceptionHashCalculator;
+  private final OwnCodePackages ownCodePackages;
   private final Shard[] shards;
 
   /**
@@ -107,6 +109,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
         exceptionInstanceRowService,
         logEventsRateCounter,
         new ExceptionHashCalculatorImpl(),
+        OwnCodePackages.none(),
         shards);
   }
 
@@ -119,6 +122,28 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       LogEventsRateCounter logEventsRateCounter,
       ExceptionHashCalculator exceptionHashCalculator,
       int shards) {
+    this(
+        spanRowService,
+        logLinesIoService,
+        spanRowDao,
+        exceptionHashRowService,
+        exceptionInstanceRowService,
+        logEventsRateCounter,
+        exceptionHashCalculator,
+        OwnCodePackages.none(),
+        shards);
+  }
+
+  public LogsPersistServiceImpl(
+      SpanRowService spanRowService,
+      LogLinesIoService logLinesIoService,
+      SpanRowDao spanRowDao,
+      ExceptionHashRowService exceptionHashRowService,
+      ExceptionInstanceRowService exceptionInstanceRowService,
+      LogEventsRateCounter logEventsRateCounter,
+      ExceptionHashCalculator exceptionHashCalculator,
+      OwnCodePackages ownCodePackages,
+      int shards) {
     Preconditions.checkArgument(shards >= 1, "shards must be >= 1");
     this.spanRowService = spanRowService;
     this.logLinesIoService = logLinesIoService;
@@ -127,6 +152,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     this.exceptionInstanceRowService = exceptionInstanceRowService;
     this.logEventsRateCounter = logEventsRateCounter;
     this.exceptionHashCalculator = exceptionHashCalculator;
+    this.ownCodePackages = ownCodePackages;
 
     this.shards = new Shard[shards];
     for (int i = 0; i < shards; i++) {
@@ -453,28 +479,25 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       }
 
       try {
+        ExceptionHashCalculator.Result analysis =
+            exceptionHashCalculator.calculate(exceptionsChain, ownCodePackages.get());
+        List<List<StackTraceRow>> ownCodeFrames = analysis.ownCodeFrames();
+        // Only exceptions with own code frames in the stack trace get a filtered example, the hash
+        // of the rest is calculated the fallback way
+        boolean ownCodeMode = ownCodeFrames.stream().anyMatch(frames -> !frames.isEmpty());
+
         // Examples use the raw, as-seen names so they stay human-readable
         StringBuilder stackTraceExample = new StringBuilder();
+        StringBuilder filteredStackTraceExample = new StringBuilder();
         StringBuilder messageChainExample = new StringBuilder();
 
+        int exceptionIndex = 0;
         for (ExceptionDescription ex : exceptionsChain) {
           if (ex == null) {
             continue;
           }
-          String exClass = ex.getExceptionClass();
-          String exMsg = ex.getMessage();
 
-          // For examples (with messages)
-          if (exClass != null || exMsg != null) {
-            if (!stackTraceExample.isEmpty()) {
-              stackTraceExample.append('\n');
-            }
-            stackTraceExample
-                .append(exClass == null ? "<null>" : exClass)
-                .append(": ")
-                .append(exMsg == null ? "" : exMsg)
-                .append('\n');
-          }
+          appendExampleHeader(stackTraceExample, ex);
           if (ex.getStackTrace() != null) {
             for (StackTraceRow row : ex.getStackTrace()) {
               if (row != null) {
@@ -483,25 +506,55 @@ public class LogsPersistServiceImpl implements LogsPersistService {
             }
           }
 
+          if (ownCodeMode) {
+            appendExampleHeader(filteredStackTraceExample, ex);
+            for (StackTraceRow row : ownCodeFrames.get(exceptionIndex)) {
+              filteredStackTraceExample.append("    ").append(row).append('\n');
+            }
+          }
+          exceptionIndex++;
+
           if (!messageChainExample.isEmpty()) {
             messageChainExample.append(" -> ");
           }
           messageChainExample
               .append(lastName(ex))
               .append(" \"")
-              .append(exMsg == null ? "(null)" : exMsg)
+              .append(ex.getMessage() == null ? "(null)" : ex.getMessage())
               .append("\"");
         }
 
         ExceptionHashRow ret = new ExceptionHashRow();
-        ret.setExceptionHash(exceptionHashCalculator.calculateExceptionHash(exceptionsChain));
+        ret.setExceptionHash(analysis.exceptionHash());
         ret.setStackTraceExample(stackTraceExample.toString());
+        ret.setFilteredStackTraceExample(ownCodeMode ? filteredStackTraceExample.toString() : null);
         ret.setMessageChainExample(messageChainExample.toString());
         ret.setLastSeenAt(event.getTimeStamp());
         return ret;
       } catch (Exception e) {
         throw new RuntimeException("Failed to build ExceptionHashRow", e);
       }
+    }
+
+    /**
+     * Adds the exception's {@code "class: message"} header line to a stack trace example, after a
+     * blank line if the example already has content. An exception with neither class nor message
+     * has no header.
+     */
+    private static void appendExampleHeader(StringBuilder example, ExceptionDescription ex) {
+      String exClass = ex.getExceptionClass();
+      String exMsg = ex.getMessage();
+      if (exClass == null && exMsg == null) {
+        return;
+      }
+      if (!example.isEmpty()) {
+        example.append('\n');
+      }
+      example
+          .append(exClass == null ? "<null>" : exClass)
+          .append(": ")
+          .append(exMsg == null ? "" : exMsg)
+          .append('\n');
     }
 
     private static String lastName(ExceptionDescription ex) {

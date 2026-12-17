@@ -1,0 +1,60 @@
+<!DOCTYPE HTML>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <title>Own Code Packages</title>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 0; padding: 0; background-color: #F2F2F2; }
+        .menu { background: #4A4E69; color: #E0E5DF; padding: 8px; display: flex; justify-content: space-between; align-items: center; }
+        .menu a { color: #E0E5DF; margin-right: 12px; text-decoration: none; }
+        .menu a.active { font-weight: bold; text-decoration: underline; }
+        .sub-menu { background: #22223B; color: #F2E9E4; padding: 6px 8px; overflow: hidden; }
+        .sub-menu a { color: #F2E9E4; margin-right: 12px; text-decoration: none; }
+        .sub-menu a.active { font-weight: bold; }
+        .sub-menu a.right { float: right; margin-right: 0; }
+        .block { background: #ffffff; margin: 6px; padding: 8px; border-radius: 4px; max-width: 760px; }
+        .block p { margin: 6px 0; }
+        .block textarea {
+            width: 100%; box-sizing: border-box; font-family: Consolas, monospace; font-size: 0.95em;
+        }
+        .block button {
+            margin-top: 8px; padding: 5px 15px; border: none; border-radius: 4px;
+            color: #F2E9E4; background-color: #22223B; cursor: pointer;
+        }
+        .block button:hover { color: #fff; }
+        .status-saved { color: #2d6a4f; }
+        .status-error { color: #9b2226; }
+    </style>
+</head>
+<body>
+<div class="menu">
+    <div>
+        <a th:href="@{/}">Traces</a>
+        <a th:href="@{/exceptions}" class="active">Exceptions</a>
+        <a th:href="@{/metrics}">Metrics</a>
+    </div>
+    <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
+</div>
+<div class="sub-menu">
+    <a th:href="@{/exceptions}">Exceptions</a>
+    <a th:href="@{/own-code-packages}" class="active right">Own code packages</a>
+</div>
+
+<div class="block">
+    <h3>Own code packages</h3>
+    <p>Base packages of your services' own code, one per line.</p>
+    <p>
+        When an exception stack trace contains frames from these packages, only those frames are used
+        to calculate the exception hash and are shown as the exception's filtered stack trace.
+        Exceptions without such frames are hashed using the whole stack trace.
+    </p>
+    <p class="status-saved" th:if="${saved}">Saved.</p>
+    <p class="status-error" th:if="${error}" th:text="${error}">error</p>
+    <form method="post" th:action="@{/own-code-packages}">
+        <textarea name="packages" rows="10" spellcheck="false" th:text="${packagesText}">com.example.</textarea>
+        <br>
+        <button type="submit">Save</button>
+    </form>
+</div>
+</body>
+</html>

@@ -1,19 +1,24 @@
 package org.dlog.webapp.config;
 
+import com.google.gson.Gson;
 import java.time.Duration;
 import javax.sql.DataSource;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.dao.ExceptionHashRowService;
 import org.dlog.webapp.db.dao.ExceptionInstanceRowService;
+import org.dlog.webapp.db.dao.OwnCodePackageRowService;
 import org.dlog.webapp.db.dao.SpanRowDao;
 import org.dlog.webapp.db.dao.SpanRowDaoImpl;
 import org.dlog.webapp.db.dao.SpanRowParameterSourceBuilder;
 import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.LogsPersistService;
+import org.dlog.webapp.logs_persister.OwnCodePackages;
+import org.dlog.webapp.logs_persister.TraceEventsEnricher;
 import org.dlog.webapp.logs_persister.impl.ExceptionHashCalculatorImpl;
 import org.dlog.webapp.logs_persister.impl.LogLinesIoServiceFileBasedImpl;
 import org.dlog.webapp.logs_persister.impl.LogsPersistServiceImpl;
+import org.dlog.webapp.logs_persister.impl.TraceEventsEnricherImpl;
 import org.dlog.webapp.metrics.IndexDbSizeProvider;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
 import org.dlog.webapp.metrics.MetricsService;
@@ -89,6 +94,24 @@ public class ServicesConfig {
   }
 
   @Bean
+  OwnCodePackageRowService ownCodePackageRowService() {
+    return easyCrudScaffold.fromService(
+        OwnCodePackageRowService.class, OwnCodePackageRowService.TERM, "own_code_packages");
+  }
+
+  @Bean
+  OwnCodePackages ownCodePackages(OwnCodePackageRowService ownCodePackageRowService) {
+    return new OwnCodePackages(
+        ownCodePackageRowService, System::currentTimeMillis, OwnCodePackages.REFRESH_INTERVAL);
+  }
+
+  @Bean
+  TraceEventsEnricher traceEventsEnricher(
+      ExceptionHashCalculator exceptionHashCalculator, OwnCodePackages ownCodePackages, Gson gson) {
+    return new TraceEventsEnricherImpl(exceptionHashCalculator, ownCodePackages, gson);
+  }
+
+  @Bean
   LogsPersistService logsPersistService(
       SpanRowService spanRowService,
       LogLinesIoService logLinesIoService,
@@ -97,6 +120,7 @@ public class ServicesConfig {
       ExceptionInstanceRowService exceptionInstanceRowService,
       LogEventsRateCounter logEventsRateCounter,
       ExceptionHashCalculator exceptionHashCalculator,
+      OwnCodePackages ownCodePackages,
       @Value("${logs-persist.shards:4}") int persistShards) {
     return new LogsPersistServiceImpl(
         spanRowService,
@@ -106,6 +130,7 @@ public class ServicesConfig {
         exceptionInstanceRowService,
         logEventsRateCounter,
         exceptionHashCalculator,
+        ownCodePackages,
         persistShards);
   }
 

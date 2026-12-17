@@ -18,6 +18,7 @@ import org.dlog.webapp.controllers.ActionsController;
 import org.dlog.webapp.controllers.ExceptionsController;
 import org.dlog.webapp.controllers.IndexController;
 import org.dlog.webapp.controllers.MetricsController;
+import org.dlog.webapp.controllers.OwnCodePackagesController;
 import org.dlog.webapp.controllers.TraceLogsController;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -128,6 +129,7 @@ class SecurityConfigTest {
             ExceptionsController.class,
             IndexController.class,
             MetricsController.class,
+            OwnCodePackagesController.class,
             TraceLogsController.class)) {
       Secured secured = controller.getAnnotation(Secured.class);
       assertNotNull(secured, controller.getSimpleName() + " has no @Secured annotation");

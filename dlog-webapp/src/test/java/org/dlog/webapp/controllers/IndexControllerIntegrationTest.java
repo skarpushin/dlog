@@ -35,11 +35,15 @@ import org.dlog.webapp.config.EasyCrudConfigPostgres;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.dao.ExceptionHashRowService;
 import org.dlog.webapp.db.dao.ExceptionInstanceRowService;
+import org.dlog.webapp.db.dao.OwnCodePackageRowService;
 import org.dlog.webapp.db.dao.SpanRowDao;
 import org.dlog.webapp.db.dao.SpanRowDaoImpl;
 import org.dlog.webapp.db.dao.SpanRowParameterSourceBuilder;
+import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.LogsPersistService;
+import org.dlog.webapp.logs_persister.OwnCodePackages;
+import org.dlog.webapp.logs_persister.impl.ExceptionHashCalculatorImpl;
 import org.dlog.webapp.logs_persister.impl.LogLinesIoServiceFileBasedImpl;
 import org.dlog.webapp.logs_persister.impl.LogsPersistServiceImpl;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
@@ -1073,13 +1077,33 @@ class IndexControllerIntegrationTest {
     }
 
     @Bean
+    ExceptionHashCalculator exceptionHashCalculator() {
+      return new ExceptionHashCalculatorImpl();
+    }
+
+    @Bean
+    OwnCodePackageRowService ownCodePackageRowService(EasyCrudScaffold scaffold) {
+      // Same wiring as the production ServicesConfig.ownCodePackageRowService
+      return scaffold.fromService(
+          OwnCodePackageRowService.class, OwnCodePackageRowService.TERM, "own_code_packages");
+    }
+
+    @Bean
+    OwnCodePackages ownCodePackages(OwnCodePackageRowService ownCodePackageRowService) {
+      return new OwnCodePackages(
+          ownCodePackageRowService, System::currentTimeMillis, OwnCodePackages.REFRESH_INTERVAL);
+    }
+
+    @Bean
     LogsPersistService logsPersistService(
         SpanRowService spanRowService,
         LogLinesIoService logLinesIoService,
         SpanRowDao spanRowDao,
         ExceptionHashRowService exceptionHashRowService,
         ExceptionInstanceRowService exceptionInstanceRowService,
-        LogEventsRateCounter logEventsRateCounter) {
+        LogEventsRateCounter logEventsRateCounter,
+        ExceptionHashCalculator exceptionHashCalculator,
+        OwnCodePackages ownCodePackages) {
       return new LogsPersistServiceImpl(
           spanRowService,
           logLinesIoService,
@@ -1087,6 +1111,8 @@ class IndexControllerIntegrationTest {
           exceptionHashRowService,
           exceptionInstanceRowService,
           logEventsRateCounter,
+          exceptionHashCalculator,
+          ownCodePackages,
           2);
     }
 

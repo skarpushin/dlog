@@ -121,10 +121,123 @@ class ExceptionsControllerTest {
     assertTrue(html.contains("Node IP"));
     assertTrue(html.contains("Service Version"));
     assertFalse(html.contains("No exception instances found within the selected timeframe."));
-    assertFalse(html.contains("Snooze alerts"));
     assertFalse(html.contains(">Exc</th>"));
     assertTrue(html.indexOf("Occurrences") < html.indexOf("Stack trace example"));
     verify(spanRowService).getByIds(any(Collection.class), any(Function.class));
+  }
+
+  @Test
+  void showsTheFilteredStackTraceAndTheFullOneBehindAToggleWhenTheFilteredOneExists()
+      throws Exception {
+    ExceptionHashRow exception = exception();
+    exception.setFilteredStackTraceExample("own-code-stack");
+    when(exceptionHashRowService.findById(42L)).thenReturn(exception);
+    when(query.find(any(PagerParams.class), any()))
+        .thenReturn(new PaginatedList<>(new Top(100), List.of(), 0));
+
+    String html = getExceptionPageHtml();
+
+    assertFalse(tag(html, "filtered-stack-trace").contains("hidden"), "filtered must be visible");
+    assertTrue(tag(html, "full-stack-trace").contains("hidden"), "full must be hidden");
+    assertTrue(html.contains(">own-code-stack</div>"));
+    assertTrue(html.contains(">exception-stack</div>"));
+
+    // the toggle sits right after the title; its filter icon is "applied" (filled) and it is
+    // pressed while the filtered trace is shown, and its label names the state shown
+    assertTrue(
+        Pattern.compile("<h3>Stack trace example</h3>\\s*<button[^>]*id=\"stack-trace-toggle\"")
+            .matcher(html)
+            .find(),
+        html);
+    String toggle = toggleButton(html);
+    assertTrue(toggle.contains("class=\"stack-toggle is-filtered\""), toggle);
+    assertTrue(toggle.contains("aria-pressed=\"true\""), toggle);
+    assertTrue(toggle.contains("<path class=\"funnel\""), toggle);
+    assertTrue(
+        toggle.contains("<span class=\"stack-toggle-label\">Showing filtered results</span>"),
+        toggle);
+    assertTrue(toggle.contains("Click to show the full stack trace"), toggle);
+    assertTrue(html.contains("'Showing filtered results' : 'Showing raw results'"), html);
+  }
+
+  /**
+   * Exceptions registered before own code packages existed have no filtered stack trace, and one
+   * that consists of own code frames only does not need a toggle: there is nothing to filter out.
+   */
+  @Test
+  void showsTheFullStackTraceWithoutAToggleWhenThereIsNoFilteredOne() throws Exception {
+    when(exceptionHashRowService.findById(42L)).thenReturn(exception());
+    when(query.find(any(PagerParams.class), any()))
+        .thenReturn(new PaginatedList<>(new Top(100), List.of(), 0));
+
+    String html = getExceptionPageHtml();
+
+    assertTrue(tag(html, "filtered-stack-trace").contains("hidden"), "filtered must be hidden");
+    assertFalse(tag(html, "full-stack-trace").contains("hidden"), "full must be visible");
+    assertFalse(html.contains("class=\"stack-toggle"), html);
+    assertTrue(html.contains(">exception-stack</div>"));
+  }
+
+  /** The filtered trace equal to the full one: no toggle, the text is shown once. */
+  @Test
+  void showsNoToggleWhenTheFilteredStackTraceEqualsTheFullOne() throws Exception {
+    ExceptionHashRow exception = exception();
+    exception.setFilteredStackTraceExample(exception.getStackTraceExample());
+    when(exceptionHashRowService.findById(42L)).thenReturn(exception);
+    when(query.find(any(PagerParams.class), any()))
+        .thenReturn(new PaginatedList<>(new Top(100), List.of(), 0));
+
+    String html = getExceptionPageHtml();
+
+    assertFalse(html.contains("class=\"stack-toggle"), html);
+    assertFalse(tag(html, "filtered-stack-trace").contains("hidden"), "filtered must be visible");
+    assertTrue(tag(html, "full-stack-trace").contains("hidden"), "full must be hidden");
+    assertTrue(html.contains("<h3>Stack trace example</h3>"), html);
+  }
+
+  @Test
+  void exceptionsPageLinksToOwnCodePackages() throws Exception {
+    stubExceptionsPage(List.of(), List.of());
+
+    String html =
+        mockMvc
+            .perform(get("/exceptions"))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+
+    assertTrue(html.contains("href=\"/own-code-packages\" class=\"right\""), html);
+    assertTrue(html.contains(">Own code packages</a>"), html);
+  }
+
+  private String getExceptionPageHtml() throws Exception {
+    return mockMvc
+        .perform(get("/exception/42"))
+        .andExpect(status().isOk())
+        .andReturn()
+        .getResponse()
+        .getContentAsString();
+  }
+
+  /**
+   * @return the opening tag of the stack trace {@code <div>} with the given id
+   */
+  private static String tag(String html, String id) {
+    Matcher tag = Pattern.compile("<div class=\"mono\" id=\"" + id + "\"[^>]*>").matcher(html);
+    assertTrue(tag.find(), "no <div> with id " + id);
+    return tag.group();
+  }
+
+  /**
+   * @return the whole stack trace toggle {@code <button>} element
+   */
+  private static String toggleButton(String html) {
+    Matcher button =
+        Pattern.compile("<button[^>]*id=\"stack-trace-toggle\"[^>]*>.*?</button>", Pattern.DOTALL)
+            .matcher(html);
+    assertTrue(button.find(), "no stack trace toggle button");
+    return button.group();
   }
 
   @Test

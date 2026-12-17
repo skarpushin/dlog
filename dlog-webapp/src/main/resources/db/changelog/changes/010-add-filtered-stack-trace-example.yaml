@@ -1,0 +1,14 @@
+databaseChangeLog:
+  - changeSet:
+      id: 010-add-filtered-stack-trace-example
+      author: dlog
+      comment: >-
+        Stack trace example limited to the frames of the configured own code packages. Not
+        backfilled: exceptions registered before this change keep the field empty.
+      changes:
+        - addColumn:
+            tableName: exception_hashes
+            columns:
+              - column:
+                  name: filtered_stack_trace_example
+                  type: clob

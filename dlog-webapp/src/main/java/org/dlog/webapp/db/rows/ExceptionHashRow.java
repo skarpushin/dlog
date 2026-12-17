@@ -16,6 +16,13 @@ public class ExceptionHashRow implements HasAutoincrementId {
   private String stackTraceExample;
 
   /**
+   * The same stack trace example reduced to the frames of the own code packages, with messages.
+   * Empty for exceptions registered before own code packages were introduced and for exceptions
+   * whose stack trace has no own code frames.
+   */
+  private String filteredStackTraceExample;
+
+  /**
    * An example of the whole message chain for such hash (all messages from all exceptions in a
    * chain)
    */
@@ -24,18 +31,20 @@ public class ExceptionHashRow implements HasAutoincrementId {
   /** A timestamp in UTC millis as to when this exception was last seen */
   private long lastSeenAt;
 
-  /**
-   * Admin can set a flag to ignore such an exception in case it is not something that represents
-   * and error that needed to be fixed
-   */
-  private boolean snoozeAlerts;
-
   public String getStackTraceExample() {
     return stackTraceExample;
   }
 
   public void setStackTraceExample(String stackTraceExample) {
     this.stackTraceExample = stackTraceExample;
+  }
+
+  public String getFilteredStackTraceExample() {
+    return filteredStackTraceExample;
+  }
+
+  public void setFilteredStackTraceExample(String filteredStackTraceExample) {
+    this.filteredStackTraceExample = filteredStackTraceExample;
   }
 
   public long getLastSeenAt() {
@@ -52,14 +61,6 @@ public class ExceptionHashRow implements HasAutoincrementId {
 
   public void setMessageChainExample(String messageChainExample) {
     this.messageChainExample = messageChainExample;
-  }
-
-  public boolean isSnoozeAlerts() {
-    return snoozeAlerts;
-  }
-
-  public void setSnoozeAlerts(boolean snoozeAlerts) {
-    this.snoozeAlerts = snoozeAlerts;
   }
 
   public String getExceptionHash() {

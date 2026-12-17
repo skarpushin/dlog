@@ -321,6 +321,29 @@
             height: 14px;
         }
 
+        /* toggles between the own code frames and the full stack trace, right after the exception
+           title; the filter icon is filled while the filter is applied. Its negative vertical
+           margins keep the line of the title as high as it is without the toggle */
+        .stack-toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            margin: -6px 0 -6px 8px;
+            padding: 2px 10px;
+            border: 1px solid #4A4E69;
+            border-radius: 4px;
+            background: transparent;
+            color: #4A4E69;
+            font-size: 0.85em;
+            vertical-align: baseline;
+            cursor: pointer;
+        }
+
+        .stack-toggle:hover { background-color: #4A4E69; color: #fff; }
+        .stack-toggle svg { width: 14px; height: 14px; display: block; }
+        .stack-toggle .funnel { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+        .stack-toggle.is-filtered .funnel { fill: currentColor; }
+
         /* exception stack is styled like the regular message: same color, size and wrapping */
         .exception-stack {
             margin: 3px 0 0;
@@ -559,6 +582,29 @@
             + '<line x1="10" y1="14" x2="21" y2="3"/>'
             + '</svg>';
 
+        // the filter of own code frames: its icon is filled while the filter is applied
+        const FILTER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true">'
+            + '<path class="funnel" d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg>';
+
+        // stack traces switched to the full view by the user, by "event index : exception index";
+        // the choice survives re-rendering of the events
+        const fullStackTraces = new Set();
+
+        /**
+         * filtered = true: only own code frames are shown and the filter icon is filled; the label
+         * names the state shown, the tooltip what a click does
+         */
+        function stackToggleButton(key, filtered) {
+            return '<button type="button" class="stack-toggle' + (filtered ? ' is-filtered' : '')
+                + '" data-stack-key="' + key + '" aria-pressed="' + (filtered ? 'true' : 'false') + '" title="'
+                + (filtered
+                    ? 'Showing own code frames only. Click to show the full stack trace'
+                    : 'Showing the full stack trace. Click to show own code frames only')
+                + '">' + FILTER_ICON + '<span class="stack-toggle-label">'
+                + (filtered ? 'Showing filtered results' : 'Showing raw results')
+                + '</span></button>';
+        }
+
         function fetchJson(url) {
             return fetch(url).then(function (response) {
                 if (!response.ok) {
@@ -587,8 +633,10 @@
         }
 
         function loadEvents() {
-            const logsUrl = '/api/trace/' + encodeURIComponent(traceId) + '/logs';
-            return fetch(logsUrl).then(function (response) {
+            // the events endpoint serves the stored events with the filtered stack trace of each
+            // exception attached by the server; the page only renders them
+            const eventsUrl = '/api/trace/' + encodeURIComponent(traceId) + '/events';
+            return fetch(eventsUrl).then(function (response) {
                 if (response.status === 404) {
                     throw new NoEventsError();
                 }
@@ -834,7 +882,7 @@
             spansPanel.style.display = 'block';
         }
 
-        function eventHtml(event) {
+        function eventHtml(event, eventIndex) {
             const spanId = event.spanId || '(no span)';
             let header = '';
             if (fields.timestamp) {
@@ -867,18 +915,31 @@
                         + OPEN_ICON + '</a>'
                     : '';
                 exceptions = '<div class="event-exceptions">'
-                    + event.exceptionsChain.map(function (exception) {
+                    + event.exceptionsChain.map(function (exception, exceptionIndex) {
+                        // the server attaches the own code frames of an exception, see
+                        // TraceEventsEnricher; the toggle is offered only for such an exception
+                        const frames = exception.stackTrace || [];
+                        const ownFrames = exception.filteredStackTrace || [];
+                        const filterable = ownFrames.length > 0;
+                        const key = eventIndex + ':' + exceptionIndex;
+                        const filtered = filterable && !fullStackTraces.has(key);
                         let stack = '';
-                        (exception.stackTrace || []).forEach(function (row) {
-                            stack += escapeHtml(stackRowText(row)) + '\n';
-                        });
+                        if (filterable) {
+                            stack = '<pre class="exception-stack exception-stack-filtered"'
+                                + (filtered ? '' : ' hidden') + '>' + stackText(ownFrames) + '</pre>'
+                                + '<pre class="exception-stack exception-stack-full"'
+                                + (filtered ? ' hidden' : '') + '>' + stackText(frames) + '</pre>';
+                        } else if (frames.length > 0) {
+                            stack = '<pre class="exception-stack">' + stackText(frames) + '</pre>';
+                        }
                         return '<div class="exception">'
                             + '<div class="exception-title">'
                             + escapeHtml(exception.exceptionClass) + ': '
                             + escapeHtml(exception.message)
                             + detailsLink
+                            + (filterable ? stackToggleButton(key, filtered) : '')
                             + '</div>'
-                            + (stack ? '<pre class="exception-stack">' + stack + '</pre>' : '')
+                            + stack
                             + '</div>';
                     }).join('')
                     + '</div>';
@@ -893,14 +954,21 @@
                 + '</div>';
         }
 
+        /** one frame per line, the last one terminated by a line break, as the trace was stored */
+        function stackText(rows) {
+            return rows.map(function (row) {
+                return escapeHtml(stackRowText(row));
+            }).join('\n') + '\n';
+        }
+
         function renderEvents() {
             let shown = 0;
             let html = '';
-            events.forEach(function (event) {
+            events.forEach(function (event, eventIndex) {
                 if (!selected.has(event.spanId || '(no span)')) {
                     return;
                 }
-                html += eventHtml(event);
+                html += eventHtml(event, eventIndex);
                 shown++;
             });
             if (shown === 0 && events.length > 0) {
@@ -1048,8 +1116,8 @@
             syncHighlight();
         });
         eventsEl.addEventListener('click', function (e) {
-            // links inside events (exception details) keep their own behavior
-            if (e.target.closest('a')) {
+            // links and the stack trace toggle inside events keep their own behavior
+            if (e.target.closest('a, .stack-toggle')) {
                 return;
             }
             // clicking to select text must not toggle the highlight
@@ -1063,6 +1131,25 @@
             }
             const spanId = eventEl.getAttribute('data-span');
             toggleHighlight(spanId, spanId);
+        });
+
+        // toggles one stack trace between the own code frames and the full one, in place
+        eventsEl.addEventListener('click', function (e) {
+            const toggle = e.target.closest('.stack-toggle');
+            if (!toggle) {
+                return;
+            }
+            const key = toggle.getAttribute('data-stack-key');
+            if (fullStackTraces.has(key)) {
+                fullStackTraces.delete(key);
+            } else {
+                fullStackTraces.add(key);
+            }
+            const filtered = !fullStackTraces.has(key);
+            const exceptionBlock = toggle.closest('.exception');
+            exceptionBlock.querySelector('.exception-stack-filtered').hidden = !filtered;
+            exceptionBlock.querySelector('.exception-stack-full').hidden = filtered;
+            toggle.outerHTML = stackToggleButton(key, filtered);
         });
 
         function rawViewHref() {

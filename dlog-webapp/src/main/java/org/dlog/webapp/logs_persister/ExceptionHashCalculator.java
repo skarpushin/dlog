@@ -1,6 +1,8 @@
 package org.dlog.webapp.logs_persister;
 
+import java.util.List;
 import org.dlog.shared.dto.ExceptionDescription;
+import org.dlog.shared.dto.StackTraceRow;
 
 /**
  * Computes the stable hash used to register exceptions.
@@ -9,15 +11,54 @@ import org.dlog.shared.dto.ExceptionDescription;
  * excluded. Dynamic, run-specific fragments of generated class names (reflection accessor counters,
  * proxy counters, lambda and hidden class ids, bytecode library enhancer suffixes) are normalized
  * away, so logically identical exceptions produce the same hash in every JVM run.
+ *
+ * <p>There are two ways the rows are taken into account, in the spirit of a debugger hiding library
+ * frames:
+ *
+ * <ul>
+ *   <li>Own code mode - the stack trace contains frames of the configured own code base packages.
+ *       Only those frames are hashed, each with its line number, so another line anywhere in the
+ *       own code is another exception while anything happening inside dependencies does not matter.
+ *   <li>Fallback - there are no own code frames at all. All frames are hashed by class and method
+ *       only, without source locations: those change on every recompile while the frame still
+ *       denotes the same code.
+ * </ul>
+ *
+ * <p>This is the only place that decides which frames are own code: the filtered stack trace served
+ * to the UI comes from {@link #findOwnCodeFrames} too, so the UI needs no logic of its own.
  */
 public interface ExceptionHashCalculator {
 
+  /** The hash of an exceptions chain together with the own code frames found in it. */
+  record Result(String exceptionHash, List<List<StackTraceRow>> ownCodeFrames) {}
+
   /**
-   * Calculates the hash of the given exceptions chain.
+   * Calculates the hash of the given exceptions chain the fallback way, see the class comment.
    *
    * @param exceptionsChain exceptions chain, may be {@code null} or empty - the hash of the empty
    *     source is returned; callers decide whether an event without exceptions is persisted at all
    * @return lowercase SHA-256 hex of the normalized exceptions chain
    */
   String calculateExceptionHash(ExceptionDescription[] exceptionsChain);
+
+  /**
+   * Calculates the hash of the given exceptions chain.
+   *
+   * @param ownCodePackages base packages of the own code, as returned by {@link
+   *     OwnCodePackages#get()}; empty or {@code null} means the fallback way
+   * @return the hash and, for every non-null exception of the chain in order, the frames that
+   *     belong to the own code packages - empty lists where an exception has none
+   */
+  Result calculate(ExceptionDescription[] exceptionsChain, List<String> ownCodePackages);
+
+  /**
+   * Finds the own code frames of an exception: those of its stack trace that belong to the own code
+   * packages, for the filtered stack trace the UI shows, see {@link TraceEventsEnricher}.
+   *
+   * @param exception the exception; {@code null} or without a stack trace means no own code frames
+   * @param ownCodePackages base packages of the own code, see {@link #calculate}
+   * @return the frames in stack trace order; empty when the exception has none
+   */
+  List<StackTraceRow> findOwnCodeFrames(
+      ExceptionDescription exception, List<String> ownCodePackages);
 }

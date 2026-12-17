@@ -17,6 +17,20 @@
         .min-width { width: 1%; white-space: nowrap; }
         .block { background: #ffffff; margin: 6px; padding: 8px; border-radius: 4px; }
         .mono { font-family: Consolas, monospace; white-space: pre-wrap; }
+        /* the heading with its toggle right next to it */
+        .section-header { display: flex; align-items: center; gap: 8px; margin: 1em 0; }
+        .section-header h3 { margin: 0; }
+        /* toggles between the own code frames and the full stack trace; the filter icon is filled
+           while the filter is applied */
+        .stack-toggle {
+            display: inline-flex; align-items: center; gap: 5px;
+            padding: 3px 10px; border: 1px solid #4A4E69; border-radius: 4px;
+            background: transparent; color: #4A4E69; font-size: 0.85em; cursor: pointer;
+        }
+        .stack-toggle:hover { background-color: #4A4E69; color: #fff; }
+        .stack-toggle svg { width: 14px; height: 14px; display: block; }
+        .stack-toggle .funnel { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+        .stack-toggle.is-filtered .funnel { fill: currentColor; }
         .no-instances-hint { padding: 6px 3px; color: #22223B; }
         .raw-link { display: inline-flex; vertical-align: middle; margin-right: 4px; color: #4A4E69; line-height: 0; }
         .raw-link:hover { filter: brightness(0.6); }
@@ -161,9 +175,55 @@
 </th:block>
 
 <div class="block" th:if="${row}">
-    <h3>Stack trace example</h3>
-    <div class="mono" th:text="${row.stackTraceExample}">stack</div>
+    <!-- the filtered trace (own code frames only) is shown when it differs from the full one,
+         the full one on demand -->
+    <div class="section-header"
+         th:with="filterable=${!#strings.isEmpty(row.filteredStackTraceExample)
+                        && !#strings.equals(row.filteredStackTraceExample, row.stackTraceExample)}">
+        <h3>Stack trace example</h3>
+        <button type="button" class="stack-toggle is-filtered" id="stack-trace-toggle" th:if="${filterable}"
+                title="Showing own code frames only. Click to show the full stack trace" aria-pressed="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="funnel" d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg>
+            <span class="stack-toggle-label">Showing filtered results</span>
+        </button>
+    </div>
+    <div class="mono" id="filtered-stack-trace"
+         th:hidden="${#strings.isEmpty(row.filteredStackTraceExample)}"
+         th:text="${row.filteredStackTraceExample}">filtered stack</div>
+    <div class="mono" id="full-stack-trace"
+         th:hidden="${!#strings.isEmpty(row.filteredStackTraceExample)}"
+         th:text="${row.stackTraceExample}">stack</div>
 </div>
+
+<script>
+    (function () {
+        const toggle = document.getElementById('stack-trace-toggle');
+        if (!toggle) {
+            return;
+        }
+        const filteredTrace = document.getElementById('filtered-stack-trace');
+        const fullTrace = document.getElementById('full-stack-trace');
+
+        // filtered = true: only own code frames are shown and the filter icon is filled; the label
+        // names the state shown, the tooltip what a click does
+        function showFilteredTrace(filtered) {
+            filteredTrace.hidden = !filtered;
+            fullTrace.hidden = filtered;
+            toggle.classList.toggle('is-filtered', filtered);
+            toggle.setAttribute('aria-pressed', filtered ? 'true' : 'false');
+            toggle.title = filtered
+                ? 'Showing own code frames only. Click to show the full stack trace'
+                : 'Showing the full stack trace. Click to show own code frames only';
+            toggle.querySelector('.stack-toggle-label').textContent = filtered
+                ? 'Showing filtered results' : 'Showing raw results';
+        }
+
+        toggle.addEventListener('click', function () {
+            // the click switches to whichever of the two traces is hidden now
+            showFilteredTrace(filteredTrace.hidden);
+        });
+    })();
+</script>
 
 <script>
     (function () {

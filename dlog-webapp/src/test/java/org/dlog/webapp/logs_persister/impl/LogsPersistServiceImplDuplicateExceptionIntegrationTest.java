@@ -8,9 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -29,6 +27,7 @@ import org.dlog.webapp.config.EasyCrudConfigPostgres;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.dao.ExceptionHashRowService;
 import org.dlog.webapp.db.dao.ExceptionInstanceRowService;
+import org.dlog.webapp.db.dao.OwnCodePackageRowService;
 import org.dlog.webapp.db.dao.SpanRowDao;
 import org.dlog.webapp.db.dao.SpanRowDaoImpl;
 import org.dlog.webapp.db.dao.SpanRowParameterSourceBuilder;
@@ -37,6 +36,7 @@ import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.LogsPersistService;
+import org.dlog.webapp.logs_persister.OwnCodePackages;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -313,6 +313,8 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
               ctx.getBean(ExceptionHashRowService.class),
               ctx.getBean(ExceptionInstanceRowService.class),
               ctx.getBean(LogEventsRateCounter.class),
+              ctx.getBean(ExceptionHashCalculator.class),
+              ctx.getBean(OwnCodePackages.class),
               2);
       LogEventData eventB = exceptionEvent(traceB, spanB, exceptionClass, "second occurrence");
       coldCache.persist(eventB);
@@ -438,6 +440,18 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
     }
 
     @Bean
+    OwnCodePackageRowService ownCodePackageRowService(EasyCrudScaffold scaffold) {
+      return scaffold.fromService(
+          OwnCodePackageRowService.class, OwnCodePackageRowService.TERM, "own_code_packages");
+    }
+
+    @Bean
+    OwnCodePackages ownCodePackages(OwnCodePackageRowService ownCodePackageRowService) {
+      return new OwnCodePackages(
+          ownCodePackageRowService, System::currentTimeMillis, OwnCodePackages.REFRESH_INTERVAL);
+    }
+
+    @Bean
     LogsPersistService logsPersistService(
         SpanRowService spanRowService,
         LogLinesIoService logLinesIoService,
@@ -445,7 +459,8 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
         ExceptionHashRowService exceptionHashRowService,
         ExceptionInstanceRowService exceptionInstanceRowService,
         LogEventsRateCounter logEventsRateCounter,
-        ExceptionHashCalculator exceptionHashCalculator) {
+        ExceptionHashCalculator exceptionHashCalculator,
+        OwnCodePackages ownCodePackages) {
       return new LogsPersistServiceImpl(
           spanRowService,
           logLinesIoService,
@@ -454,6 +469,7 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
           exceptionInstanceRowService,
           logEventsRateCounter,
           exceptionHashCalculator,
+          ownCodePackages,
           2);
     }
   }
@@ -575,7 +591,7 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
     return ret;
   }
 
-  /** Fixed frame set; same as used by {@link #expectedHash(String)} so hashes match. */
+  /** Fixed frame set of the test exceptions. */
   private static StackTraceRow[] stackFrames() {
     StackTraceRow frame1 = new StackTraceRow();
     frame1.setClassName("dlogit.Boom");
@@ -591,22 +607,15 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
   }
 
   /**
-   * Mirrors production hash calculation (SHA-256 hex over normalized exception class + normalized
-   * stack frames, without messages) so tests can assert on the exact hash value.
+   * Hash as the production calculator computes it for an exception with the fixed frame set; the
+   * hash definition itself is pinned by {@code ExceptionHashCalculatorImplTest}.
    */
-  private static String expectedHash(String exceptionClass) throws Exception {
-    StringBuilder src =
-        new StringBuilder(ExceptionHashCalculatorImpl.stripDynamicNameFragments(exceptionClass));
-    for (StackTraceRow frame : stackFrames()) {
-      src.append(ExceptionHashCalculatorImpl.stripDynamicNameFragments(frame.toString()));
-    }
-    MessageDigest md = MessageDigest.getInstance("SHA-256");
-    byte[] digest = md.digest(src.toString().getBytes(StandardCharsets.UTF_8));
-    StringBuilder hex = new StringBuilder(digest.length * 2);
-    for (byte b : digest) {
-      hex.append(String.format("%02x", b));
-    }
-    return hex.toString();
+  private static String expectedHash(String exceptionClass) {
+    ExceptionDescription ex = new ExceptionDescription();
+    ex.setExceptionClass(exceptionClass);
+    ex.setStackTrace(stackFrames());
+    return new ExceptionHashCalculatorImpl()
+        .calculateExceptionHash(new ExceptionDescription[] {ex});
   }
 
   private static ExceptionHashRow hashRow(String hash, String exampleSuffix) {
