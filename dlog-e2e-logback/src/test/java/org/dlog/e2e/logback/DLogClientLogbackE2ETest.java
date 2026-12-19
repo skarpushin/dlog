@@ -7,22 +7,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.LoggerContext;
-import com.google.gson.Gson;
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.net.ServerSocket;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.Timer;
 import java.util.concurrent.TimeUnit;
-import java.util.zip.GZIPInputStream;
+import java.util.concurrent.atomic.AtomicReference;
 import org.dlog.client.appender.impl.LogEventDataMapperImpl;
 import org.dlog.client.appender.impl.MicroserviceExecutionInfoStaticImpl;
 import org.dlog.client.appender.logback.DLogAppenderLogback;
@@ -35,6 +28,7 @@ import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.io.LogEventDataIoGsonImpl;
 import org.dlog.shared.netty.DLogCredentialsMapper;
 import org.dlog.webapp.DLogWebApp;
+import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.inbound.via_own_server.DLogNettyServer;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -52,7 +46,7 @@ import org.testcontainers.utility.DockerImageName;
  * End-to-end test of the Logback client variant: logs through a real Logback {@code LoggerContext}
  * with {@link DLogAppenderLogback} attached, sends the events over the real Netty pipeline to a
  * real DLog server, and verifies message, level, MDC context and exception chain land in both the
- * database and the line storage files.
+ * database and the line storage.
  *
  * <p>This module intentionally binds slf4j to Logback only (see the {@code log4j-slf4j2-impl}
  * exclusion in {@code pom.xml}), which is why it cannot live in {@code dlog-e2e}.
@@ -62,7 +56,6 @@ class DLogClientLogbackE2ETest {
   private static final String DB_PASSWORD = "dlog-e2e-password";
   private static final String INFO_MARKER_PREFIX = "e2e-logged-event-marker-";
   private static final String EXCEPTION_MESSAGE_PREFIX = "e2e-exception-message-";
-  private static final Gson GSON = new Gson();
 
   @Container
   private static final MariaDBContainer<?> MARIADB =
@@ -77,7 +70,7 @@ class DLogClientLogbackE2ETest {
     Path nettyConfig = createNettyConfig(nettyPort);
     try (RunningDLog app = startApplication(nettyConfig)) {
       String traceId = logClientEvent(nettyPort, app.jdbcTemplate());
-      verifyPersistedTrace(app.jdbcTemplate(), traceId);
+      verifyPersistedTrace(app, traceId);
     } finally {
       Files.deleteIfExists(nettyConfig);
     }
@@ -164,7 +157,8 @@ class DLogClientLogbackE2ETest {
     }
   }
 
-  private void verifyPersistedTrace(JdbcTemplate jdbcTemplate, String traceId) {
+  private void verifyPersistedTrace(RunningDLog app, String traceId) throws Exception {
+    JdbcTemplate jdbcTemplate = app.jdbcTemplate();
     Map<String, Object> spanRow = spansRow(jdbcTemplate, traceId);
     assertEquals("e2e-user", spanRow.get("user_id"), "Span user must come from the Logback MDC");
     assertEquals("e2e-service", spanRow.get("service_name"), "Span service must come from mapper");
@@ -183,7 +177,10 @@ class DLogClientLogbackE2ETest {
         messageChain.contains(EXCEPTION_MESSAGE_PREFIX + traceId),
         "Exception hash must reference the logged exception message, got: " + messageChain);
 
-    LogEventData infoEvent = findPersistedLine(traceId, INFO_MARKER_PREFIX + traceId);
+    long bucket = ((Number) spanRow.get("bucket")).longValue();
+    LogEventData infoEvent =
+        waitForPersistedLine(
+            app.logLinesIoService(), traceId, bucket, INFO_MARKER_PREFIX + traceId);
     assertNotNull(infoEvent, "The line storage must contain the INFO event");
     assertEquals("INFO", infoEvent.getSeverity(), "Logback INFO level must map to severity INFO");
     assertEquals("e2e-user", infoEvent.getUser(), "Line user must come from the Logback MDC");
@@ -196,7 +193,8 @@ class DLogClientLogbackE2ETest {
   private Map<String, Object> spansRow(JdbcTemplate jdbcTemplate, String traceId) {
     try {
       return jdbcTemplate.queryForMap(
-          "select user_id, service_name, action, has_exception from spans where id = ?", traceId);
+          "select user_id, service_name, action, has_exception, bucket from spans where id = ?",
+          traceId);
     } catch (EmptyResultDataAccessException e) {
       return null;
     }
@@ -211,39 +209,32 @@ class DLogClientLogbackE2ETest {
         traceId);
   }
 
-  private LogEventData findPersistedLine(String traceId, String message) {
-    for (LogEventData event : readTraceLines(Path.of("target", "e2e-logback-log-data", traceId))) {
-      if (message.equals(event.getMessage())) {
-        return event;
-      }
-    }
-    return null;
-  }
-
   /**
-   * Reads the gzip JSONL file of the trace, returning only the decodable events: the server closes
-   * trace streams lazily, so a file of an in-flight trace may temporarily be an incomplete gzip
-   * archive with a partially written tail line.
+   * Finds the persisted line through the server's own read path, polling until it appears: the
+   * trace stream is flushed and closed lazily (deferred close), so lines of an in-flight trace may
+   * stay unreadable for a couple of seconds after the DB rows are already visible.
    */
-  private List<LogEventData> readTraceLines(Path lineFile) {
-    List<LogEventData> ret = new ArrayList<>();
-    if (!Files.exists(lineFile)) {
-      return ret;
-    }
-    try (InputStream is = new GZIPInputStream(Files.newInputStream(lineFile), 4096)) {
-      BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
-      String line;
-      while ((line = reader.readLine()) != null) {
-        try {
-          ret.add(GSON.fromJson(line, LogEventData.class));
-        } catch (RuntimeException e) {
-          break;
-        }
-      }
-    } catch (IOException e) {
-      // still-open stream: treated as "not yet readable", the caller polls until it is
-    }
-    return ret;
+  private LogEventData waitForPersistedLine(
+      LogLinesIoService logLinesIoService, String traceId, long bucket, String message)
+      throws Exception {
+    AtomicReference<LogEventData> found = new AtomicReference<>();
+    waitFor(
+        () -> {
+          logLinesIoService.pump(
+              traceId,
+              bucket,
+              event -> {
+                if (message.equals(event.getMessage())) {
+                  found.set(event);
+                  return false;
+                }
+                return true;
+              });
+          return found.get() != null;
+        },
+        Duration.ofSeconds(15),
+        "The line storage must contain the INFO event");
+    return found.get();
   }
 
   private Path createNettyConfig(int port) throws IOException {
@@ -283,6 +274,10 @@ class DLogClientLogbackE2ETest {
 
   private record RunningDLog(ConfigurableApplicationContext context, JdbcTemplate jdbcTemplate)
       implements AutoCloseable {
+    LogLinesIoService logLinesIoService() {
+      return context.getBean(LogLinesIoService.class);
+    }
+
     @Override
     public void close() throws Exception {
       try {
