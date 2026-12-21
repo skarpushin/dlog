@@ -19,7 +19,20 @@ import org.springframework.util.CollectionUtils;
  * ScheduledExecutorService}
  *
  * @author sergey.karpushin
+ * @deprecated Spring resolves a {@code ScheduledExecutorService} bean for {@code @Scheduled}
+ *     methods only as a last resort, when no {@link org.springframework.scheduling.TaskScheduler}
+ *     bean exists: any {@code TaskScheduler} bean in the application (including the one
+ *     auto-configured by Spring Boot whenever this bean does not make its auto-configuration back
+ *     off) silently disables this decoration, and having to provide this bean at all forces Spring
+ *     Boot's scheduling auto-configuration to back off entirely, so the thread pool has to be
+ *     managed manually instead of relying on {@code spring.task.scheduling.*} settings. Since
+ *     Spring Framework 6.2 (Spring Boot 3.4+) {@link org.springframework.core.task.TaskDecorator}
+ *     is consistently supported by {@code TaskScheduler} variants and is the intended hook for
+ *     decorating task invocations. Use {@link DLogTaskDecorator} applied to the application's
+ *     {@code TaskScheduler} instead - see README-client.md, section "Auto-creation of LogSpan for
+ *     @Scheduled methods". Kept for Spring versions older than 6.2
  */
+@Deprecated(since = "1.10.0")
 public class ScheduledExecutorServiceWrapper implements ScheduledExecutorService, WrapperFactory {
   private final ScheduledExecutorService delegate;
   private final WrapperFactory wrapperFactory;

@@ -459,8 +459,9 @@ server-side. On the server, the index page offers a "Tenant" filter and a hideab
 
 ## Auto-creation of LogSpan for @Scheduled methods
 
-If your application uses `@EnableScheduling`, make sure to wrap executions to automatically create LogSpans.
-You need to define `ScheduledExecutorService` bean like this:
+If your application uses `@EnableScheduling`, decorate the `TaskScheduler` used for `@Scheduled`
+methods with `DLogTaskDecorator` (since Spring Framework 6.2 / Spring Boot 3.4, which supports
+`TaskDecorator` on `TaskScheduler` implementations):
 
 ```java
 
@@ -468,11 +469,24 @@ You need to define `ScheduledExecutorService` bean like this:
 @EnableScheduling
 public class SchedulerConfig {
     @Bean
-    ScheduledExecutorService scheduledExecutorService() {
-        return new ScheduledExecutorServiceWrapper(
-                Executors.newScheduledThreadPool(16 /*tbd: adjust as needed*/),
-                new WrapperFactoryDLogImpl());
+    TaskScheduler taskScheduler() {
+        ThreadPoolTaskScheduler taskScheduler = new ThreadPoolTaskScheduler();
+        taskScheduler.setPoolSize(16); // tbd: adjust as needed
+        taskScheduler.setThreadNamePrefix("sched-");
+        taskScheduler.setTaskDecorator(new DLogTaskDecorator());
+        return taskScheduler;
     }
+}
+```
+
+In Spring Boot applications you can instead keep the auto-configured scheduler (with its
+`spring.task.scheduling.*` settings) and decorate it with a customizer bean:
+
+```java
+
+@Bean
+ThreadPoolTaskSchedulerCustomizer dLogTaskDecorator() {
+    return taskScheduler -> taskScheduler.setTaskDecorator(new DLogTaskDecorator());
 }
 ```
 
@@ -487,6 +501,10 @@ public void yourScheduledMethod() {
     // ...
 }
 ```
+
+**NOTE**: On Spring versions older than 6.2 (where `TaskDecorator` is not available for
+`TaskScheduler`) the deprecated `ScheduledExecutorServiceWrapper` around a `ScheduledExecutorService`
+bean was used instead - see its javadoc for details.
 
 ## Propagate Trace ID when calling other microservices via HTTP
 
