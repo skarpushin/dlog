@@ -19,7 +19,17 @@ import org.springframework.core.task.TaskDecorator;
  * scheduler: the application keeps using the scheduler it already has (e.g. the one auto-configured
  * by Spring Boot, including {@code spring.task.scheduling.*} settings and graceful shutdown).
  *
- * <p>Usage (plain Spring):
+ * <p>In Spring Boot applications, decorate the auto-configured scheduler without redefining it
+ * (recommended):
+ *
+ * <pre>
+ * &#064;Bean
+ * ThreadPoolTaskSchedulerCustomizer dLogTaskDecorator() {
+ *   return taskScheduler -&gt; taskScheduler.setTaskDecorator(new DLogTaskDecorator());
+ * }
+ * </pre>
+ *
+ * <p>Or define the {@code TaskScheduler} bean yourself (plain Spring):
  *
  * <pre>
  * &#064;Bean
@@ -28,16 +38,6 @@ import org.springframework.core.task.TaskDecorator;
  *   scheduler.setPoolSize(16);
  *   scheduler.setTaskDecorator(new DLogTaskDecorator());
  *   return scheduler;
- * }
- * </pre>
- *
- * <p>In Spring Boot applications the auto-configured scheduler can instead be decorated without
- * redefining it:
- *
- * <pre>
- * &#064;Bean
- * ThreadPoolTaskSchedulerCustomizer dLogTaskDecorator() {
- *   return taskScheduler -&gt; taskScheduler.setTaskDecorator(new DLogTaskDecorator());
  * }
  * </pre>
  *

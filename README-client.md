@@ -461,7 +461,20 @@ server-side. On the server, the index page offers a "Tenant" filter and a hideab
 
 If your application uses `@EnableScheduling`, decorate the `TaskScheduler` used for `@Scheduled`
 methods with `DLogTaskDecorator` (since Spring Framework 6.2 / Spring Boot 3.4, which supports
-`TaskDecorator` on `TaskScheduler` implementations):
+`TaskDecorator` on `TaskScheduler` implementations).
+
+In Spring Boot applications, decorate the auto-configured scheduler (keeping its
+`spring.task.scheduling.*` settings) with a customizer bean:
+
+```java
+
+@Bean
+ThreadPoolTaskSchedulerCustomizer dLogTaskDecorator() {
+    return taskScheduler -> taskScheduler.setTaskDecorator(new DLogTaskDecorator());
+}
+```
+
+Or define the `TaskScheduler` bean yourself (plain Spring):
 
 ```java
 
@@ -476,17 +489,6 @@ public class SchedulerConfig {
         taskScheduler.setTaskDecorator(new DLogTaskDecorator());
         return taskScheduler;
     }
-}
-```
-
-In Spring Boot applications you can instead keep the auto-configured scheduler (with its
-`spring.task.scheduling.*` settings) and decorate it with a customizer bean:
-
-```java
-
-@Bean
-ThreadPoolTaskSchedulerCustomizer dLogTaskDecorator() {
-    return taskScheduler -> taskScheduler.setTaskDecorator(new DLogTaskDecorator());
 }
 ```
 
