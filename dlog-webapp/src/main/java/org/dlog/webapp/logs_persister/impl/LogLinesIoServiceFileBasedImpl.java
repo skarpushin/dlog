@@ -43,7 +43,7 @@ import org.summerb.utils.exceptions.ExceptionUtils;
  *
  * <p>State is sharded by trace id: streams of one trace are always opened and closed by the same
  * shard, while different shards work with independent caches and locks. This allows concurrent
- * writers for different traces, and {@link #persistLogEvents(Collection)} additionally amortizes
+ * writers for different traces, and {@link #persistLogEvents(Collection, long)} additionally amortizes
  * one lock acquisition over all same-shard events of a batch. The persisted line format is
  * unchanged.
  */
