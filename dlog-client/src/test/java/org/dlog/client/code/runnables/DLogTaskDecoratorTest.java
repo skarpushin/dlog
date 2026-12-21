@@ -47,7 +47,8 @@ class DLogTaskDecoratorTest {
     AtomicReference<String> parentSpanIdMdcInsideTask = new AtomicReference<>();
     assertNull(DLogContextHolder.getIfPresent());
 
-    decorator.decorate(
+    decorator
+        .decorate(
             () -> {
               spanInsideTask.set(DLogContextHolder.getIfPresent());
               traceIdMdcInsideTask.set(MDC.get(DLogContextKeys.DLOG_TRACE_ID));
@@ -88,7 +89,8 @@ class DLogTaskDecoratorTest {
   void actionNameIsTakenFromHasDLogActionName() {
     AtomicReference<String> actionInsideTask = new AtomicReference<>();
     Runnable namedTask =
-        new NamedTask("MyScheduledTask", () -> actionInsideTask.set(MDC.get(DLogContextKeys.DLOG_ACTION)));
+        new NamedTask(
+            "MyScheduledTask", () -> actionInsideTask.set(MDC.get(DLogContextKeys.DLOG_ACTION)));
 
     decorator.decorate(namedTask).run();
 

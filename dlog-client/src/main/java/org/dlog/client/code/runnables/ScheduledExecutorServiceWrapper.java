@@ -29,8 +29,8 @@ import org.springframework.util.CollectionUtils;
  *     Spring Framework 6.2 (Spring Boot 3.4+) {@link org.springframework.core.task.TaskDecorator}
  *     is consistently supported by {@code TaskScheduler} variants and is the intended hook for
  *     decorating task invocations. Use {@link DLogTaskDecorator} applied to the application's
- *     {@code TaskScheduler} instead - see README-client.md, section "Auto-creation of LogSpan for
- *     @Scheduled methods". Kept for Spring versions older than 6.2
+ *     {@code TaskScheduler} instead - see README-client.md, section "Auto-creation of LogSpan
+ *     for @Scheduled methods". Kept for Spring versions older than 6.2
  */
 @Deprecated(since = "1.10.0")
 public class ScheduledExecutorServiceWrapper implements ScheduledExecutorService, WrapperFactory {

@@ -42,8 +42,8 @@ import org.springframework.core.task.TaskDecorator;
  * </pre>
  *
  * <p>By default generated action names are not descriptive enough for scheduled methods, so it is
- * recommended to adjust action name in the first line of the scheduled method, e.g.:
- * {@code DLogContextHolder.get().setAction("Your background task name")}
+ * recommended to adjust action name in the first line of the scheduled method, e.g.: {@code
+ * DLogContextHolder.get().setAction("Your background task name")}
  *
  * @author sergey.karpushin
  */

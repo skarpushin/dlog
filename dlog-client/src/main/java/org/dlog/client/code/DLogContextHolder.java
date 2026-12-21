@@ -12,7 +12,6 @@ import org.dlog.client.code.impl.DLogContextFactoryImpl;
 import org.dlog.client.code.impl.DLogContextHolderStrategyThreadLocalImpl;
 import org.dlog.client.code.impl.TraceIdGeneratorAlphaNumericImpl;
 import org.dlog.client.code.log4j2.LoggerContextPropagatorLog4j2Impl;
-import org.dlog.client.code.utils.ThrowingRunnable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -99,6 +98,31 @@ public class DLogContextHolder {
   @Nonnull
   public static LogSpan get() {
     return getStrategy().get();
+  }
+
+  /**
+   * Retrieves a helper API for running arbitrary work in the same span as the one currently
+   * available (not required), e.g. to continue it on another thread. It does not require consumer
+   * code to close the span.
+   */
+  @Nonnull
+  public static LogSpanRunner sameSpanRunner() {
+    return new LogSpanRunnerImpl(findCurrentContext(), DLogContextHolder::spanFromContext);
+  }
+
+  /**
+   * Retrieves a helper API for running arbitrary work in a new span nested in the one currently
+   * available (not required). It does not require consumer code to close the span.
+   */
+  @Nonnull
+  public static LogSpanRunner nestedSpanRunner() {
+    return new LogSpanRunnerImpl(findCurrentContext(), DLogContextHolder::nestedSpan);
+  }
+
+  @Nullable
+  private static DLogContext findCurrentContext() {
+    LogSpan current = getIfPresent();
+    return current == null ? null : current.getContext();
   }
 
   /**
@@ -209,37 +233,6 @@ public class DLogContextHolder {
   }
 
   /**
-   * Wraps given runnable in a new span. If it throws an exception, it will be logged and NOT
-   * propagated.
-   */
-  public static void inNewSpanNoThrow(String action, ThrowingRunnable runnable) {
-    try (LogSpan ignore = newSpan(action)) {
-      try {
-        runnable.run();
-      } catch (Throwable t) {
-        log.error("Action '{}' failed with an exception", action, t);
-      }
-    }
-  }
-
-  /**
-   * Wraps given runnable in a new span. If it throws an exception, it will be logged and rethrown.
-   */
-  public static void inNewSpanRethrow(String action, ThrowingRunnable runnable) throws Exception {
-    try (LogSpan ignore = newSpan(action)) {
-      try {
-        runnable.run();
-      } catch (RuntimeException re) {
-        log.error("Action '{}' failed with a RuntimeException", action, re);
-        throw re;
-      } catch (Exception t) {
-        log.error("Action '{}' failed with an Exception", action, t);
-        throw t;
-      }
-    }
-  }
-
-  /**
    * @return a new span that is initialized from provided context. You must close this span once
    *     you've done. Best use it together with try-with-resources
    */
@@ -268,36 +261,5 @@ public class DLogContextHolder {
     LogSpan ret = rootSpan();
     ret.setAction(actionName);
     return ret;
-  }
-
-  /**
-   * Wraps given runnable in a root span. If it throws an exception, it will be logged and NOT
-   * propagated.
-   */
-  public static void inRootSpanNoThrow(String action, ThrowingRunnable runnable) {
-    try (LogSpan ignore = rootSpan(action)) {
-      try {
-        runnable.run();
-      } catch (Throwable t) {
-        log.error("Action '{}' failed with an exception", action, t);
-      }
-    }
-  }
-
-  /**
-   * Wraps given runnable in a root span. If it throws an exception, it will be logged and rethrown.
-   */
-  public static void inRootSpanRethrow(String action, ThrowingRunnable runnable) throws Exception {
-    try (LogSpan ignore = rootSpan(action)) {
-      try {
-        runnable.run();
-      } catch (RuntimeException re) {
-        log.error("Action '{}' failed with a RuntimeException", action, re);
-        throw re;
-      } catch (Exception t) {
-        log.error("Action '{}' failed with an Exception", action, t);
-        throw t;
-      }
-    }
   }
 }
