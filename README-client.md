@@ -16,12 +16,13 @@ locally with Docker - see [README-server.md](README-server.md). The project over
     <dependency>
         <groupId>com.github.skarpushin</groupId>
         <artifactId>dlog-client</artifactId>
-        <version>1.1.0</version>
+        <version>1.11.0-SNAPSHOT</version>
     </dependency>
 </dependencies>
 ```
 
-**NOTE**: You can check-out latest published version here: https://central.sonatype.com/artifact/com.github.skarpushin/dlog-client
+**NOTE**: You can check-out latest published version
+here: https://central.sonatype.com/artifact/com.github.skarpushin/dlog-client
 
 ### Step 1.1: Alternative: import the `dlog-bom` into `dependencyManagement`
 
@@ -36,7 +37,7 @@ version:
         <dependency>
             <groupId>com.github.skarpushin</groupId>
             <artifactId>dlog-bom</artifactId>
-            <version>1.1.0</version>
+            <version>1.11.0-SNAPSHOT</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>
@@ -303,7 +304,7 @@ addFilterAfter(dLogUserToLogContextFilter, SessionManagementFilter .class);
 **IMPORTANT**: `dLogUserToLogContextFilter` must be **AFTER** SecurityContext is initialized.
 So if you do some JWT authorization, put this filter after JWT authorization filter of your choice.
 
-NOTE: You can provide your own implementation in case you want userId to be resolved differently.  
+NOTE: You can provide your own implementation in case you want userId to be resolved differently.
 
 ### Step 5: Augment Log4J2 logger configuration:
 
@@ -415,10 +416,20 @@ appenders - both share the same async dispatch core and are wired as described i
   timeout, heartbeat ping every `5` s with the channel considered unhealthy after `15` s without a
   pong, and reconnect backoff starting at `250` ms doubling up to `30` s.
 
-## How to Define custom Span
+## How to open a span
 
-During usual handling of requests you won't need to do this manually. But in cases when you spawn new threads or do some
-other kinds of async-processing, you'll need to create new spans manually.
+Usually you don't have to - a span is opened for you:
+
+* **per HTTP request** - by the servlet filter
+  from [Step 2](#step-2-add-servlet-filter-to-one-of-your-spring-configuration-classes): a root span, or a nested one
+  when the request carries `X-DLog-TraceID`
+* **per invocation of a `@DLogTrace` method** -
+  see [Auto-creation of LogSpan for annotated methods](#auto-creation-of-logspan-for-annotated-methods-spring)
+* **per invocation of a `@Scheduled` method** -
+  see [Auto-creation of LogSpan for @Scheduled methods](#auto-creation-of-logspan-for-scheduled-methods)
+
+Anywhere else - threads you spawn, message listeners, a fragment you want to see on its own - open the span yourself and
+close it afterwards, best via try-with-resources:
 
 ```java
 try(LogSpan ignored = DLogContextHolder.newSpan("custom action name")){
@@ -438,26 +449,88 @@ try(LogSpan ignored = DLogContextHolder.nestedSpan(receivedTraceId, receivedPare
         }
 ```
 
-## Tenant ID
+To run a piece of work in a span without opening and closing it by hand:
 
-If your application is multitenant, you can stamp a tenant id (for example, a UUID) onto the span - it
-becomes a first-class searchable field, just like user or service name:
+* `DLogContextHolder.nestedSpanRunner()` (a child of the current span) or `sameSpanRunner()` (that span again) - the
+  `LogSpanRunner` it returns has `run`, `wrap` and `runOnCompletion` variants, each with a `NoThrow` twin. Without a
+  current span a root one is opened.
+* `DLogRunnableWrapper` / `DLogCallableWrapper` (or `WrapperFactoryDLogImpl` as a `WrapperFactory`) - for a `Runnable` /
+  `Callable` handed to an executor: a root span per run, or whatever `Supplier<LogSpan>` is passed instead, e.g.
+  `DLogContextHolder.NEW_SPAN`
+
+### Auto-creation of LogSpan for annotated methods (Spring)
+
+Enable the wrapping once, on any of your configuration classes:
 
 ```java
-try(LogSpan span = DLogContextHolder.newSpan("processOrder")){
-        span.setTenantId(tenantId); // resolved e.g. from the request or JWT
-        // ... your code goes here
-        }
+
+@Configuration
+@EnableDLogAopBasedMethodsLogging
+public class AppConfig {
+    // ...
+}
 ```
 
-The tenant id is handled exactly like user: it is a plain MDC-stamped enrichment field, so stamp it
-in each service where you resolve it (typically in the same place you stamp the user, e.g. from the
-security context). Within one service, nested spans opened on the same thread keep seeing the stamped
-value, and it is cleaned up when the span closes. DLog does not propagate the tenant across service
-boundaries via headers - each service stamps its own. Values longer than 36 characters are trimmed
-server-side. On the server, the index page offers a "Tenant" filter and a hideable "Tenant ID" column.
+and mark the methods you want to see as spans of their own:
 
-## Auto-creation of LogSpan for @Scheduled methods
+```java
+
+@DLogTrace("process order")
+public Order processOrder(long orderId) {
+    // ...
+}
+```
+
+Every call to such a method runs in a `LogSpan` named as given: nested in the span current at the time (e.g. the one of
+the HTTP request being served), or a root span when there is none. Everything the method logs is recorded in that span.
+An empty action name defaults to `ClassName.methodName`. The annotation is looked up on the method and, if it carries
+none, on the method it overrides - in a base class or in an interface - so either the implementation or the interface
+method can carry it, and an annotation composed of `@DLogTrace` counts as well.
+
+Nothing to add to your dependencies: the interception uses Spring's own proxying, which `dlog-client` already brings
+along.
+
+#### Where a failure is logged
+
+A span shows as failed only through a log record carrying the failure, so the exception thrown by a traced method is
+logged in the span at `WARN` and thrown on unchanged. Where it is logged is set for all traced methods on
+`@EnableDLogAopBasedMethodsLogging(failureLogging = ...)` and for one on `@DLogTrace(failureLogging = ...)`:
+
+| `DLogExceptionLoggingMode`              | Logged in the span of                                                                            |
+|-----------------------------------|--------------------------------------------------------------------------------------------------|
+| `LOG_EVERY_OCCURRENCE` (default) | every traced method the failure passes through: all of them show as failed, each with the full stack trace |
+| `LOG_FIRST_OCCURRENCE`      | the innermost traced method that logs failures: one record per failure, where it originated      |
+| `NOWHERE`                         | nowhere: the span shows as failed only if something else logs the failure in it                  |
+| `DEFAULT`                         | on `@DLogTrace`: the `@EnableDLogAopBasedMethodsLogging` setting                                  |
+
+The record goes to the logger of the class the method is declared in, or - when that logger has `WARN` disabled - to
+`org.dlog.client.code.aop.DLogTraceInterceptor`, so that the span can still show the failure.
+
+**NOTE**: Being proxy-based, it has the same limits as `@Transactional`:
+
+* only methods of Spring beans are traced, and only when called through the bean - a call via `this` from within the
+  same class is not traced
+* private, static and final methods cannot be traced, nor can methods of a final or sealed class: such a bean is left
+  as it is, with a warning in the log at startup
+* a method returning a `CompletableFuture`, `Mono`, `Flux` etc. is traced only until it returns, not until the
+  asynchronous work completes - for those open the span where the work runs, e.g. with
+  `DLogContextHolder.nestedSpanRunner()`. An `@Async` method is traced where it runs, on the executor's thread
+
+The span wraps whatever other proxies of the bean do - a `@Transactional` method's transaction, its commit included -
+and is itself wrapped by `@Async`. That is the order of `DLogTraceBeanPostProcessor` among Spring's post-processors,
+changeable with `@EnableDLogAopBasedMethodsLogging(order = ...)`: see its javadoc before doing so.
+
+**NOTE**: Instead of `@EnableDLogAopBasedMethodsLogging` you can register the post-processor it registers yourself:
+
+```java
+
+@Bean
+static DLogTraceBeanPostProcessor dLogTraceBeanPostProcessor() {
+    return new DLogTraceBeanPostProcessor();
+}
+```
+
+### Auto-creation of LogSpan for @Scheduled methods
 
 If your application uses `@EnableScheduling`, decorate the `TaskScheduler` used for `@Scheduled`
 methods with `DLogTaskDecorator` (since Spring Framework 6.2 / Spring Boot 3.4, which supports
@@ -507,6 +580,25 @@ public void yourScheduledMethod() {
 **NOTE**: On Spring versions older than 6.2 (where `TaskDecorator` is not available for
 `TaskScheduler`) the deprecated `ScheduledExecutorServiceWrapper` around a `ScheduledExecutorService`
 bean was used instead - see its javadoc for details.
+
+## Tenant ID
+
+If your application is multitenant, you can stamp a tenant id (for example, a UUID) onto the span - it
+becomes a first-class searchable field, just like user or service name:
+
+```java
+try(LogSpan span = DLogContextHolder.newSpan("processOrder")){
+        span.setTenantId(tenantId); // resolved e.g. from the request or JWT
+        // ... your code goes here
+        }
+```
+
+The tenant id is handled exactly like user: it is a plain MDC-stamped enrichment field, so stamp it
+in each service where you resolve it (typically in the same place you stamp the user, e.g. from the
+security context). Within one service, nested spans opened on the same thread keep seeing the stamped
+value, and it is cleaned up when the span closes. DLog does not propagate the tenant across service
+boundaries via headers - each service stamps its own. Values longer than 36 characters are trimmed
+server-side. On the server, the index page offers a "Tenant" filter and a hideable "Tenant ID" column.
 
 ## Propagate Trace ID when calling other microservices via HTTP
 
