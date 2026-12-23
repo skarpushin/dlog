@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.github.skarpushin</groupId>
         <artifactId>dlog-parent</artifactId>
-        <version>1.10.0</version>
+        <version>1.11.0-SNAPSHOT</version>
         <relativePath>../dlog-parent</relativePath>
     </parent>
     <artifactId>dlog-client</artifactId>
@@ -77,6 +77,12 @@
             <groupId>org.springframework</groupId>
             <artifactId>spring-context</artifactId>
         </dependency>
+        <!-- Proxies beans with @DLogTrace methods. No new transitive dependencies: already
+             pulled by spring-context, and needs only spring-beans/spring-core -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-aop</artifactId>
+        </dependency>
         <dependency>
             <groupId>jakarta.servlet</groupId>
             <artifactId>jakarta.servlet-api</artifactId>
@@ -92,12 +98,16 @@
             <artifactId>spring-boot</artifactId>
         </dependency>
 
-        <!-- https://mvnrepository.com/artifact/org.slf4j/slf4j-simple -->
+        <!-- tests of @DLogTrace against a real transaction: where the span sits relative to it -->
         <dependency>
-            <groupId>org.slf4j</groupId>
-            <artifactId>slf4j-simple</artifactId>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
             <scope>test</scope>
         </dependency>
+
+        <!-- NOTE: Logback (provided, see above) is the only SLF4J provider on the test classpath -
+             the tests read log records and MDC through it. Adding another provider makes the
+             choice between the two depend on classpath order -->
 
         <!-- request/response mocks for the HTTP propagation tests -->
         <dependency>
