@@ -8,7 +8,7 @@ Release notes for changes since [1.10.0](https://github.com/skarpushin/dlog/comp
 
 Mark a method with `@DLogTrace("action name")` and every call to it runs in a `LogSpan` of its own, named so: nested in the span current at the time (e.g. the one of the HTTP request being served), or a root span when there is none. Everything the method logs is recorded in that span. When the method throws, the exception is logged there at WARN and thrown on unchanged, so that the span shows as failed. An empty action name defaults to `ClassName.methodName`. The annotation can be put on the implementation method or on the interface method, and an override is traced even without repeating it.
 
-Where a failure is logged — in the span of every traced method it passes through (default), only in the innermost one, or nowhere — is set on `@EnableDLogAopBasedMethodsLogging(failureLogging = ...)` for all traced methods and on `@DLogTrace(failureLogging = ...)` for one.
+Where an exception thrown by a traced method is logged is set with `loggingMode`: on `@EnableDLogAopBasedMethodsLogging` for all traced methods and on `@DLogTrace` for one. `DLogExceptionLoggingMode.LOG_FIRST_OCCURRENCE`, the default, logs an exception once, in the span of the innermost traced method it passes through. `LOG_EVERY_OCCURRENCE` logs it in the span of every traced method it passes through, and `DO_NOT_LOG` logs it nowhere; a span then shows as failed only if something else logs the exception in it.
 
 Enabled with one annotation on a configuration class:
 
