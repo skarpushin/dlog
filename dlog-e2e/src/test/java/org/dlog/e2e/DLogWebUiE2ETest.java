@@ -1,5 +1,6 @@
 package org.dlog.e2e;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.testcontainers.utility.MountableFile.forClasspathResource;
 
@@ -10,7 +11,9 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Timer;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -34,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import org.openqa.selenium.By;
 import org.openqa.selenium.TimeoutException;
 import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
 import org.openqa.selenium.chrome.ChromeOptions;
 import org.openqa.selenium.remote.RemoteWebDriver;
 import org.openqa.selenium.support.ui.WebDriverWait;
@@ -131,7 +135,10 @@ class DLogWebUiE2ETest {
           assertTrue(page.contains("e2e-user"), "The UI should show the client event user");
           driver.findElement(By.linkText(traceId)).click();
           waitUntilPageContains(driver, "e2e-logged-event-marker-" + traceId);
+          openExceptionDetailsInNewTabAndVerify(
+              driver, By.cssSelector("#events a.exc-details-link"), traceId);
           openExceptionsPageAndVerify(driver, app.port());
+          openExceptionDetailsFromTracesListAndVerify(driver, app.port(), traceId);
           openOwnTracePageAndVerify(driver, app);
         } finally {
           driver.quit();
@@ -217,6 +224,60 @@ class DLogWebUiE2ETest {
     assertTrue(page.contains("e2e-user"), "The exceptions page should list the affected user");
     assertTrue(
         page.contains("e2e-service"), "The exceptions page should list the affected service");
+  }
+
+  /**
+   * The "open exception details" icon of the logged exception opens the exception details page in a
+   * new tab, and the page which shows the icon stays open in its own tab.
+   */
+  private void openExceptionDetailsInNewTabAndVerify(
+      WebDriver driver, By detailsLinkLocator, String traceId) {
+    // GIVEN: the page shows the "open exception details" icon of the logged exception
+    String pageTab = driver.getWindowHandle();
+    WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(15));
+    WebElement detailsLink = wait.until(webDriver -> webDriver.findElement(detailsLinkLocator));
+
+    // WHEN: the icon is clicked
+    detailsLink.click();
+
+    // THEN: the exception details page opens in a new tab, the page of the icon stays open
+    Set<String> tabs =
+        wait.until(
+            webDriver -> {
+              Set<String> opened = new HashSet<>(webDriver.getWindowHandles());
+              return opened.size() > 1 ? opened : null;
+            });
+    assertTrue(tabs.contains(pageTab), "The page which shows the icon must stay open");
+    tabs.remove(pageTab);
+    assertEquals(1, tabs.size(), "The icon must open exactly one new tab");
+    driver.switchTo().window(tabs.iterator().next());
+    wait.until(webDriver -> webDriver.getCurrentUrl().contains("/exception/"));
+    waitUntilPageContains(driver, "e2e-exception-message-" + traceId);
+    driver.close();
+    driver.switchTo().window(pageTab);
+  }
+
+  /**
+   * The exceptions popup of the traces list shows the same icon for the logged exception, and it
+   * opens the exception details page in a new tab too.
+   */
+  private void openExceptionDetailsFromTracesListAndVerify(
+      WebDriver driver, int appPort, String traceId) {
+    driver.get("http://" + UI_HOST + ":" + appPort + "/");
+    By exceptionsLink = By.cssSelector("a.exc-link[data-trace-id='" + traceId + "']");
+    // the exceptions mark of the trace reaches the list with the deferred span update
+    new WebDriverWait(driver, Duration.ofSeconds(15))
+        .until(
+            webDriver -> {
+              boolean listed = !webDriver.findElements(exceptionsLink).isEmpty();
+              if (!listed) {
+                webDriver.navigate().refresh();
+              }
+              return listed;
+            });
+    driver.findElement(exceptionsLink).click();
+    openExceptionDetailsInNewTabAndVerify(
+        driver, By.cssSelector("#exc-content a.exc-details-link"), traceId);
   }
 
   /**

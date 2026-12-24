@@ -911,7 +911,8 @@
                 const detailsId = exceptionsBySpan[spanId];
                 const detailsLink = detailsId
                     ? '<a class="exc-details-link" href="/exception/' + encodeURIComponent(detailsId)
-                        + '" title="Open exception details" aria-label="Open exception details">'
+                        + '" target="_blank" rel="noopener" title="Open exception details"'
+                        + ' aria-label="Open exception details">'
                         + OPEN_ICON + '</a>'
                     : '';
                 exceptions = '<div class="event-exceptions">'
