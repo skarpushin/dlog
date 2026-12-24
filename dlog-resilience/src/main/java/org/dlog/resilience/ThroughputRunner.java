@@ -9,9 +9,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.dlog.client.appender.log4j2.DLogAppender;
+import org.dlog.shared.netty.ExceptionUtils;
 
 /**
- * Orchestrates a {@code throughput} run: paced workers, a rate governor, and a summary.
+ * Orchestrates a {@code throughput} run, which comprises the paced workers, a rate governor and a
+ * summary.
  *
  * <p>Unlike {@link GenerationRunner}, whose only pacing is an optional random pause between events,
  * this runner throttles the shared event production rate and continuously adapts it to find the
@@ -21,21 +23,16 @@ import org.dlog.client.appender.log4j2.DLogAppender;
  * the thread count.
  *
  * <p>A governor thread samples the appender and sender counters every {@code
- * --adjust-interval-seconds}: a window with discarded events, a pending queue above half the
- * threshold, a full in-flight write backlog at the sender, or new asynchronous write failures means
- * the pipeline is saturated, so the rate halves (floored at {@code --min-rate-eps}); a clean window
- * means there is headroom, so the rate probes upward by multiplying it by 1.25. The peak sustained
- * dispatch rate observed in a discard-free window is reported as the measured end-to-end
- * throughput.
+ * --adjust-interval-seconds} and applies the probing and backoff rules documented on {@link
+ * ThroughputGovernor}. The peak sustained dispatch rate observed in a discard-free window is
+ * reported as the measured end-to-end throughput.
  *
- * <p>The run stops itself once the ceiling is found: {@link ThroughputGovernor} declares it when
+ * <p>The run stops itself once the ceiling is found. {@link ThroughputGovernor} declares it when
  * probing reproduces the same saturation peak, or when even the minimum rate saturates. The
  * governor then requests a graceful stop, workers finish their current traces, and the summary is
- * printed - {@code --duration-hours} remains only as a safety bound for stacks that never saturate.
+ * printed; {@code --duration-hours} remains only as a safety bound for stacks that never saturate.
  *
- * <p>Everything else is identical to a generation run: events flow through the real slf4j &rarr;
- * log4j2 &rarr; DLogAppender &rarr; Netty sender pipeline, reference data is recorded per trace,
- * and the run never fails because of discarded events - counters are informational.
+ * <p>Everything else is identical to a generation run; see {@link GenerationRunner}.
  */
 public class ThroughputRunner {
   private static final long DRAIN_TIMEOUT_MILLIS = 60_000;
@@ -46,8 +43,8 @@ public class ThroughputRunner {
   private final ThroughputConfig config;
 
   /**
-   * Governor state, written by the governor thread and read by the summary printer; null until the
-   * appender pipeline is initialized.
+   * Holds the governor state, which the governor thread writes and the summary printer reads; it is
+   * {@code null} until the appender pipeline is initialized.
    */
   private volatile ThroughputGovernor governor;
 
@@ -55,7 +52,10 @@ public class ThroughputRunner {
     this.config = config;
   }
 
-  /** Runs the throughput measurement. Returns the process exit code: 0 success, 1 failure. */
+  /**
+   * Runs the throughput measurement. Returns the process exit code, which is 0 on success and 1 on
+   * failure.
+   */
   public int run() {
     DLogAppender appender = GenerationRunner.initializeLoggingPipeline();
     if (appender == null) {
@@ -77,8 +77,7 @@ public class ThroughputRunner {
     try {
       writer = new ReferenceFileWriter(config.getOutput());
     } catch (IOException e) {
-      System.err.println(
-          "Cannot open reference file '" + config.getOutput() + "': " + e.getMessage());
+      ErrorReports.print("Cannot open reference file '" + config.getOutput() + "'", e);
       return 1;
     }
 
@@ -143,7 +142,7 @@ public class ThroughputRunner {
       return finish(
           control, executor, governorThread, writer, appender, connection, runId, startedAtMillis);
     } catch (IOException e) {
-      control.markFailed("Cannot write reference file: " + e.getMessage());
+      control.markFailed("Cannot write reference file: " + ExceptionUtils.getAllMessagesRaw(e));
       return finish(
           control, executor, governorThread, writer, appender, connection, runId, startedAtMillis);
     } catch (InterruptedException e) {
@@ -157,14 +156,10 @@ public class ThroughputRunner {
   }
 
   /**
-   * Adjusts the shared production rate based on the pipeline's saturation signals.
-   *
-   * <p>Discards in the sampled window, a pending queue above half the appender threshold, a
-   * saturated in-flight write backlog at the sender, or new asynchronous write failures mean the
-   * pipeline cannot keep up, so the rate backs off; a clean window with progress means there is
-   * headroom, so the rate probes upward. Dispatch throughput of discard-free windows is tracked as
-   * the peak sustained rate. When the governor declares a rate ceiling, this loop requests a
-   * graceful stop so the run ends by itself and prints its summary.
+   * Adjusts the shared production rate based on the pipeline's saturation signals, which {@link
+   * ThroughputGovernor} evaluates. Dispatch throughput of discard-free windows is tracked as the
+   * peak sustained rate. When the governor declares a rate ceiling, this loop requests a graceful
+   * stop so the run ends by itself and prints its summary.
    */
   private void governLoop(
       DLogAppender appender,
@@ -269,8 +264,8 @@ public class ThroughputRunner {
   }
 
   /**
-   * Waits (bounded) until the appender dispatched every event and the connection completed every
-   * accepted write, so everything logged via slf4j has been handed to the network before shutdown.
+   * Waits, bounded by a timeout, until the appender has dispatched every event and the connection
+   * has completed every accepted write; see the {@code drain} method of {@link GenerationRunner}.
    */
   private void drain(DLogAppender appender, DLogConnection connection) {
     long deadline = System.currentTimeMillis() + DRAIN_TIMEOUT_MILLIS;
@@ -304,8 +299,8 @@ public class ThroughputRunner {
     return ret;
   }
 
-  private ReferenceRunHeader buildRunHeader(String runId, long seed, long startedAtMillis) {
-    ReferenceRunHeader header = new ReferenceRunHeader();
+  private ReferenceRunHeaderDto buildRunHeader(String runId, long seed, long startedAtMillis) {
+    ReferenceRunHeaderDto header = new ReferenceRunHeaderDto();
     header.setRunId(runId);
     header.setStartedAt(Instant.ofEpochMilli(startedAtMillis).toString());
     header.setSeed(seed);

@@ -20,14 +20,15 @@ import org.dlog.client.appender.api.LogEventSender;
 import org.dlog.client.appender.core.AsyncBatchingEventDispatcher;
 
 /**
- * This appender will send logs to remote server.
+ * Sends log events to a remote DLog server.
  *
- * <p>Make sure to initialize dependencies ASAP via publicly and statically available {@link
- * #INSTANCE}: {@link #setLogEventDataAdapterFactory(LogEventDataAdapterFactory)}, {@link
- * #setLogEventSender(LogEventSender)}, {@link #setLogEventDataMapper(LogEventDataMapper)}
+ * <p>The application initializes the dependencies as early as possible through the publicly
+ * available {@link #INSTANCE}, using {@link
+ * #setLogEventDataAdapterFactory(LogEventDataAdapterFactory)}, {@link
+ * #setLogEventSender(LogEventSender)}, and {@link #setLogEventDataMapper(LogEventDataMapper)}.
  *
- * <p>Make sure to specify packages attribute in log4j2 config {@literal Configuration} element,
- * like this: {@literal packages="org.dlog.client.appender.log4j2"}
+ * <p>The {@literal packages} attribute of the {@literal Configuration} element in log4j2.xml must
+ * include {@literal org.dlog.client.appender.log4j2} so that Log4j finds this plugin.
  *
  * <p>The queueing, batching and sending machinery lives in the framework-neutral {@link
  * AsyncBatchingEventDispatcher}, shared with the Logback appender; this class only adapts the
@@ -130,56 +131,33 @@ public class DLogAppender extends AbstractAppender implements LogEventBufferMetr
     return super.stop(timeout, timeUnit, changeLifeCycleState);
   }
 
-  /**
-   * Returns the number of events not yet dispatched or discarded by this appender.
-   *
-   * <p>The value describes the appender's local accounting only. Events already accepted by an
-   * asynchronous sender are counted as dispatched even if a later network failure loses them.
-   *
-   * @return current locally pending event count
-   */
+  /** {@inheritDoc} */
   @Override
   public long getLogEventsCountPendingDispatch() {
     return dispatcher.getLogEventsCountPendingDispatch();
   }
 
-  /**
-   * Returns the number of events accepted by the configured sender.
-   *
-   * <p>This is not a server receipt or persistence acknowledgement because {@link LogEventSender}
-   * is asynchronous.
-   *
-   * @return cumulative locally dispatched count
-   */
+  /** {@inheritDoc} */
   @Override
   public long getDispatchedEvents() {
     return dispatcher.getDispatchedEvents();
   }
 
-  /**
-   * Returns the number of events discarded after the local memory threshold was exceeded.
-   *
-   * @return cumulative discarded count since the last disable/reset
-   */
+  /** {@inheritDoc} */
   @Override
   public long getDiscardedEvents() {
     return dispatcher.getDiscardedEvents();
   }
 
-  /**
-   * @return the currently injected sender, for {@link LogEventBufferMetrics} reporting
-   */
+  /** {@inheritDoc} */
   @Override
   public LogEventSender logEventSender() {
     return logEventSender;
   }
 
   /**
-   * Adds a Log4j event to the local queue and wakes the sender thread.
-   *
-   * <p>This method intentionally performs only cheap queueing work on the logging caller's thread.
-   * Conversion, network interaction, retry delays, and threshold discards happen on the sender
-   * thread so application logging is not held up by network faults.
+   * Adds a Log4j event to the local queue for dispatch; see {@link
+   * AsyncBatchingEventDispatcher#append(Object)} for the threading contract.
    *
    * @param event Log4j event to buffer for dispatch
    */
@@ -189,22 +167,17 @@ public class DLogAppender extends AbstractAppender implements LogEventBufferMetr
   }
 
   /**
-   * Disables buffering, stops the sender thread, resets counters, and clears queued events.
-   *
-   * <p>This operation is intentionally lossy for events still held locally. It is intended for
-   * lifecycle reconfiguration, where promptly releasing the appender's resources is more useful
-   * than waiting for a possibly unavailable remote server.
+   * Disables buffering and stops the sender thread; see {@link
+   * AsyncBatchingEventDispatcher#disable()} for the exact behavior.
    */
   public void disable() {
     dispatcher.disable();
   }
 
   /**
-   * Enables buffering and starts the daemon sender thread.
-   *
-   * <p>All dependencies must be injected through {@link #INSTANCE} before this method is called.
-   * The preconditions prevent a background thread from repeatedly failing because configuration is
-   * incomplete.
+   * Enables buffering and starts the daemon sender thread. All dependencies must be injected
+   * through {@link #INSTANCE} before this method is called; see {@link
+   * AsyncBatchingEventDispatcher#enable()} for the full contract.
    *
    * @throws IllegalStateException if the appender is already enabled or a dependency is missing
    */
@@ -212,30 +185,15 @@ public class DLogAppender extends AbstractAppender implements LogEventBufferMetr
     dispatcher.enable();
   }
 
-  /**
-   * Injects the factory used to adapt Log4j events.
-   *
-   * @param logEventDataAdapterFactory event adapter factory
-   */
   public void setLogEventDataAdapterFactory(
       LogEventDataAdapterFactory<LogEvent> logEventDataAdapterFactory) {
     this.logEventDataAdapterFactory = logEventDataAdapterFactory;
   }
 
-  /**
-   * Injects the asynchronous event sender.
-   *
-   * @param logEventSender sender used by the background thread
-   */
   public void setLogEventSender(LogEventSender logEventSender) {
     this.logEventSender = logEventSender;
   }
 
-  /**
-   * Injects the mapper that creates transport events from adapted Log4j events.
-   *
-   * @param logEventDataMapper event mapper
-   */
   public void setLogEventDataMapper(LogEventDataMapper logEventDataMapper) {
     this.logEventDataMapper = logEventDataMapper;
   }
@@ -247,8 +205,8 @@ public class DLogAppender extends AbstractAppender implements LogEventBufferMetr
    * queued events are discarded; a connected sender can still reject when its own outbound buffer
    * is full, so the setting is not a delivery guarantee.
    *
-   * <p>Call this during configuration, before normal event production begins. The default is 20,000
-   * events.
+   * <p>The application calls this during configuration, before normal event production begins. The
+   * default is 20,000 events.
    *
    * @param tooManyPendingMessagesThreshold maximum locally retained event count
    * @throws IllegalArgumentException if the threshold is too small to provide useful buffering
@@ -266,8 +224,8 @@ public class DLogAppender extends AbstractAppender implements LogEventBufferMetr
    *
    * <p>Larger batches amortize per-submission sender costs over more events but keep events in
    * flight slightly longer; smaller batches reduce that exposure. The sender still enforces its own
-   * bounds and may reject a batch at any size. Call this during configuration, before normal event
-   * production begins. The default is 256 events.
+   * bounds and may reject a batch at any size. The application calls this during configuration,
+   * before normal event production begins. The default is 256 events.
    *
    * @param sendBatchSize maximum events per sender submission
    * @throws IllegalArgumentException if the size is not positive
@@ -278,8 +236,8 @@ public class DLogAppender extends AbstractAppender implements LogEventBufferMetr
   }
 
   /**
-   * Bridges the dispatcher to this appender's public configuration fields. Every accessor is read
-   * live so dependencies and settings replaced mid-run take effect on the next loop iteration.
+   * Bridges the dispatcher to this appender's public configuration fields; see {@link
+   * AsyncBatchingEventDispatcher.Host} for the live-accessor contract.
    *
    * @return the host view of this appender
    */

@@ -14,9 +14,9 @@ import org.springframework.core.type.AnnotationMetadata;
 class DLogAopBasedMethodsLoggingRegistrar implements ImportBeanDefinitionRegistrar {
 
   /**
-   * Is the name of the bean under which this registrar registers the post-processor. The name
-   * differs from the one that a registration by hand would give, {@code
-   * dLogTraceBeanPostProcessor}, so that the two registrations can coexist.
+   * The name of the bean under which this registrar registers the post-processor; it differs from
+   * the one that a registration by hand would give, {@code dLogTraceBeanPostProcessor}, so that the
+   * two registrations can coexist.
    *
    * @see DLogTraceBeanPostProcessor#postProcessAfterInitialization(Object, String)
    */

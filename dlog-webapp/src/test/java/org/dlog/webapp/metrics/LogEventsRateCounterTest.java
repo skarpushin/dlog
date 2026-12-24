@@ -3,6 +3,7 @@ package org.dlog.webapp.metrics;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.concurrent.atomic.AtomicLong;
+import org.dlog.webapp.metrics.impl.LogEventsRateCounterImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -16,7 +17,7 @@ public class LogEventsRateCounterTest {
   @BeforeEach
   public void setUp() {
     nowMillis = new AtomicLong(T0);
-    counter = new LogEventsRateCounter(nowMillis::get);
+    counter = new LogEventsRateCounterImpl(nowMillis::get);
   }
 
   @Test
@@ -92,7 +93,7 @@ public class LogEventsRateCounterTest {
   @Test
   public void testStaleBucketIsResetOnTimeJump() {
     // Given: small capacity buffer which will wrap around
-    LogEventsRateCounter smallCounter = new LogEventsRateCounter(nowMillis::get, 4);
+    LogEventsRateCounter smallCounter = new LogEventsRateCounterImpl(nowMillis::get, 4);
     smallCounter.recordEvent(T0);
     assertEquals(1, smallCounter.countInLastMinutes(T0, 4));
 
@@ -112,7 +113,7 @@ public class LogEventsRateCounterTest {
   @Test
   public void testWindowLargerThanCapacityCountsOnlyBufferedMinutes() {
     // Given: buffer of 4 minutes capacity
-    LogEventsRateCounter smallCounter = new LogEventsRateCounter(nowMillis::get, 4);
+    LogEventsRateCounter smallCounter = new LogEventsRateCounterImpl(nowMillis::get, 4);
 
     // When: events recorded at minutes of T0 and T0 + 2min, queried 2 minutes later
     smallCounter.recordEvent(T0);

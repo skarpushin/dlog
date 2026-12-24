@@ -10,7 +10,8 @@ import org.junit.jupiter.api.Test;
 /**
  * The checker thread of {@link IdleTrigger} is the only thing that drives deferred work once no
  * more events arrive. If a run throws and the thread dies silently, all pending deferred work is
- * stranded forever - seen in the wild as "deferred span UPDATE did not flush within deadline".
+ * stranded forever, which was seen in the wild as the message "deferred span UPDATE did not flush
+ * within deadline".
  */
 class IdleTriggerTest {
 

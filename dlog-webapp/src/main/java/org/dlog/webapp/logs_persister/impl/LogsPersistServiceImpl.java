@@ -5,6 +5,7 @@ import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -67,7 +68,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
   private final Shard[] shards;
 
   /**
-   * Cache of known exception hashes to their DB rows.
+   * Caches the known exception hashes to their DB rows.
    *
    * <p>A hit means the exception hash row already exists in DB, so no SELECT is needed and the
    * cached row's id can be used directly for the instance insert. Cached rows are only read (their
@@ -160,7 +161,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     }
   }
 
-  /** WARNING: Must not be transactional due to delayed persist! */
+  /** Must not be transactional because the persist of updates is delayed. */
   @Override
   public void persist(LogEventData dto) {
     validateEvent(dto);
@@ -170,8 +171,8 @@ public class LogsPersistServiceImpl implements LogsPersistService {
 
     Shard shard = shards[TraceIdShards.shardFor(dto.getTraceId(), shards.length)];
     synchronized (shard.syncRoot) {
-      new PersistOperation(shard, dto).perform();
-      shard.processMaintenanceIfDue();
+      new PersistOperation(shard, dto).persistEvent();
+      shard.flushDeferredUpdatesIfDue();
     }
   }
 
@@ -197,16 +198,23 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     for (Map.Entry<Integer, List<LogEventData>> shardBatch : eventsByShard.entrySet()) {
       Shard shard = shards[shardBatch.getKey()];
       synchronized (shard.syncRoot) {
-        // Events are processed independently: one failing event does not drop the rest of the
-        // batch, mirroring the single-event behavior of the inbound handler.
-        for (LogEventData event : shardBatch.getValue()) {
-          try {
-            new PersistOperation(shard, event).perform();
-          } catch (RuntimeException e) {
-            log.warn("Persist failed for trace {}", event.getTraceId(), e);
-          }
-        }
-        shard.processMaintenanceIfDue();
+        persistEachIndependently(shard, shardBatch.getValue());
+        shard.flushDeferredUpdatesIfDue();
+      }
+    }
+  }
+
+  /**
+   * Persists the events of one shard one by one. A failing event is logged and does not prevent the
+   * remaining events of the batch from being persisted, mirroring the single-event behavior of the
+   * inbound handler.
+   */
+  private void persistEachIndependently(Shard shard, List<LogEventData> events) {
+    for (LogEventData event : events) {
+      try {
+        new PersistOperation(shard, event).persistEvent();
+      } catch (RuntimeException e) {
+        log.warn("Persist failed for trace {}", event.getTraceId(), e);
       }
     }
   }
@@ -234,14 +242,14 @@ public class LogsPersistServiceImpl implements LogsPersistService {
    * Creates the given exception hash row, or, when the same hash was concurrently created by
    * another shard or another application instance, loads and returns the existing row instead.
    *
-   * <p>Duplicate detection (see the integration test for the verified per-dialect behavior):
-   * PostgreSQL's translator surfaces a violated unique constraint as a {@link ValidationException}
-   * carrying a {@link DuplicateRecord} error. MariaDB's translator only recognizes indexes named
-   * after SummerB's {@code *_UNIQUE} convention (ours is {@code ux_exception_hash}), so there the
-   * violation stays untranslated and a {@link DuplicateKeyException} appears in the cause chain.
-   * {@link #isDuplicateRecordError(Throwable)} accepts either signal; any other failure is
-   * considered genuine and is rethrown, and so is the original failure if the follow-up lookup
-   * finds no row.
+   * <p>Duplicate detection (see the integration test for the verified per-dialect behavior) works
+   * as follows. PostgreSQL's translator surfaces a violated unique constraint as a {@link
+   * ValidationException} carrying a {@link DuplicateRecord} error. MariaDB's translator only
+   * recognizes indexes named after SummerB's {@code *_UNIQUE} convention (ours is {@code
+   * ux_exception_hash}), so there the violation stays untranslated and a {@link
+   * DuplicateKeyException} appears in the cause chain. {@link #isDuplicateRecordError(Throwable)}
+   * accepts either signal; any other failure is considered genuine and is rethrown, and so is the
+   * original failure if the follow-up lookup finds no row.
    */
   private ExceptionHashRow createOrAdoptExistingRow(
       String exceptionHash, ExceptionHashRow builtExceptionHashRow) {
@@ -276,6 +284,11 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     return ExceptionUtils.findExceptionOfType(e, DuplicateKeyException.class) != null;
   }
 
+  /**
+   * Refreshes the last seen time of the exception hash. The refresh is a best-effort freshness
+   * marker: a failure is logged and does not reach the caller, so that it cannot fail the
+   * persistence of other events. The next event of the same exception refreshes the time again.
+   */
   private void updateExceptionLastSeen(String exceptionHash, Long lastSeenAt) {
     try {
       ExceptionHashRow row =
@@ -289,14 +302,12 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       row.setLastSeenAt(lastSeenAt);
       exceptionHashRowService.update(row);
     } catch (Exception e) {
-      // lastSeenAt is a best-effort freshness marker; failure to refresh it must not affect
-      // event persistence
       log.warn("Failed to refresh lastSeenAt for exception hash {}", exceptionHash, e);
     }
   }
 
   /**
-   * Per-shard persistence state.
+   * Holds the per-shard persistence state.
    *
    * <p>Each shard owns the synchronization root and the deferred-maintenance machinery previously
    * shared by all events, so hot traces serialize only against traces mapping to the same shard.
@@ -305,9 +316,9 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     private final Object syncRoot = new Object();
 
     /**
-     * We use delayed persist here to improve performance by avoiding persistence of DB row each
-     * time we get log line. Of course, we're risking to lose these updates on node crash, but logs
-     * are not considered that valuable and node crash is actually quite unlikely to happen
+     * Delays the persist of span updates to improve performance, so the DB row is not persisted on
+     * each log line. Delayed updates may be lost on node crash, which is acceptable because logs
+     * are not considered that valuable and a node crash is quite unlikely.
      */
     private final KeyedDebouncingCaller<String, SpanRow> postponedPersist =
         new KeyedDebouncingCaller<>(
@@ -315,11 +326,11 @@ public class LogsPersistServiceImpl implements LogsPersistService {
 
     /**
      * Flushes expired {@link #postponedPersist} items when this shard stops receiving events. While
-     * events arrive, {@link #processMaintenanceIfDue()} flushes them and keeps postponing this
+     * events arrive, {@link #flushDeferredUpdatesIfDue()} flushes them and keeps postponing this
      * trigger, so it only fires after {@link #MAX_AGE} of inactivity.
      */
     private final IdleTrigger postponedPersistTrigger =
-        new IdleTrigger(postponedPersist::processExpired, syncRoot, MAX_AGE, MAINTENANCE_INTERVAL);
+        new IdleTrigger(postponedPersist::flushExpired, syncRoot, MAX_AGE, MAINTENANCE_INTERVAL);
 
     /**
      * Defers the exception hash row lastSeenAt refresh so a burst of the same exception costs one
@@ -330,29 +341,28 @@ public class LogsPersistServiceImpl implements LogsPersistService {
             LogsPersistServiceImpl.this::updateExceptionLastSeen, MAX_AGE, MAINTENANCE_INTERVAL);
 
     /**
-     * Flushes expired {@link #postponedExceptionLastSeen} items when this shard stops receiving
-     * events. While events arrive, {@link #processMaintenanceIfDue()} flushes them and keeps
-     * postponing this trigger, so it only fires after {@link #MAX_AGE} of inactivity.
+     * Behaves like {@link #postponedPersistTrigger}, but flushes expired {@link
+     * #postponedExceptionLastSeen} items.
      */
     private final IdleTrigger postponedExceptionLastSeenTrigger =
         new IdleTrigger(
-            postponedExceptionLastSeen::processExpired, syncRoot, MAX_AGE, MAINTENANCE_INTERVAL);
+            postponedExceptionLastSeen::flushExpired, syncRoot, MAX_AGE, MAINTENANCE_INTERVAL);
 
     private final Cache<String, SpanRow> spansCache =
         CacheBuilder.newBuilder().expireAfterWrite(MAX_AGE).build();
 
     /** Runs due deferred maintenance; must be called while holding {@link #syncRoot}. */
-    private void processMaintenanceIfDue() {
-      postponedPersist.processIfDue();
+    private void flushDeferredUpdatesIfDue() {
+      postponedPersist.flushIfDue();
       postponedPersistTrigger.postpone();
-      postponedExceptionLastSeen.processIfDue();
+      postponedExceptionLastSeen.flushIfDue();
       postponedExceptionLastSeenTrigger.postpone();
     }
   }
 
   /**
-   * Wrapping operation in command so that it would be easier for us to propagate cache changes upon
-   * transaction completion
+   * Wraps the persist operation in a command object so that cache changes are easy to propagate
+   * upon transaction completion.
    */
   private class PersistOperation {
     private final Shard shard;
@@ -365,7 +375,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       trimLongtextFieldsIfNeeded(event);
     }
 
-    public void perform() {
+    public void persistEvent() {
       try {
         save();
 
@@ -376,7 +386,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
           // TBD: Add javadoc to explain why are we doing invalidate here??
           spanUpdates.keySet().forEach(shard.spansCache::invalidate);
         }
-        throw new RuntimeException("PersistOperation failed", e);
+        throw new RuntimeException("Persisting of the event failed", e);
       }
     }
 
@@ -480,59 +490,96 @@ public class LogsPersistServiceImpl implements LogsPersistService {
 
       try {
         ExceptionHashCalculator.Result analysis =
-            exceptionHashCalculator.calculate(exceptionsChain, ownCodePackages.get());
-        List<List<StackTraceRow>> ownCodeFrames = analysis.ownCodeFrames();
+            exceptionHashCalculator.calculate(exceptionsChain, ownCodePackages.getBasePackages());
         // Only exceptions with own code frames in the stack trace get a filtered example, the hash
         // of the rest is calculated the fallback way
-        boolean ownCodeMode = ownCodeFrames.stream().anyMatch(frames -> !frames.isEmpty());
+        boolean ownCodeMode =
+            analysis.getOwnCodeFrames().stream().anyMatch(frames -> !frames.isEmpty());
 
         // Examples use the raw, as-seen names so they stay human-readable
-        StringBuilder stackTraceExample = new StringBuilder();
-        StringBuilder filteredStackTraceExample = new StringBuilder();
-        StringBuilder messageChainExample = new StringBuilder();
-
-        int exceptionIndex = 0;
-        for (ExceptionDescription ex : exceptionsChain) {
-          if (ex == null) {
-            continue;
-          }
-
-          appendExampleHeader(stackTraceExample, ex);
-          if (ex.getStackTrace() != null) {
-            for (StackTraceRow row : ex.getStackTrace()) {
-              if (row != null) {
-                stackTraceExample.append("    ").append(row).append('\n');
-              }
-            }
-          }
-
-          if (ownCodeMode) {
-            appendExampleHeader(filteredStackTraceExample, ex);
-            for (StackTraceRow row : ownCodeFrames.get(exceptionIndex)) {
-              filteredStackTraceExample.append("    ").append(row).append('\n');
-            }
-          }
-          exceptionIndex++;
-
-          if (!messageChainExample.isEmpty()) {
-            messageChainExample.append(" -> ");
-          }
-          messageChainExample
-              .append(lastName(ex))
-              .append(" \"")
-              .append(ex.getMessage() == null ? "(null)" : ex.getMessage())
-              .append("\"");
-        }
-
         ExceptionHashRow ret = new ExceptionHashRow();
-        ret.setExceptionHash(analysis.exceptionHash());
-        ret.setStackTraceExample(stackTraceExample.toString());
-        ret.setFilteredStackTraceExample(ownCodeMode ? filteredStackTraceExample.toString() : null);
-        ret.setMessageChainExample(messageChainExample.toString());
+        ret.setExceptionHash(analysis.getExceptionHash());
+        ret.setStackTraceExample(stackTraceExampleOf(exceptionsChain));
+        ret.setFilteredStackTraceExample(
+            ownCodeMode
+                ? filteredStackTraceExampleOf(exceptionsChain, analysis.getOwnCodeFrames())
+                : null);
+        ret.setMessageChainExample(messageChainExampleOf(exceptionsChain));
         ret.setLastSeenAt(event.getTimeStamp());
         return ret;
       } catch (Exception e) {
         throw new RuntimeException("Failed to build ExceptionHashRow", e);
+      }
+    }
+
+    /** Builds the example that shows every stack trace row of every exception of the chain. */
+    private static String stackTraceExampleOf(ExceptionDescription[] exceptionsChain) {
+      StringBuilder example = new StringBuilder();
+      for (ExceptionDescription ex : exceptionsChain) {
+        if (ex == null) {
+          continue;
+        }
+        appendExampleHeader(example, ex);
+        appendRows(example, ex.getStackTrace());
+      }
+      return example.toString();
+    }
+
+    /**
+     * Builds the example that shows only the own code frames of every exception of the chain.
+     *
+     * @param ownCodeFrames own code frames of every non-null exception of the chain, in order
+     */
+    private static String filteredStackTraceExampleOf(
+        ExceptionDescription[] exceptionsChain, List<List<StackTraceRow>> ownCodeFrames) {
+      StringBuilder example = new StringBuilder();
+      int exceptionIndex = 0;
+      for (ExceptionDescription ex : exceptionsChain) {
+        if (ex == null) {
+          continue;
+        }
+        appendExampleHeader(example, ex);
+        appendRows(example, ownCodeFrames.get(exceptionIndex));
+        exceptionIndex++;
+      }
+      return example.toString();
+    }
+
+    /**
+     * Builds the example that lists every exception of the chain as its simple class name followed
+     * by its message.
+     */
+    private static String messageChainExampleOf(ExceptionDescription[] exceptionsChain) {
+      StringBuilder example = new StringBuilder();
+      for (ExceptionDescription ex : exceptionsChain) {
+        if (ex == null) {
+          continue;
+        }
+        if (!example.isEmpty()) {
+          example.append(" -> ");
+        }
+        example
+            .append(simpleClassName(ex))
+            .append(" \"")
+            .append(ex.getMessage() == null ? "(null)" : ex.getMessage())
+            .append("\"");
+      }
+      return example.toString();
+    }
+
+    /** Appends the rows to the example as indented lines, one line per row. */
+    private static void appendRows(StringBuilder example, StackTraceRow[] rows) {
+      if (rows != null) {
+        appendRows(example, Arrays.asList(rows));
+      }
+    }
+
+    /** Appends the rows to the example as indented lines, one line per row. */
+    private static void appendRows(StringBuilder example, List<StackTraceRow> rows) {
+      for (StackTraceRow row : rows) {
+        if (row != null) {
+          example.append("    ").append(row).append('\n');
+        }
       }
     }
 
@@ -557,7 +604,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
           .append('\n');
     }
 
-    private static String lastName(ExceptionDescription ex) {
+    private static String simpleClassName(ExceptionDescription ex) {
       if (!StringUtils.hasText(ex.getExceptionClass())) {
         return "(null)";
       }

@@ -23,7 +23,7 @@ class VerifyRunnerTest {
 
   @TempDir Path tempDir;
 
-  /** Fetcher stub that replays scripted messages / results per trace id. */
+  /** Replays the scripted messages and results per trace id. */
   private static final class StubFetcher implements TraceLogFetcher {
     final Map<String, List<String>> traceMessages = new LinkedHashMap<>();
     final Map<String, TraceFetchResult> scriptedResults = new LinkedHashMap<>();
@@ -43,33 +43,36 @@ class VerifyRunnerTest {
       List<String> messages = traceMessages.get(traceId);
       if (messages != null) {
         messages.forEach(messageConsumer);
-        return TraceFetchResult.found();
+        return new TraceFetchResult.Builder().status(TraceFetchResult.Status.FOUND).build();
       }
-      return scriptedResults.getOrDefault(traceId, TraceFetchResult.notFound());
+      return scriptedResults.getOrDefault(
+          traceId,
+          new TraceFetchResult.Builder().status(TraceFetchResult.Status.NOT_FOUND).build());
     }
   }
 
-  private static TraceReference referenceOf(
+  private static TraceReferenceDto referenceOf(
       String traceId, List<String> messages, TraceMetrics metrics) {
     messages.forEach(metrics::update);
-    return new TraceReference(
-        traceId,
-        metrics.getEventCount(),
-        0,
-        metrics.getTotalMessagesLength(),
-        metrics.messagesHash());
+    return new TraceReferenceDto.Builder()
+        .traceId(traceId)
+        .eventCount(metrics.getEventCount())
+        .lineCount(0)
+        .totalMessagesLength(metrics.getTotalMessagesLength())
+        .messagesHash(metrics.messagesHash())
+        .build();
   }
 
-  private static TraceReference referenceOf(String traceId, String... messages) {
+  private static TraceReferenceDto referenceOf(String traceId, String... messages) {
     return referenceOf(traceId, List.of(messages), new TraceMetrics());
   }
 
   /** Writes a reference file containing exactly the given trace records. */
-  private String writeReference(String fileName, TraceReference... traces) throws IOException {
+  private String writeReference(String fileName, TraceReferenceDto... traces) throws IOException {
     Path file = tempDir.resolve(fileName);
     try (ReferenceFileWriter writer = new ReferenceFileWriter(file.toString())) {
-      writer.writeRunHeader(new ReferenceRunHeader());
-      for (TraceReference trace : traces) {
+      writer.writeRunHeader(new ReferenceRunHeaderDto());
+      for (TraceReferenceDto trace : traces) {
         writer.writeTrace(trace);
       }
     }
@@ -121,7 +124,7 @@ class VerifyRunnerTest {
     assertEquals(1, result.getTracesChecked());
     assertEquals(1, result.getMissingTraces());
     assertEquals("50.0", result.missingPercentage());
-    assertEquals(List.of("t2"), result.getSamples().get(VerifyResult.SAMPLE_MISSING));
+    assertEquals(List.of("t2"), result.getSamples().get(VerifyResult.Mismatch.MISSING));
   }
 
   @Test
@@ -138,7 +141,7 @@ class VerifyRunnerTest {
     assertTrue(
         result
             .getSamples()
-            .get(VerifyResult.SAMPLE_EVENTS_COUNT)
+            .get(VerifyResult.Mismatch.EVENTS_COUNT)
             .get(0)
             .startsWith("t1: expected 2 events, got 1"));
   }
@@ -159,7 +162,7 @@ class VerifyRunnerTest {
     assertTrue(
         result
             .getSamples()
-            .get(VerifyResult.SAMPLE_MESSAGES_LENGTH)
+            .get(VerifyResult.Mismatch.MESSAGES_LENGTH)
             .get(0)
             .startsWith("t1: expected 5 bytes, got 6"));
   }
@@ -179,7 +182,7 @@ class VerifyRunnerTest {
     assertEquals(0, result.getEventCountMismatches());
     assertEquals(0, result.getMessagesLengthMismatches());
     assertEquals(1, result.getMessagesHashMismatches());
-    assertEquals(List.of("t1"), result.getSamples().get(VerifyResult.SAMPLE_MESSAGES_HASH));
+    assertEquals(List.of("t1"), result.getSamples().get(VerifyResult.Mismatch.MESSAGES_HASH));
   }
 
   @Test
@@ -202,7 +205,12 @@ class VerifyRunnerTest {
   void fetchErrorsAreCountedSeparatelyAndFailTheRun() throws IOException {
     StubFetcher fetcher = new StubFetcher();
     fetcher.traceMessages.put("t1", List.of("hello"));
-    fetcher.scriptedResults.put("t2", TraceFetchResult.error("HTTP 500"));
+    fetcher.scriptedResults.put(
+        "t2",
+        new TraceFetchResult.Builder()
+            .status(TraceFetchResult.Status.ERROR)
+            .errorMessage("HTTP 500")
+            .build());
     String input =
         writeReference("errors.jsonl", referenceOf("t1", "hello"), referenceOf("t2", "hello"));
 
@@ -212,7 +220,7 @@ class VerifyRunnerTest {
     assertEquals(1, result.getTracesChecked());
     assertEquals(1, result.getFetchErrors());
     assertEquals(0, result.getMissingTraces());
-    List<String> samples = result.getSamples().get(VerifyResult.SAMPLE_FETCH_ERRORS);
+    List<String> samples = result.getSamples().get(VerifyResult.Mismatch.FETCH_ERRORS);
     assertEquals(1, samples.size());
     assertTrue(samples.get(0).startsWith("t2: HTTP 500"));
   }

@@ -119,8 +119,8 @@ class LogEventDataAdapterLogbackImplTest {
   }
 
   /**
-   * Creates a context with the MDC adapter Logback's SLF4J provider would normally install: bare
-   * {@code new LoggerContext()} instances have none, which breaks lazy MDC snapshotting.
+   * Creates the same context as the {@code newLoggerContext} method of {@link
+   * DLogAppenderLogbackTest}.
    */
   private static LoggerContext newLoggerContext() {
     LoggerContext context = new LoggerContext();

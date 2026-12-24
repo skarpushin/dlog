@@ -10,7 +10,7 @@ databaseChangeLog:
         - delete:
             tableName: spans
         - customChange:
-            class: org.dlog.webapp.config.DeleteFlatLayoutLogFilesChange
+            class: org.dlog.webapp.logs_persister.DeleteFlatLayoutLogFilesChange
             basePath: ${logdataBasePath}
         - addColumn:
             tableName: spans

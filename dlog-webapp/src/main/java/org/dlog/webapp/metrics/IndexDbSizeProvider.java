@@ -1,10 +1,14 @@
 package org.dlog.webapp.metrics;
 
-/** Provides size occupied by the logs index database. Implementation is dialect-specific */
+/**
+ * Provides the size occupied by the logs index database. The implementation is dialect-specific.
+ */
 public interface IndexDbSizeProvider {
 
   /**
-   * @return size of the logs index database in bytes, negative value when it cannot be determined
+   * Returns the size of the logs index database in bytes, or a negative value when it cannot be
+   * determined. A failing query is one such case: the implementation logs it and answers a negative
+   * value, so that the metrics page still shows the rest of the metrics.
    */
   long getIndexDbSizeBytes();
 }

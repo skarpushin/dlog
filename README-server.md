@@ -155,11 +155,11 @@ tables that the Web UI queries.
 A scheduled task runs every `maintenance.cleanup.interval-seconds` seconds (code default `60`,
 shipped `application.properties` sets the same value) and applies two clean-up passes:
 
-* **Size pass** - while the storage folder occupies more than `maintenance.max-logs-size` in
-  allocated on-disk bytes, the oldest traces are deleted until the folder is back under the limit.
-  Allocated size can exceed the sum of apparent file sizes, especially for many small files. The
-  value is a human-readable size: a plain byte count or `<n> KB`/`MB`/`GB` with a space before the
-  unit (1024-based), e.g.
+* **Size pass** - while the stored log files sum up to more than `maintenance.max-logs-size`, the
+  oldest traces are deleted until they are back under the limit. File sizes are summed as the
+  filesystem reports them; blocks allocated around small files are not counted, so a folder of many
+  small files can occupy more disk than this limit. The value is a human-readable size: a plain
+  byte count or `<n> KB`/`MB`/`GB` with a space before the unit (1024-based), e.g.
   `50 GB`, not `50GB`. The property is required (no code default); the shipped
   `application.properties` sets `10 GB`.
 * **Age pass** - traces whose root span finished more than `maintenance.cleanup.maxage-days` days
@@ -263,8 +263,9 @@ Server ingestion and persistence:
 
 * At most 10 000 events are in flight between the network and persistence. Beyond that the server
   pauses reading on the connection - TCP backpressure propagates to the client - and resumes once
-  at least 1 000 permits are free again. The server never discards events; slow clients are slowed
-  down instead.
+  at least 1 000 permits are free again. The server never discards events to shed load; slow
+  clients are slowed down instead. An event whose persistence fails is logged with its cause chain
+  and dropped, while the other events of its batch are still persisted.
 * `logs-persist.shards` (default `4`) - number of persist workers/locks, also used to shard the
   trace file streams by trace id.
 * `logs-persist.max-batch` (default `100`) - maximum number of events one shard worker persists in

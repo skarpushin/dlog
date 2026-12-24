@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -12,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
+import java.util.zip.GZIPOutputStream;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.webapp.utils.StorageSize;
 import org.junit.jupiter.api.Test;
@@ -150,8 +153,8 @@ class LogLinesIoServiceFileBasedImplTest {
       Files.write(traceDir.resolve("t1_1"), new byte[50]);
 
       assertEquals(
-          StorageSize.allocatedBytes(traceDir.resolve("t1"))
-              + StorageSize.allocatedBytes(traceDir.resolve("t1_1")),
+          StorageSize.sizeBytes(traceDir.resolve("t1"))
+              + StorageSize.sizeBytes(traceDir.resolve("t1_1")),
           io.delete("t1", BUCKET_MILLIS));
       assertFalse(Files.exists(traceDir.resolve("t1")));
       assertFalse(Files.exists(traceDir.resolve("t1_1")));
@@ -177,7 +180,7 @@ class LogLinesIoServiceFileBasedImplTest {
       Path traceFile =
           LogLinesIoServiceFileBasedImpl.bucketDir(tempDir.toString(), "trace-z", BUCKET_MILLIS)
               .resolve("trace-z");
-      long expectedSize = StorageSize.allocatedBytes(traceFile);
+      long expectedSize = StorageSize.sizeBytes(traceFile);
       assertTrue(expectedSize > 0);
       assertEquals(expectedSize, io.delete("trace-z", BUCKET_MILLIS));
       assertFalse(Files.exists(traceFile));
@@ -187,7 +190,7 @@ class LogLinesIoServiceFileBasedImplTest {
   }
 
   @Test
-  void reportsAllocatedBytesAfterDeferredClose() throws Exception {
+  void reportsFileSizeAfterDeferredClose() throws Exception {
     List<Long> reportedBytes = new CopyOnWriteArrayList<>();
     LogLinesIoServiceFileBasedImpl io =
         new LogLinesIoServiceFileBasedImpl(
@@ -204,7 +207,7 @@ class LogLinesIoServiceFileBasedImplTest {
 
       waitForReports(reportedBytes, 1);
 
-      assertEquals(List.of(StorageSize.allocatedBytes(traceFile)), reportedBytes);
+      assertEquals(List.of(StorageSize.sizeBytes(traceFile)), reportedBytes);
     } finally {
       io.deleteAll();
     }
@@ -230,12 +233,16 @@ class LogLinesIoServiceFileBasedImplTest {
 
       assertEquals(
           List.of(
-              StorageSize.allocatedBytes(traceDir.resolve("trace-roll")),
-              StorageSize.allocatedBytes(traceDir.resolve("trace-roll_1"))),
+              sizeOfTraceFile(traceDir, "trace-roll"), sizeOfTraceFile(traceDir, "trace-roll_1")),
           reportedBytes);
     } finally {
       io.deleteAll();
     }
+  }
+
+  /** Size of the trace file with the given name in the given directory. */
+  private static long sizeOfTraceFile(Path traceDir, String fileName) {
+    return StorageSize.sizeBytes(traceDir.resolve(fileName));
   }
 
   @Test
@@ -306,6 +313,104 @@ class LogLinesIoServiceFileBasedImplTest {
       assertEquals(List.of("new bucket"), newBucket);
     } finally {
       io.deleteAll();
+    }
+  }
+
+  @Test
+  void unterminatedTailOfAFileEndsTheTraversalOfItsEvents() throws Exception {
+    // Given: a trace file whose last line has no line feed yet, as while it is being written to
+    LogLinesIoServiceFileBasedImpl io = new LogLinesIoServiceFileBasedImpl(tempDir.toString());
+    try {
+      writeGzipTraceFile("trace-tail", "{\"message\":\"complete\"}\n{\"message\":\"parti");
+      List<String> messages = new ArrayList<>();
+
+      // When
+      io.pump("trace-tail", BUCKET_MILLIS, dto -> collectMessage(dto, messages));
+
+      // Then: the complete event is delivered and the incomplete one is not
+      assertEquals(List.of("complete"), messages);
+    } finally {
+      io.deleteAll();
+    }
+  }
+
+  @Test
+  void storedLineThatCannotBeDeserializedEndsTheTraversal() throws Exception {
+    // Given: a trace file with a line that is not JSON between two valid lines
+    LogLinesIoServiceFileBasedImpl io = new LogLinesIoServiceFileBasedImpl(tempDir.toString());
+    try {
+      writeGzipTraceFile(
+          "trace-corrupt", "{\"message\":\"first\"}\nthis is not json\n{\"message\":\"third\"}\n");
+      List<String> messages = new ArrayList<>();
+
+      // When: the traversal reaches the line which cannot be deserialized
+      io.pump("trace-corrupt", BUCKET_MILLIS, dto -> collectMessage(dto, messages));
+
+      // Then: it ends without an exception, after the event stored before that line
+      assertEquals(List.of("first"), messages);
+    } finally {
+      io.deleteAll();
+    }
+  }
+
+  @Test
+  void exceptionOfTheConsumerEndsTheTraversal() throws Exception {
+    // Given: a stored trace file and a consumer which throws on its first line
+    LogLinesIoServiceFileBasedImpl io = new LogLinesIoServiceFileBasedImpl(tempDir.toString());
+    try {
+      writeGzipTraceFile("trace-consumer", "first\nsecond\n");
+      List<String> linesAfterTheFirst = new ArrayList<>();
+
+      // When
+      io.pumpJson(
+          "trace-consumer",
+          BUCKET_MILLIS,
+          line -> {
+            if (linesAfterTheFirst.isEmpty() && "first".equals(line)) {
+              throw new IllegalArgumentException("consumer stopped");
+            }
+            return linesAfterTheFirst.add(line);
+          });
+
+      // Then: the traversal ended at the exception and did not reach the caller
+      assertEquals(List.of(), linesAfterTheFirst);
+    } finally {
+      io.deleteAll();
+    }
+  }
+
+  @Test
+  void failureToDeleteAllStoredLogsIsLoggedInsteadOfThrown() throws Exception {
+    // Given: a stored trace file in a directory which does not allow its deletion
+    LogLinesIoServiceFileBasedImpl io = new LogLinesIoServiceFileBasedImpl(tempDir.toString());
+    Path traceFile = tempDir.resolve("cannot-be-deleted");
+    Files.write(traceFile, new byte[10]);
+    assertTrue(tempDir.toFile().setWritable(false));
+    try {
+      // When
+      io.deleteAll();
+
+      // Then: the file is still there and the failure did not reach the caller
+      assertTrue(Files.exists(traceFile));
+    } finally {
+      tempDir.toFile().setWritable(true);
+      io.deleteAll();
+    }
+  }
+
+  /** Consumer of a pumped event that collects its message and always asks for the next event. */
+  private static boolean collectMessage(LogEventData dto, List<String> messages) {
+    return messages.add(dto.getMessage());
+  }
+
+  /** Writes the given uncompressed content as the only trace file of the given trace. */
+  private void writeGzipTraceFile(String traceId, String content) throws IOException {
+    Path traceFile =
+        LogLinesIoServiceFileBasedImpl.bucketDir(tempDir.toString(), traceId, BUCKET_MILLIS)
+            .resolve(traceId);
+    Files.createDirectories(traceFile.getParent());
+    try (GZIPOutputStream out = new GZIPOutputStream(Files.newOutputStream(traceFile))) {
+      out.write(content.getBytes(StandardCharsets.UTF_8));
     }
   }
 }

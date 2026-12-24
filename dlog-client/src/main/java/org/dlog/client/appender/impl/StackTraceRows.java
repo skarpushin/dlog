@@ -15,6 +15,8 @@ public final class StackTraceRows {
   private StackTraceRows() {}
 
   /**
+   * Converts Java stack trace frames into wire stack trace rows.
+   *
    * @param stackTrace Java stack trace frames, in call order
    * @return wire stack trace rows mirroring the given frames
    */

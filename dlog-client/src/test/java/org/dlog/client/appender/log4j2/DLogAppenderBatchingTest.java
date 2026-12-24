@@ -122,9 +122,9 @@ class DLogAppenderBatchingTest {
   }
 
   /**
-   * Records the messages of every batch handed to {@link LogEventSender#sendBatch(List)}; the
-   * default interface method would loop {@code send()} per event, so this class overrides it to
-   * prove the appender submits one batch, not N single events.
+   * Records the messages of every batch handed to {@link LogEventSender#sendBatch(List)}. The
+   * single-event {@link LogEventSender#send(LogEventData)} throws, which proves that the appender
+   * submits one batch instead of N single events.
    */
   private static final class RecordingBatchSender implements LogEventSender {
     final List<List<String>> batches = new ArrayList<>();
@@ -158,7 +158,7 @@ class DLogAppenderBatchingTest {
     }
   }
 
-  /** Sender that only becomes ready after the test triggers its readiness callback. */
+  /** Becomes ready only after the test triggers its readiness callback. */
   private static final class CallbackSender
       implements LogEventSender, LogEventSenderConnectionStatus {
     final AtomicReference<Runnable> readyCallback = new AtomicReference<>();
@@ -170,17 +170,29 @@ class DLogAppenderBatchingTest {
     }
 
     @Override
+    public int getAvailableWriteSlots() {
+      return Integer.MAX_VALUE;
+    }
+
+    @Override
     public void setSenderReadyCallback(Runnable callback) {
       readyCallback.set(callback);
     }
 
     @Override
     public void send(LogEventData logEventData) {
-      // batched dispatch goes through send(List); nothing to record here
+      // batched dispatch goes through sendBatch(List); nothing to record here
+    }
+
+    @Override
+    public void sendBatch(List<LogEventData> batch) {
+      for (LogEventData logEventData : batch) {
+        send(logEventData);
+      }
     }
   }
 
-  /** Adapter exposing the Log4j event's formatted message for order assertions. */
+  /** Exposes the Log4j event's formatted message so that assertions can check the event order. */
   private static final class MessagedDataAdapter implements LogEventDataAdapter {
     private final String message;
 
@@ -287,7 +299,9 @@ class DLogAppenderBatchingTest {
     }
   }
 
-  /** Like {@link #waitUntil(BooleanSupplier)}, re-firing {@code signal} between checks. */
+  /**
+   * Behaves like {@link #waitUntil(BooleanSupplier)} and re-fires {@code signal} between checks.
+   */
   private static void waitUntil(BooleanSupplier condition, Runnable signalBetweenChecks)
       throws InterruptedException {
     long deadline = System.currentTimeMillis() + 10_000;

@@ -1,25 +1,27 @@
 package org.dlog.webapp.config;
 
+import static org.dlog.webapp.MvcActions.asUser;
+import static org.dlog.webapp.MvcActions.header;
+import static org.dlog.webapp.MvcActions.inSession;
+import static org.dlog.webapp.MvcActions.parameter;
+import static org.dlog.webapp.MvcActions.withCsrf;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
-import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.Arrays;
 import java.util.List;
-import org.dlog.webapp.controllers.ActionsController;
+import org.dlog.webapp.MvcActions;
 import org.dlog.webapp.controllers.ExceptionsController;
 import org.dlog.webapp.controllers.IndexController;
+import org.dlog.webapp.controllers.MaintenanceRestController;
 import org.dlog.webapp.controllers.MetricsController;
 import org.dlog.webapp.controllers.OwnCodePackagesController;
+import org.dlog.webapp.controllers.TraceController;
 import org.dlog.webapp.controllers.TraceLogsController;
+import org.dlog.webapp.security.DLogRoles;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -37,8 +39,6 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.savedrequest.RequestCache;
 import org.springframework.security.web.savedrequest.SavedRequest;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
@@ -59,9 +59,16 @@ class SecurityConfigTest {
   private static final AnnotationConfigWebApplicationContext applicationContext =
       new AnnotationConfigWebApplicationContext();
 
-  /** Context emulating the database login profile: form login over an in-memory user store. */
+  /**
+   * This context emulates the database login profile, that is, form login over an in-memory user
+   * store.
+   */
   private static final AnnotationConfigWebApplicationContext formLoginApplicationContext =
       new AnnotationConfigWebApplicationContext();
+
+  private static MvcActions mvc;
+
+  private static MvcActions formLoginMvc;
 
   @BeforeAll
   static void setUpContext() {
@@ -74,62 +81,62 @@ class SecurityConfigTest {
     formLoginApplicationContext.register(
         SecurityConfig.class, FormLoginConfig.class, TestWebMvcConfig.class);
     formLoginApplicationContext.refresh();
+
+    mvc = MvcActions.behindSecurity(applicationContext);
+    formLoginMvc = MvcActions.behindSecurity(formLoginApplicationContext);
+  }
+
+  @AfterAll
+  static void closeContexts() {
+    applicationContext.close();
+    formLoginApplicationContext.close();
   }
 
   @ParameterizedTest
   @ValueSource(strings = {"ADMIN", "DLOG"})
   void actuatorEndpointsAreAccessibleForAdminAndDlogRoles(String role) throws Exception {
-    MockMvc mockMvc =
-        MockMvcBuilders.webAppContextSetup(applicationContext).apply(springSecurity()).build();
-
     for (String actuatorPath : ACTUATOR_PATHS) {
-      mockMvc
-          .perform(get(actuatorPath).with(user("probe-user").roles(role)))
-          .andExpect(status().isOk());
+      mvc.get(actuatorPath, asUser("probe-user", role));
+
+      assertEquals(200, mvc.status(), actuatorPath);
     }
   }
 
   @Test
   void actuatorEndpointsAreForbiddenForRegularUsers() throws Exception {
-    MockMvc mockMvc =
-        MockMvcBuilders.webAppContextSetup(applicationContext).apply(springSecurity()).build();
-
     for (String actuatorPath : ACTUATOR_PATHS) {
-      mockMvc
-          .perform(get(actuatorPath).with(user("probe-user").roles("USER")))
-          .andExpect(status().isForbidden());
+      mvc.get(actuatorPath, asUser("probe-user", "USER"));
+
+      assertEquals(403, mvc.status(), actuatorPath);
     }
   }
 
   @Test
   void actuatorEndpointsAreForbiddenForAnonymousRequests() throws Exception {
-    MockMvc mockMvc =
-        MockMvcBuilders.webAppContextSetup(applicationContext).apply(springSecurity()).build();
-
     for (String actuatorPath : ACTUATOR_PATHS) {
-      mockMvc.perform(get(actuatorPath)).andExpect(status().isForbidden());
+      mvc.get(actuatorPath);
+
+      assertEquals(403, mvc.status(), actuatorPath);
     }
   }
 
   @Test
   void otherAuthenticatedEndpointsAreAccessibleForDlogRole() throws Exception {
-    MockMvc mockMvc =
-        MockMvcBuilders.webAppContextSetup(applicationContext).apply(springSecurity()).build();
+    mvc.get("/probe/any-authenticated", asUser("probe-user", "DLOG"));
 
-    mockMvc
-        .perform(get("/probe/any-authenticated").with(user("probe-user").roles("DLOG")))
-        .andExpect(status().isOk());
+    assertEquals(200, mvc.status());
   }
 
   @Test
   void allWebUiControllersGrantAccessToBothAdminAndDlogRoles() {
     for (Class<?> controller :
         List.of(
-            ActionsController.class,
+            MaintenanceRestController.class,
             ExceptionsController.class,
             IndexController.class,
             MetricsController.class,
             OwnCodePackagesController.class,
+            TraceController.class,
             TraceLogsController.class)) {
       Secured secured = controller.getAnnotation(Secured.class);
       assertNotNull(secured, controller.getSimpleName() + " has no @Secured annotation");
@@ -208,39 +215,31 @@ class SecurityConfigTest {
 
   @Test
   void loginAfterChromeDevToolsProbeRedirectsToInitiallyRequestedPage() throws Exception {
-    MockMvc mockMvc =
-        MockMvcBuilders.webAppContextSetup(formLoginApplicationContext)
-            .apply(springSecurity())
-            .build();
-
     MockHttpSession session = new MockHttpSession();
 
     // Unauthenticated access to the trace page: it gets cached and login is requested
-    mockMvc
-        .perform(get("/trace/g4YYcX43").session(session).header("Accept", "text/html"))
-        .andExpect(status().is3xxRedirection())
-        .andExpect(redirectedUrl("http://localhost/login"));
+    formLoginMvc.get("/trace/g4YYcX43", inSession(session), header("Accept", "text/html"));
+    assertEquals(302, formLoginMvc.status());
+    assertEquals("http://localhost/login", formLoginMvc.redirectedUrl());
 
     // Chrome DevTools probe arrives while still unauthenticated: it must not replace the
     // cached trace page
-    mockMvc
-        .perform(
-            get("/.well-known/appspecific/com.chrome.devtools.json")
-                .session(session)
-                .header("Accept", "*/*"))
-        .andExpect(status().is3xxRedirection())
-        .andExpect(redirectedUrl("http://localhost/login"));
+    formLoginMvc.get(
+        "/.well-known/appspecial/com.chrome.devtools.json",
+        inSession(session),
+        header("Accept", "*/*"));
+    assertEquals(302, formLoginMvc.status());
+    assertEquals("http://localhost/login", formLoginMvc.redirectedUrl());
 
     // After a successful login the user lands on the trace page, not on the probe URL
-    mockMvc
-        .perform(
-            post("/login")
-                .session(session)
-                .param("username", "probe-user")
-                .param("password", "password")
-                .with(csrf()))
-        .andExpect(status().is3xxRedirection())
-        .andExpect(redirectedUrl("http://localhost/trace/g4YYcX43?continue"));
+    formLoginMvc.post(
+        "/login",
+        inSession(session),
+        parameter("username", "probe-user"),
+        parameter("password", "password"),
+        withCsrf());
+    assertEquals(302, formLoginMvc.status());
+    assertEquals("http://localhost/trace/g4YYcX43?continue", formLoginMvc.redirectedUrl());
   }
 
   /** Spring Security needs this bean to build {@code requestMatchers} based rules. */

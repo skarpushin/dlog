@@ -55,7 +55,7 @@ public @interface DLogTrace {
   String value() default "";
 
   /**
-   * Specifies where an exception thrown by the method is logged.
+   * Selects one of the {@link DLogExceptionLoggingMode} modes for this method.
    *
    * @see DLogExceptionLoggingMode
    * @see EnableDLogAopBasedMethodsLogging

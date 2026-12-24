@@ -11,15 +11,16 @@ import org.dlog.client.appender.impl.LogEventDataMapperImpl;
 import org.dlog.client.appender.impl.MicroserviceExecutionInfoStaticImpl;
 import org.dlog.client.appender.log4j2.DLogAppender;
 import org.dlog.client.appender.log4j2.LogEventDataAdapterFactoryLog4j2Impl;
+import org.dlog.shared.netty.ExceptionUtils;
 import org.slf4j.LoggerFactory;
 
 /**
- * Orchestrates a complete generation run: worker threads, the logging pipeline, reference file and
- * summary.
+ * Orchestrates a complete generation run, which comprises the worker threads, the logging pipeline,
+ * the reference file and the summary.
  *
- * <p>Logs are submitted end to end exactly like a real application does: workers call slf4j loggers
- * inside root spans, events flow through log4j2 into {@link DLogAppender}, which dispatches them
- * over a single {@link DLogConnection} to the DLog server with its own retry and reconnection
+ * <p>Logs are submitted end to end exactly like a real application does. Workers call slf4j loggers
+ * inside root spans, and events flow through log4j2 into {@link DLogAppender}, which dispatches
+ * them over a single {@link DLogConnection} to the DLog server with its own retry and reconnection
  * behavior. By default, generation paces the event stream: every event is preceded by a uniformly
  * random pause of 0 to {@code --event-delay-millis} milliseconds (default 4 ms), so events arrive
  * at a realistic pace instead of a flood. With {@code --event-delay-millis 0} generation runs at
@@ -33,12 +34,12 @@ import org.slf4j.LoggerFactory;
  * already buffered by the appender are drained before the connection is closed as a best-effort
  * shutdown flush.
  *
- * <p>The generator is a pure producer: it sends data and records reference data, exactly like a
+ * <p>The generator is a pure producer that sends data and records reference data, exactly like a
  * real application. It performs no validation or verification of the communication between the
  * client and the server, and the run never fails because of discarded events or undelivered writes.
- * The exit code reflects only local failures: authentication that did not succeed within the
- * startup budget, reference-file I/O errors, and generation errors. Dispatch and delivery counters
- * are recorded in the summary as informational diagnostics only.
+ * The exit code reflects only local failures, which are authentication that did not succeed within
+ * the startup budget, reference-file I/O errors, and generation errors. Dispatch and delivery
+ * counters are recorded in the summary as informational diagnostics only.
  */
 public class GenerationRunner {
   private static final long GRACE_PERIOD_MILLIS = 30_000;
@@ -54,7 +55,10 @@ public class GenerationRunner {
     this.config = config;
   }
 
-  /** Runs generation to completion. Returns the process exit code: 0 success, 1 failure. */
+  /**
+   * Runs generation to completion. Returns the process exit code, which is 0 on success and 1 on
+   * failure.
+   */
   public int run() {
     DLogAppender appender = initializeLoggingPipeline();
     if (appender == null) {
@@ -71,8 +75,7 @@ public class GenerationRunner {
     try {
       writer = new ReferenceFileWriter(config.getOutput());
     } catch (IOException e) {
-      System.err.println(
-          "Cannot open reference file '" + config.getOutput() + "': " + e.getMessage());
+      ErrorReports.print("Cannot open reference file '" + config.getOutput() + "'", e);
       return 1;
     }
 
@@ -109,7 +112,7 @@ public class GenerationRunner {
       }
       return finish(control, executor, writer, appender, connection, runId, startedAtMillis);
     } catch (IOException e) {
-      control.markFailed("Cannot write reference file: " + e.getMessage());
+      control.markFailed("Cannot write reference file: " + ExceptionUtils.getAllMessagesRaw(e));
       return finish(control, executor, writer, appender, connection, runId, startedAtMillis);
     } catch (InterruptedException e) {
       control.requestStop();
@@ -150,10 +153,10 @@ public class GenerationRunner {
   }
 
   /**
-   * Builds the per-event pacing hook for generation workers: a uniformly random pause of 0 to
-   * {@code --event-delay-millis} milliseconds before each event, or a no-op when the delay is 0
-   * (full speed). The pauses use a dedicated {@link Random} (not the worker's seeded one), so the
-   * same {@code --seed} still reproduces the same generated data regardless of pacing. Pauses are
+   * Builds the per-event pacing hook for generation workers, which applies a uniformly random pause
+   * of 0 to {@code --event-delay-millis} milliseconds before each event, or no pause when the delay
+   * is 0. The pauses use a dedicated {@link Random} (not the worker's seeded one), so the same
+   * {@code --seed} still reproduces the same generated data regardless of pacing. Pauses are
    * skipped once a graceful stop is requested, so the in-flight trace finishes at full speed within
    * the grace period.
    */
@@ -224,8 +227,9 @@ public class GenerationRunner {
   }
 
   /**
-   * Waits (bounded) until the appender dispatched every event and the connection completed every
-   * accepted write, so everything logged via slf4j has been handed to the network before shutdown.
+   * Waits, bounded by a timeout, until the appender has dispatched every event and the connection
+   * has completed every accepted write, so everything logged via slf4j reaches the network before
+   * shutdown.
    */
   private void drain(DLogAppender appender, DLogConnection connection) {
     long deadline = System.currentTimeMillis() + DRAIN_TIMEOUT_MILLIS;
@@ -241,8 +245,8 @@ public class GenerationRunner {
     }
   }
 
-  private ReferenceRunHeader buildRunHeader(String runId, long seed, long startedAtMillis) {
-    ReferenceRunHeader header = new ReferenceRunHeader();
+  private ReferenceRunHeaderDto buildRunHeader(String runId, long seed, long startedAtMillis) {
+    ReferenceRunHeaderDto header = new ReferenceRunHeaderDto();
     header.setRunId(runId);
     header.setStartedAt(Instant.ofEpochMilli(startedAtMillis).toString());
     header.setSeed(seed);
@@ -274,7 +278,10 @@ public class GenerationRunner {
     }
   }
 
-  /** Package-visible so {@link ThroughputRunner} writes the same summary record format. */
+  /**
+   * Writes the run summary record; this method is package-visible so that {@link ThroughputRunner}
+   * writes the same record format.
+   */
   static void writeSummary(
       ReferenceFileWriter writer,
       GenerationControl control,
@@ -284,7 +291,7 @@ public class GenerationRunner {
       long discarded,
       long acceptedWrites,
       long asynchronousWriteFailures) {
-    ReferenceRunSummary summary = new ReferenceRunSummary();
+    ReferenceRunSummaryDto summary = new ReferenceRunSummaryDto();
     summary.setRunId(runId);
     summary.setTracesCompleted(control.getCompletedTraces());
     summary.setElapsedMillis(System.currentTimeMillis() - startedAtMillis);
@@ -295,12 +302,12 @@ public class GenerationRunner {
     try {
       writer.writeSummary(summary);
     } catch (IOException e) {
-      System.err.println("Cannot write summary record: " + e.getMessage());
+      ErrorReports.print("Cannot write the summary record", e);
     }
     try {
       writer.close();
     } catch (IOException e) {
-      System.err.println("Cannot close reference file: " + e.getMessage());
+      ErrorReports.print("Cannot close the reference file", e);
     }
   }
 

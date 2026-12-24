@@ -13,12 +13,11 @@ import org.dlog.shared.dto.LogEventData;
 import org.springframework.util.StringUtils;
 
 /**
- * This implementation will fix missing TraceID if any, by keeping track of thread names and mapping
- * them to generated TraceIds. This should not be relied upon as it is actually last resort so that
- * we do not lose logs.
+ * Assigns a generated trace ID to events that lack one by mapping thread names to generated IDs.
+ * This fallback prevents loss of log lines and must not be relied upon as the primary trace ID
+ * source.
  *
- * <p>In your client code make sure to wrap all executions in span, especially take care of
- * asynchronous ones
+ * <p>Caller code wraps its executions in spans, especially asynchronous ones.
  */
 public class LogEventDataMapperNoTraceIdFixImpl implements LogEventDataMapper {
   private final LogEventDataMapper actual;

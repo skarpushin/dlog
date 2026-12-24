@@ -12,7 +12,8 @@ public interface SpanRowService extends EasyCrudService<String, SpanRow> {
   List<String> getServiceNames();
 
   /**
-   * @return the single bucket shared by all rows of the trace, or null if the trace has no rows
+   * Finds the single bucket shared by all rows of the given trace. Returns {@code null} if the
+   * trace has no rows.
    */
   @SqlQuery("SELECT bucket FROM spans WHERE trace_id = :traceId LIMIT 1")
   Long findTraceBucket(String traceId);

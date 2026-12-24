@@ -10,30 +10,30 @@ public interface ExceptionInstanceRowService extends EasyCrudService<Long, Excep
 
   @SqlQuery(
       """
-          SELECT inst.exception_id as exception_id, count(inst.id) as count
-          FROM exception_instances inst
-          WHERE inst.seen_at >= :since
-          GROUP BY inst.exception_id
+          SELECT exception_instances.exception_id as exception_id, count(exception_instances.id) as count
+          FROM exception_instances
+          WHERE exception_instances.seen_at >= :since
+          GROUP BY exception_instances.exception_id
       """)
-  List<ExceptionCount> getExceptionCounts(long since);
+  List<ExceptionCount> getExceptionCountsSince(long since);
 
   @SqlQuery(
       """
-          SELECT DISTINCT inst.exception_id as exception_id, inst.user_id as str
-          FROM exception_instances inst
+          SELECT DISTINCT exception_instances.exception_id as exception_id, exception_instances.user_id as str
+          FROM exception_instances
           WHERE
-            inst.seen_at >= :since
-            AND inst.user_id IS NOT NULL
+            exception_instances.seen_at >= :since
+            AND exception_instances.user_id IS NOT NULL
       """)
-  List<AffectedString> getAffectedUsers(long since);
+  List<AffectedString> getAffectedUsersSince(long since);
 
   @SqlQuery(
       """
-          SELECT DISTINCT inst.exception_id as exception_id, inst.service_name as str
-          FROM exception_instances inst
+          SELECT DISTINCT exception_instances.exception_id as exception_id, exception_instances.service_name as str
+          FROM exception_instances
           WHERE
-            inst.seen_at >= :since
-            AND inst.service_name IS NOT NULL
+            exception_instances.seen_at >= :since
+            AND exception_instances.service_name IS NOT NULL
       """)
-  List<AffectedString> getAffectedServices(long since);
+  List<AffectedString> getAffectedServicesSince(long since);
 }

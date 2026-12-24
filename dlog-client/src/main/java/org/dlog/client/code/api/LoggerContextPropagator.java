@@ -6,17 +6,18 @@ import org.dlog.client.code.dto.DLogContext;
 public interface LoggerContextPropagator extends DLogInsightsLogger {
 
   /**
-   * Push DLog context into logging context, i.e. MDC
-   *
-   * @return loggingContextSnapshot that later will be used within {@link #pop(Object)} method
+   * Pushes the DLog context into the logging context, such as the MDC, and returns a snapshot that
+   * {@link #pop(Object)} restores.
    */
   Object push(DLogContext context);
 
   void pop(Object loggingContextSnapshot);
 
   /**
-   * @param valueResolver a function that can be used to resolve value by key
-   * @return true if traceId was resolved
+   * Reports whether a trace ID is present.
+   *
+   * @param valueResolver a function that resolves a value by key
+   * @return {@code true} when a trace ID is found
    */
   boolean hasTraceId(Function<String, String> valueResolver);
 }

@@ -123,13 +123,11 @@
                   class="ellipsis"></span>
         </td>
         <td class="min-width" th:text="${item.count}">0</td>
-        <td th:text="${item.affectedUsersTrimmed}"
+        <td th:text="${T(org.dlog.webapp.utils.AffectedUsers).format(item.affectedUsers)}"
             th:title="${#strings.setJoin(item.affectedUsers, ', ')}"></td>
         <td th:text="${#strings.setJoin(item.affectedServices, ', ')}"></td>
         <td class="min-width"
-            th:text="${T(java.time.Instant).ofEpochMilli(item.row.lastSeenAt)
-                        .atZone(tz)
-                        .format(T(org.dlog.webapp.controllers.IndexController).DATE_TIME_W_SECONDS_FORMAT)}">0
+            th:text="${T(org.dlog.webapp.utils.TimestampFormat).format(item.row.lastSeenAt, tz)}">0
         </td>
     </tr>
 </table>

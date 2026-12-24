@@ -6,16 +6,16 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 import org.dlog.shared.dto.DLogCredentials;
-import org.dlog.webapp.inbound.via_own_server.dto.DLogNettyUserConfig;
+import org.dlog.webapp.inbound.via_own_server.dto.DLogNettyUserConfigDto;
 import org.springframework.util.CollectionUtils;
 
 public class UserAuthCheckImpl implements UserAuthCheck {
 
-  private final Map<String, DLogNettyUserConfig> users;
+  private final Map<String, DLogNettyUserConfigDto> users;
 
-  public UserAuthCheckImpl(List<DLogNettyUserConfig> users) {
+  public UserAuthCheckImpl(List<DLogNettyUserConfigDto> users) {
     Preconditions.checkArgument(!CollectionUtils.isEmpty(users), "users config required");
-    this.users = users.stream().collect(Collectors.toMap(DLogNettyUserConfig::getName, v -> v));
+    this.users = users.stream().collect(Collectors.toMap(DLogNettyUserConfigDto::getName, v -> v));
   }
 
   @Override
@@ -24,7 +24,7 @@ public class UserAuthCheckImpl implements UserAuthCheck {
       return false;
     }
 
-    DLogNettyUserConfig user = users.get(credentials.getUser());
+    DLogNettyUserConfigDto user = users.get(credentials.getUser());
     if (user == null) {
       return false;
     }
@@ -38,7 +38,7 @@ public class UserAuthCheckImpl implements UserAuthCheck {
       return false;
     }
 
-    DLogNettyUserConfig user = users.get(userName);
+    DLogNettyUserConfigDto user = users.get(userName);
     if (user == null) {
       return false;
     }

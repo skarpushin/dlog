@@ -4,11 +4,8 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
-import java.util.concurrent.Executor;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import org.dlog.shared.dto.LogEventData;
-import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.util.StringUtils;
@@ -26,39 +23,9 @@ public class LogEventDataHandler extends ChannelInboundHandlerAdapter {
   private final Semaphore processingPermits;
   private final int resumeReadingThreshold;
 
-  /** Whether reads are currently paused while the persistence backlog drains. */
+  /** Indicates whether reads are currently paused while the persistence backlog drains. */
   private volatile boolean isReadsPaused;
 
-  /**
-   * Legacy constructor that dispatches each event through the given executor, preserving the
-   * pre-dispatcher behavior for tests and custom integrations.
-   *
-   * @param logsPersistService persistence service invoked per event in the executor
-   * @param processingExecutor executor used to run persistence off the event loop
-   * @param processingPermits permits bounding the number of in-flight events
-   */
-  public LogEventDataHandler(
-      LogsPersistService logsPersistService,
-      Executor processingExecutor,
-      Semaphore processingPermits) {
-    this(
-        executorDispatcher(logsPersistService, processingExecutor),
-        processingPermits,
-        DEFAULT_RESUME_READING_THRESHOLD);
-  }
-
-  LogEventDataHandler(
-      LogsPersistService logsPersistService,
-      Executor processingExecutor,
-      Semaphore processingPermits,
-      int resumeReadingThreshold) {
-    this(
-        executorDispatcher(logsPersistService, processingExecutor),
-        processingPermits,
-        resumeReadingThreshold);
-  }
-
-  /** Dispatcher-based constructor used by the production Netty server wiring. */
   public LogEventDataHandler(PersistDispatcher persistDispatcher, Semaphore processingPermits) {
     this(persistDispatcher, processingPermits, DEFAULT_RESUME_READING_THRESHOLD);
   }
@@ -96,43 +63,6 @@ public class LogEventDataHandler extends ChannelInboundHandlerAdapter {
       log.warn("Persist dispatch failed from " + ctx.channel().remoteAddress(), e);
       ctx.close();
     }
-  }
-
-  /**
-   * Wraps a plain executor into a dispatcher, keeping the legacy per-event execution semantics.
-   *
-   * @param logsPersistService persistence service invoked per event
-   * @param processingExecutor executor used to run persistence off the event loop
-   * @return dispatcher executing one event per executor task
-   */
-  private static PersistDispatcher executorDispatcher(
-      LogsPersistService logsPersistService, Executor processingExecutor) {
-    Logger log = LoggerFactory.getLogger(LogEventDataHandler.class);
-    return new PersistDispatcher() {
-      @Override
-      public void dispatch(LogEventData event, Runnable onComplete) {
-        try {
-          processingExecutor.execute(
-              () -> {
-                try {
-                  logsPersistService.persist(event);
-                } catch (Exception e) {
-                  log.warn("Persist failed", e);
-                } finally {
-                  onComplete.run();
-                }
-              });
-        } catch (RejectedExecutionException e) {
-          log.warn("Persistence executor rejected a log event", e);
-          onComplete.run();
-        }
-      }
-
-      @Override
-      public void shutdown() {
-        // nothing to stop: lifecycle is owned by the executor's creator
-      }
-    };
   }
 
   /**

@@ -103,9 +103,7 @@
 
 <div class="block" th:if="${row}">
     <h3>Last seen at</h3>
-    <div th:text="${T(java.time.Instant).ofEpochMilli(row.lastSeenAt)
-    .atZone(tz)
-    .format(T(org.dlog.webapp.controllers.IndexController).DATE_TIME_W_SECONDS_FORMAT)}">0
+    <div th:text="${T(org.dlog.webapp.utils.TimestampFormat).format(row.lastSeenAt, tz)}">0
     </div>
 
     <h3>Message chain example</h3>
@@ -143,9 +141,7 @@
             <th class="min-width col-service-version">Service Version</th>
         </tr>
         <tr th:each="r : ${instances}" th:with="span=${#strings.isEmpty(r.spanId) ? null : spansById[r.spanId]}">
-            <td class="min-width" th:text="${T(java.time.Instant).ofEpochMilli(r.seenAt)
-            .atZone(tz)
-            .format(T(org.dlog.webapp.controllers.IndexController).DATE_TIME_W_SECONDS_FORMAT)}">0</td>
+            <td class="min-width" th:text="${T(org.dlog.webapp.utils.TimestampFormat).format(r.seenAt, tz)}">0</td>
             <td class="min-width">
                 <a th:if="${!#strings.isEmpty(r.traceId)}" th:href="@{/trace/{traceId}/raw(traceId=${r.traceId})}"
                    class="raw-link" title="Open raw view" aria-label="Open raw view">

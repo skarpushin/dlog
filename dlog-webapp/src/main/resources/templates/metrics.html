@@ -84,9 +84,7 @@
     <tr>
         <td class="min-width">Oldest trace available</td>
         <td th:text="${metrics.oldestTraceAt != null} ?
-            ${T(java.time.Instant).ofEpochMilli(metrics.oldestTraceAt)
-                .atZone(tz)
-                .format(T(org.dlog.webapp.controllers.IndexController).DATE_TIME_W_SECONDS_FORMAT)} : 'n/a'">n/a
+            ${T(org.dlog.webapp.utils.TimestampFormat).format(metrics.oldestTraceAt, tz)} : 'n/a'">n/a
         </td>
     </tr>
     <tr>
@@ -95,9 +93,7 @@
             <span th:text="${T(org.apache.commons.io.FileUtils).byteCountToDisplaySize(metrics.storedLogsSizeBytes)}
                         + ' (' + ${metrics.storedLogsSizeBytes} + ' bytes)'">0 bytes</span>
             <span th:if="${metrics.storedLogsSizeAtMillis != null}" style="opacity: 0.6;"
-                  th:text="' -- as of ' + ${T(java.time.Instant).ofEpochMilli(metrics.storedLogsSizeAtMillis)
-                .atZone(tz)
-                .format(T(org.dlog.webapp.controllers.IndexController).DATE_TIME_W_SECONDS_FORMAT)}">as of ...</span>
+                  th:text="' -- as of ' + ${T(org.dlog.webapp.utils.TimestampFormat).format(metrics.storedLogsSizeAtMillis, tz)}">as of ...</span>
         </td>
     </tr>
     <tr>

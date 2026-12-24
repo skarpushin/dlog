@@ -2,6 +2,7 @@ package org.dlog.webapp.config;
 
 import java.util.Collections;
 import java.util.List;
+import org.dlog.webapp.security.DLogRoles;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;

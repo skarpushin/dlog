@@ -2,84 +2,57 @@ package org.dlog.webapp.logs_persister.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.stream.Stream;
-import javax.sql.DataSource;
-import liquibase.integration.spring.SpringLiquibase;
 import org.dlog.shared.dto.ExceptionDescription;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.dto.StackTraceRow;
-import org.dlog.webapp.config.EasyCrudConfigMariaDB;
-import org.dlog.webapp.config.EasyCrudConfigPostgres;
-import org.dlog.webapp.db.SpanRowService;
-import org.dlog.webapp.db.dao.ExceptionHashRowService;
-import org.dlog.webapp.db.dao.ExceptionInstanceRowService;
+import org.dlog.webapp.LogsIndexTestContext;
 import org.dlog.webapp.db.dao.OwnCodePackageRowService;
-import org.dlog.webapp.db.dao.SpanRowDao;
-import org.dlog.webapp.db.dao.SpanRowDaoImpl;
-import org.dlog.webapp.db.dao.SpanRowParameterSourceBuilder;
 import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
-import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.dlog.webapp.logs_persister.OwnCodePackages;
-import org.dlog.webapp.metrics.LogEventsRateCounter;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Import;
-import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.summerb.easycrud.scaffold.EasyCrudScaffold;
-import org.testcontainers.containers.JdbcDatabaseContainer;
-import org.testcontainers.containers.MariaDBContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
+import org.summerb.validation.ValidationException;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
 /**
  * End-to-end check of the own code packages feature on the real schema: the changesets (own code
  * packages table, filtered stack trace example, the removed {@code snooze_alerts} column), the
- * scaffolded {@link OwnCodePackageRowService}, the cache used by the persister and the resulting
- * exception hash and filtered stack trace example.
+ * scaffolded {@link org.dlog.webapp.db.dao.OwnCodePackageRowService}, the cache used by the
+ * persister and the resulting exception hash and filtered stack trace example.
  *
  * <p>The class is skipped automatically when Docker is not available.
  */
 @Testcontainers(disabledWithoutDocker = true)
 class OwnCodePackagesIntegrationTest {
 
-  private static final Duration DEFERRED_CLOSE_MAX_AGE = Duration.ofMillis(200);
-  private static final Duration DEFERRED_CLOSE_POLLING = Duration.ofMillis(200);
-  private static final String DB_PASSWORD = "dlog-it-password";
+  private static final LogsIndexTestContext logsIndex = new LogsIndexTestContext();
 
   private static final String EXCEPTION_CLASS = "org.summerb.validation.ValidationException";
 
-  @Container
-  private static final PostgreSQLContainer<?> POSTGRES =
-      new PostgreSQLContainer<>(DockerImageName.parse("postgres:17.4-alpine"))
-          .withDatabaseName("dlog")
-          .withUsername("dlog")
-          .withPassword(DB_PASSWORD);
+  @BeforeAll
+  static void startDatabases() {
+    logsIndex.start();
+  }
 
-  @Container
-  private static final MariaDBContainer<?> MARIADB =
-      new MariaDBContainer<>(DockerImageName.parse("mariadb:11.4.5"))
-          .withDatabaseName("dlog")
-          .withUsername("dlog")
-          .withPassword(DB_PASSWORD);
+  @AfterAll
+  static void stopDatabases() {
+    logsIndex.close();
+  }
 
+  /** The third argument keeps the ids of the two databases apart in the stored traces. */
   static Stream<Arguments> databases() {
     return Stream.of(
         Arguments.of("postgres", "db-postgresql", "P"), Arguments.of("mariadb", "db-mariadb", "M"));
@@ -91,8 +64,8 @@ class OwnCodePackagesIntegrationTest {
   @MethodSource("databases")
   void ownCodePackagesDriveTheExceptionHashAndTheFilteredStackTrace(
       String db, String profile, String dbCode) {
-    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
-      JdbcTemplate jdbc = jdbcTemplate(ctx);
+    try (AnnotationConfigApplicationContext ctx = emptyIndex(profile)) {
+      JdbcTemplate jdbc = LogsIndexTestContext.jdbcTemplate(ctx);
       OwnCodePackages ownCodePackages = ctx.getBean(OwnCodePackages.class);
       LogsPersistService persister = ctx.getBean(LogsPersistService.class);
       ExceptionHashCalculator calculator = ctx.getBean(ExceptionHashCalculator.class);
@@ -108,14 +81,19 @@ class OwnCodePackagesIntegrationTest {
       ownCodePackages.replace(List.of("com.acme."));
       assertEquals(
           List.of("com.acme."),
-          jdbc.queryForList("SELECT base_package FROM own_code_packages", String.class),
+          jdbc.queryForList(
+              """
+                  SELECT base_package
+                  FROM own_code_packages
+                  """,
+              String.class),
           "the set must be stored");
 
       // Own code frames only: the library frame, the CGLIB proxy of the own class and the JDK
       // proxy are left out, the throw site keeps its line number
       ExceptionDescription[] firstRun = trace(78, false);
       persister.persist(exceptionEvent(dbCode, ++eventNo, firstRun));
-      String ownCodeHash = calculator.calculate(firstRun, List.of("com.acme.")).exceptionHash();
+      String ownCodeHash = calculator.calculate(firstRun, List.of("com.acme.")).getExceptionHash();
       assertEquals(
           EXCEPTION_CLASS
               + ": \n"
@@ -154,15 +132,24 @@ class OwnCodePackagesIntegrationTest {
 
       // Another node loads the configured set from DB, without anyone telling it
       OwnCodePackages otherNode =
-          new OwnCodePackages(
+          new OwnCodePackagesImpl(
               ctx.getBean(OwnCodePackageRowService.class),
               System::currentTimeMillis,
               OwnCodePackages.REFRESH_INTERVAL);
-      assertEquals(List.of("com.acme."), otherNode.get());
+      assertEquals(List.of("com.acme."), otherNode.getBasePackages());
+
+      // An entry that is not a package is rejected by the validation of the row. The replacement
+      // is one transaction, so the row deleted before the rejected one was created is back
+      assertThrows(ValidationException.class, () -> ownCodePackages.replace(List.of("com..x.")));
+      assertEquals(
+          List.of("com.acme."),
+          jdbc.queryForList("SELECT base_package FROM own_code_packages", String.class),
+          "a rejected replacement must leave the stored set as it was");
+      assertEquals(List.of("com.acme."), ownCodePackages.getBasePackages());
 
       // Clearing the set brings the fallback way back
       ownCodePackages.replace(List.of());
-      assertEquals(List.of(), ownCodePackages.get());
+      assertEquals(List.of(), ownCodePackages.getBasePackages());
       persister.persist(exceptionEvent(dbCode, ++eventNo, trace(78, false)));
       assertEquals(
           2, instanceCount(jdbc, fallbackHash), "registered under the fallback hash again");
@@ -173,8 +160,8 @@ class OwnCodePackagesIntegrationTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("databases")
   void changesetsAreAppliedOnTheRealDatabase(String db, String profile, String dbCode) {
-    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
-      JdbcTemplate jdbc = jdbcTemplate(ctx);
+    try (AnnotationConfigApplicationContext ctx = emptyIndex(profile)) {
+      JdbcTemplate jdbc = LogsIndexTestContext.jdbcTemplate(ctx);
 
       assertEquals(
           0,
@@ -186,8 +173,9 @@ class OwnCodePackagesIntegrationTest {
   }
 
   /**
-   * A validation failure thrown in own code through a dependency: {@code libraryFrameLine} is the
-   * line of the dependency's frame, i.e. what differs between two app runs.
+   * Builds a validation failure that is thrown in own code through a dependency; {@code
+   * libraryFrameLine} is the line of the dependency's frame, that is, what differs between two app
+   * runs.
    */
   private static ExceptionDescription[] trace(int libraryFrameLine, boolean extraLibraryFrame) {
     List<StackTraceRow> frames = new ArrayList<>();
@@ -238,127 +226,6 @@ class OwnCodePackagesIntegrationTest {
     return ret;
   }
 
-  private AnnotationConfigApplicationContext buildContext(String profile) {
-    JdbcDatabaseContainer<?> container = "db-postgresql".equals(profile) ? POSTGRES : MARIADB;
-    Map<String, Object> props = new HashMap<>();
-    props.put("db.url", container.getJdbcUrl());
-    props.put("db.username", container.getUsername());
-    props.put("db.password", container.getPassword());
-    props.put("logdata.storage.base-path", lineFilesDir.toString());
-
-    AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext();
-    ctx.getEnvironment().setActiveProfiles(profile);
-    ctx.getEnvironment()
-        .getPropertySources()
-        .addFirst(new MapPropertySource("integration-test", props));
-    ctx.register(OwnCodePackagesItConfig.class);
-    ctx.refresh();
-    return ctx;
-  }
-
-  /** Same wiring as the production {@code ServicesConfig}, reduced to what the persister needs. */
-  @Configuration
-  @Import({EasyCrudConfigPostgres.class, EasyCrudConfigMariaDB.class})
-  static class OwnCodePackagesItConfig {
-
-    @Bean
-    DataSource dataSource(
-        @Value("${db.url}") String url,
-        @Value("${db.username}") String username,
-        @Value("${db.password}") String password) {
-      return new DriverManagerDataSource(url, username, password);
-    }
-
-    @Bean
-    SpringLiquibase springLiquibase(
-        DataSource dataSource, @Value("${logdata.storage.base-path}") String basePath) {
-      SpringLiquibase ret = new SpringLiquibase();
-      ret.setDataSource(dataSource);
-      ret.setChangeLog("classpath:/db/changelog/db.changelog-master.yaml");
-      ret.setChangeLogParameters(Map.of("logdataBasePath", basePath));
-      return ret;
-    }
-
-    @Bean
-    SpanRowService spanRowService(EasyCrudScaffold scaffold) {
-      return scaffold.fromService(
-          SpanRowService.class, SpanRowService.TERM, "spans", new SpanRowParameterSourceBuilder());
-    }
-
-    @Bean
-    SpanRowDao spanRowDao(DataSource dataSource) {
-      return new SpanRowDaoImpl(dataSource, new SpanRowParameterSourceBuilder());
-    }
-
-    @Bean
-    ExceptionInstanceRowService exceptionInstanceRowService(EasyCrudScaffold scaffold) {
-      return scaffold.fromService(
-          ExceptionInstanceRowService.class,
-          ExceptionInstanceRowService.TERM,
-          "exception_instances");
-    }
-
-    @Bean
-    ExceptionHashRowService exceptionHashRowService(EasyCrudScaffold scaffold) {
-      return scaffold.fromService(
-          ExceptionHashRowService.class, ExceptionHashRowService.TERM, "exception_hashes");
-    }
-
-    @Bean
-    OwnCodePackageRowService ownCodePackageRowService(EasyCrudScaffold scaffold) {
-      return scaffold.fromService(
-          OwnCodePackageRowService.class, OwnCodePackageRowService.TERM, "own_code_packages");
-    }
-
-    @Bean
-    OwnCodePackages ownCodePackages(OwnCodePackageRowService ownCodePackageRowService) {
-      return new OwnCodePackages(
-          ownCodePackageRowService, System::currentTimeMillis, OwnCodePackages.REFRESH_INTERVAL);
-    }
-
-    @Bean
-    ExceptionHashCalculator exceptionHashCalculator() {
-      return new ExceptionHashCalculatorImpl();
-    }
-
-    @Bean
-    LogEventsRateCounter logEventsRateCounter() {
-      return new LogEventsRateCounter(System::currentTimeMillis);
-    }
-
-    @Bean
-    LogLinesIoService logLinesIoService(@Value("${logdata.storage.base-path}") String basePath) {
-      return new LogLinesIoServiceFileBasedImpl(
-          basePath, 2, DEFERRED_CLOSE_MAX_AGE, DEFERRED_CLOSE_POLLING);
-    }
-
-    @Bean
-    LogsPersistService logsPersistService(
-        SpanRowService spanRowService,
-        LogLinesIoService logLinesIoService,
-        SpanRowDao spanRowDao,
-        ExceptionHashRowService exceptionHashRowService,
-        ExceptionInstanceRowService exceptionInstanceRowService,
-        LogEventsRateCounter logEventsRateCounter,
-        ExceptionHashCalculator exceptionHashCalculator,
-        OwnCodePackages ownCodePackages) {
-      return new LogsPersistServiceImpl(
-          spanRowService,
-          logLinesIoService,
-          spanRowDao,
-          exceptionHashRowService,
-          exceptionInstanceRowService,
-          logEventsRateCounter,
-          exceptionHashCalculator,
-          ownCodePackages,
-          2);
-    }
-  }
-
-  private static JdbcTemplate jdbcTemplate(AnnotationConfigApplicationContext ctx) {
-    return new JdbcTemplate(ctx.getBean(DataSource.class));
-  }
-
   private static long countRows(JdbcTemplate jdbc, String sql, Object... args) {
     Long ret = jdbc.queryForObject(sql, Long.class, args);
     return ret == null ? -1L : ret;
@@ -385,5 +252,13 @@ class OwnCodePackagesIntegrationTest {
         Integer.class,
         tableName,
         columnName);
+  }
+
+  /** Builds the application context of the given database on an empty logs index. */
+  private AnnotationConfigApplicationContext emptyIndex(String profile) {
+    AnnotationConfigApplicationContext ctx =
+        logsIndex.buildContext(profile, lineFilesDir.toString());
+    LogsIndexTestContext.deleteStoredRows(ctx);
+    return ctx;
   }
 }

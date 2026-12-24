@@ -2,18 +2,18 @@ package org.dlog.webapp.db.rows;
 
 import org.summerb.easycrud.row.HasAutoincrementId;
 
-/** This is a recording of exception occurrence fact in the specific trace/span */
+/** Represents a recording of the fact that an exception occurred in a specific trace or span. */
 public class ExceptionInstanceRow implements HasAutoincrementId {
   private Long id;
 
-  /** FK to {@link ExceptionHashRow} */
+  /** References {@link ExceptionHashRow}. */
   private long exceptionId;
 
   private long seenAt;
 
   private String traceId;
 
-  /** FK to {@link SpanRow} */
+  /** References {@link SpanRow}. */
   private String spanId;
 
   private String userId;

@@ -3,14 +3,14 @@ package org.dlog.webapp.db.rows;
 import org.summerb.easycrud.row.HasAutoincrementId;
 
 /**
- * Base package of the services' own code, e.g. {@code com.example.}. When an exception stack trace
- * contains frames from one of the configured packages, only those frames are used to calculate the
- * exception hash and they are stored as the filtered stack trace example.
+ * Represents a base package of the services' own code, e.g. {@code com.example.}. When an exception
+ * stack trace contains frames from one of the configured packages, only those frames are used to
+ * calculate the exception hash and they are stored as the filtered stack trace example.
  */
 public class OwnCodePackageRow implements HasAutoincrementId {
   private Long id;
 
-  /** Package prefix terminated with a dot, e.g. {@code "com.example."} */
+  /** Holds the package prefix terminated with a dot, e.g. {@code "com.example."}. */
   private String basePackage;
 
   @Override

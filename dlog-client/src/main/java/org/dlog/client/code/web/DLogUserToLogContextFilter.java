@@ -51,7 +51,8 @@ public class DLogUserToLogContextFilter extends GenericFilterBean {
         span.setUser(((UserDetails) principal).getUsername());
       }
     } catch (Exception e) {
-      // ignore
+      // The user name on the span is auxiliary: the request goes on, the exception is only traced
+      logger.debug("Failed to set the authenticated user on the current log span", e);
     }
   }
 }

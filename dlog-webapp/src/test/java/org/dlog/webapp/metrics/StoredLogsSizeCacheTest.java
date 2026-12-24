@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import org.dlog.webapp.metrics.impl.StoredLogsSizeCacheImpl;
 import org.dlog.webapp.utils.StorageSize;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -28,14 +29,14 @@ public class StoredLogsSizeCacheTest {
     write(logsDir.resolve("b.txt"), 5);
     write(logsDir.resolve("nested").resolve("c.txt"), 2);
 
-    StoredLogsSizeCache cache = new StoredLogsSizeCache(logsDir.toString(), () -> T0);
+    StoredLogsSizeCache cache = new StoredLogsSizeCacheImpl(logsDir.toString(), () -> T0);
 
     // When/Then
-    StoredLogsSizeCache.Snapshot ret = cache.get();
+    StoredLogsSizeSnapshot ret = cache.get();
     assertEquals(
-        StorageSize.allocatedBytes(logsDir.resolve("a.txt"))
-            + StorageSize.allocatedBytes(logsDir.resolve("b.txt"))
-            + StorageSize.allocatedBytes(logsDir.resolve("nested").resolve("c.txt")),
+        StorageSize.sizeBytes(logsDir.resolve("a.txt"))
+            + StorageSize.sizeBytes(logsDir.resolve("b.txt"))
+            + StorageSize.sizeBytes(logsDir.resolve("nested").resolve("c.txt")),
         ret.getSizeBytes());
     assertEquals(T0, ret.getAsOfMillis());
   }
@@ -44,10 +45,10 @@ public class StoredLogsSizeCacheTest {
   public void testMissingDirectoryIsReportedAsZeroWithFreshTimestamp() {
     // Given: path pointing to a non-existing directory
     StoredLogsSizeCache cache =
-        new StoredLogsSizeCache(tempDir.resolve("nonexistent").toString(), () -> T0);
+        new StoredLogsSizeCacheImpl(tempDir.resolve("nonexistent").toString(), () -> T0);
 
     // When/Then
-    StoredLogsSizeCache.Snapshot ret = cache.get();
+    StoredLogsSizeSnapshot ret = cache.get();
     assertEquals(0, ret.getSizeBytes());
     assertEquals(T0, ret.getAsOfMillis());
   }
@@ -58,11 +59,11 @@ public class StoredLogsSizeCacheTest {
     Path logsDir = tempDir.resolve("log-data");
     Files.createDirectories(logsDir);
     write(logsDir.resolve("a.txt"), 4);
-    StoredLogsSizeCache cache = new StoredLogsSizeCache(logsDir.toString(), () -> T0);
+    StoredLogsSizeCache cache = new StoredLogsSizeCacheImpl(logsDir.toString(), () -> T0);
 
     // When/Then: first get() calculates the size on the spot instead of returning nothing
-    StoredLogsSizeCache.Snapshot ret = cache.get();
-    assertEquals(StorageSize.allocatedBytes(logsDir.resolve("a.txt")), ret.getSizeBytes());
+    StoredLogsSizeSnapshot ret = cache.get();
+    assertEquals(StorageSize.sizeBytes(logsDir.resolve("a.txt")), ret.getSizeBytes());
     assertEquals(T0, ret.getAsOfMillis());
   }
 
@@ -71,7 +72,7 @@ public class StoredLogsSizeCacheTest {
     // Given: cache which counts underlying calculations, refreshed once at T0
     AtomicInteger calculations = new AtomicInteger();
     StoredLogsSizeCache cache =
-        new StoredLogsSizeCache(tempDir.toString(), () -> T0) {
+        new StoredLogsSizeCacheImpl(tempDir.toString(), () -> T0) {
           @Override
           protected long calculateSize() {
             calculations.incrementAndGet();
@@ -88,8 +89,8 @@ public class StoredLogsSizeCacheTest {
     cache.get();
 
     // Then: cached snapshot is served, no re-walk happened per request
-    StoredLogsSizeCache.Snapshot ret = cache.get();
-    assertEquals(StorageSize.allocatedBytes(firstFile), ret.getSizeBytes());
+    StoredLogsSizeSnapshot ret = cache.get();
+    assertEquals(StorageSize.sizeBytes(firstFile), ret.getSizeBytes());
     assertEquals(T0, ret.getAsOfMillis());
     assertEquals(1, calculations.get());
   }
@@ -101,19 +102,18 @@ public class StoredLogsSizeCacheTest {
     Files.createDirectories(logsDir);
     Path firstFile = logsDir.resolve("a.txt");
     write(firstFile, 10);
-    StoredLogsSizeCache cache = new StoredLogsSizeCache(logsDir.toString(), () -> T0);
+    StoredLogsSizeCache cache = new StoredLogsSizeCacheImpl(logsDir.toString(), () -> T0);
     cache.refresh();
 
-    // When: a newly closed file reports its allocated size
+    // When: a newly closed file reports its size
     Path secondFile = logsDir.resolve("b.txt");
     write(secondFile, 100);
-    cache.addPersistedBytes(StorageSize.allocatedBytes(secondFile));
+    cache.addPersistedBytes(StorageSize.sizeBytes(secondFile));
 
     // Then: the seeded value is adjusted without changing its timestamp
-    StoredLogsSizeCache.Snapshot ret = cache.get();
+    StoredLogsSizeSnapshot ret = cache.get();
     assertEquals(
-        StorageSize.allocatedBytes(firstFile) + StorageSize.allocatedBytes(secondFile),
-        ret.getSizeBytes());
+        StorageSize.sizeBytes(firstFile) + StorageSize.sizeBytes(secondFile), ret.getSizeBytes());
     assertEquals(T0, ret.getAsOfMillis());
     cache.addPersistedBytes(0);
     cache.addPersistedBytes(-1);
@@ -122,7 +122,7 @@ public class StoredLogsSizeCacheTest {
 
   @Test
   public void testFailedRefreshKeepsPreviousSnapshot() throws IOException {
-    // Given: cache with a working allocated-size snapshot
+    // Given: cache with a working size snapshot
     AtomicLong nowMillis = new AtomicLong(T0);
     Path logsDir = tempDir.resolve("log-data");
     Files.createDirectories(logsDir);
@@ -130,7 +130,7 @@ public class StoredLogsSizeCacheTest {
     write(file, 10);
     AtomicBoolean failNext = new AtomicBoolean(false);
     StoredLogsSizeCache cache =
-        new StoredLogsSizeCache(logsDir.toString(), nowMillis::get) {
+        new StoredLogsSizeCacheImpl(logsDir.toString(), nowMillis::get) {
           @Override
           protected long calculateSize() {
             if (failNext.get()) {
@@ -147,8 +147,27 @@ public class StoredLogsSizeCacheTest {
     cache.refresh();
 
     // Then: previous good snapshot is kept instead of being replaced by a zero
-    StoredLogsSizeCache.Snapshot ret = cache.get();
-    assertEquals(StorageSize.allocatedBytes(file), ret.getSizeBytes());
+    StoredLogsSizeSnapshot ret = cache.get();
+    assertEquals(StorageSize.sizeBytes(file), ret.getSizeBytes());
+    assertEquals(T0, ret.getAsOfMillis());
+  }
+
+  @Test
+  public void testFailedFirstRefreshReportsZeroSize() throws IOException {
+    // Given: a cache whose first calculation fails
+    StoredLogsSizeCache cache =
+        new StoredLogsSizeCacheImpl(tempDir.toString(), () -> T0) {
+          @Override
+          protected long calculateSize() {
+            throw new IllegalStateException("simulated IO failure");
+          }
+        };
+
+    // When: a read arrives before any successful calculation
+    StoredLogsSizeSnapshot ret = cache.get();
+
+    // Then: the size is reported as zero instead of the read failing
+    assertEquals(0, ret.getSizeBytes());
     assertEquals(T0, ret.getAsOfMillis());
   }
 
@@ -159,9 +178,9 @@ public class StoredLogsSizeCacheTest {
     Files.createDirectories(logsDir);
     Path file = logsDir.resolve("a.txt");
     write(file, 10);
-    StoredLogsSizeCache cache = new StoredLogsSizeCache(logsDir.toString(), () -> T0);
+    StoredLogsSizeCache cache = new StoredLogsSizeCacheImpl(logsDir.toString(), () -> T0);
     cache.refresh();
-    long fileBytes = StorageSize.allocatedBytes(file);
+    long fileBytes = StorageSize.sizeBytes(file);
 
     // When: a consumer deletes the file and reports the bytes it freed
     Files.delete(file);
@@ -169,19 +188,19 @@ public class StoredLogsSizeCacheTest {
 
     // Then: the snapshot reflects the freed bytes without a directory re-walk
     // and keeps the "as of" moment of the underlying measurement
-    StoredLogsSizeCache.Snapshot ret = cache.get();
+    StoredLogsSizeSnapshot ret = cache.get();
     assertEquals(0, ret.getSizeBytes());
     assertEquals(T0, ret.getAsOfMillis());
   }
 
   @Test
   public void testSubtractFreedBytesDoesNotGoBelowZero() throws IOException {
-    // Given: snapshot of one allocated file
+    // Given: snapshot of the size of one file
     Path logsDir = tempDir.resolve("log-data");
     Files.createDirectories(logsDir);
     Path file = logsDir.resolve("a.txt");
     write(file, 10);
-    StoredLogsSizeCache cache = new StoredLogsSizeCache(logsDir.toString(), () -> T0);
+    StoredLogsSizeCache cache = new StoredLogsSizeCacheImpl(logsDir.toString(), () -> T0);
     cache.refresh();
 
     // When: more bytes are reported freed than the snapshot holds
@@ -198,18 +217,18 @@ public class StoredLogsSizeCacheTest {
     Path logsDir = tempDir.resolve("log-data");
     Files.createDirectories(logsDir);
     write(logsDir.resolve("a.txt"), 4);
-    StoredLogsSizeCache cache = new StoredLogsSizeCache(logsDir.toString(), () -> T0);
+    StoredLogsSizeCache cache = new StoredLogsSizeCacheImpl(logsDir.toString(), () -> T0);
 
     // When: freed bytes are reported before any get()/refresh() call
     cache.subtractFreedBytes(2);
 
     // Then: there was nothing cached to adjust, so the first get() reports the real size
-    assertEquals(StorageSize.allocatedBytes(logsDir.resolve("a.txt")), cache.get().getSizeBytes());
+    assertEquals(StorageSize.sizeBytes(logsDir.resolve("a.txt")), cache.get().getSizeBytes());
 
     // ...and non-positive values are ignored
     cache.subtractFreedBytes(0);
     cache.subtractFreedBytes(-5);
-    assertEquals(StorageSize.allocatedBytes(logsDir.resolve("a.txt")), cache.get().getSizeBytes());
+    assertEquals(StorageSize.sizeBytes(logsDir.resolve("a.txt")), cache.get().getSizeBytes());
   }
 
   @Test
@@ -219,7 +238,7 @@ public class StoredLogsSizeCacheTest {
     Path file = logsDir.resolve("a.txt");
     write(file, 10);
     AtomicLong nowMillis = new AtomicLong(T0);
-    StoredLogsSizeCache cache = new StoredLogsSizeCache(logsDir.toString(), nowMillis::get);
+    StoredLogsSizeCache cache = new StoredLogsSizeCacheImpl(logsDir.toString(), nowMillis::get);
     cache.refresh();
 
     Files.delete(file);
@@ -234,7 +253,7 @@ public class StoredLogsSizeCacheTest {
   public void testScheduledSeedRunsOnceFromStartup() throws Exception {
     // When/Then: the initial seed has no recurring rate or delay
     Scheduled annotation =
-        StoredLogsSizeCache.class.getMethod("refresh").getAnnotation(Scheduled.class);
+        StoredLogsSizeCacheImpl.class.getMethod("refresh").getAnnotation(Scheduled.class);
     assertEquals(-1, annotation.fixedRate());
     assertEquals(-1, annotation.fixedDelay());
     assertEquals(0, annotation.initialDelay());

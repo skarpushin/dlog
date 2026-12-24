@@ -3,19 +3,19 @@ package org.dlog.webapp.metrics.impl;
 import javax.sql.DataSource;
 import org.dlog.webapp.metrics.IndexDbSizeProvider;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
-import org.dlog.webapp.metrics.MetricsData;
+import org.dlog.webapp.metrics.MetricsDto;
 import org.dlog.webapp.metrics.MetricsService;
 import org.dlog.webapp.metrics.StoredLogsSizeCache;
+import org.dlog.webapp.metrics.StoredLogsSizeSnapshot;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcUtils;
 
 /**
- * Collects metrics on request. Spans count and oldest trace are simple DB aggregates, stored logs
- * size is served from startup-seeded running-total {@link StoredLogsSizeCache}, index DB size is
- * provided by dialect-specific {@link IndexDbSizeProvider} bean. Events rate is taken from {@link
- * LogEventsRateCounter} which is maintained in real-time
+ * Collects metrics as described in {@link MetricsService#getMetrics()}. The spans count and the
+ * oldest trace are simple DB aggregates, and the index DB size is provided by the dialect-specific
+ * {@link IndexDbSizeProvider} bean.
  */
 public class MetricsServiceImpl implements MetricsService {
   private static final Logger log = LoggerFactory.getLogger(MetricsServiceImpl.class);
@@ -42,12 +42,12 @@ public class MetricsServiceImpl implements MetricsService {
   }
 
   @Override
-  public MetricsData getMetrics() {
-    MetricsData ret = new MetricsData();
+  public MetricsDto getMetrics() {
+    MetricsDto ret = new MetricsDto();
 
     ret.setSpansCount(querySpansCount());
     ret.setOldestTraceAt(queryOldestTraceAt());
-    StoredLogsSizeCache.Snapshot storedLogsSize = storedLogsSizeCache.get();
+    StoredLogsSizeSnapshot storedLogsSize = storedLogsSizeCache.get();
     ret.setStoredLogsSizeBytes(storedLogsSize.getSizeBytes());
     ret.setStoredLogsSizeAtMillis(storedLogsSize.getAsOfMillis());
     ret.setDatabaseProductName(getDatabaseProductName());
@@ -70,6 +70,11 @@ public class MetricsServiceImpl implements MetricsService {
     return jdbcTemplate.queryForObject(QUERY_OLDEST_TRACE, Long.class);
   }
 
+  /**
+   * Returns the name of the database product, or {@code null} when it cannot be obtained. The name
+   * only labels a value on the metrics page, so a failure to obtain it is logged and the page still
+   * shows the rest of the metrics.
+   */
   private String getDatabaseProductName() {
     try {
       return JdbcUtils.extractDatabaseMetaData(
@@ -81,8 +86,8 @@ public class MetricsServiceImpl implements MetricsService {
   }
 
   /**
-   * @return index DB size in bytes or negative value when it cannot be determined, e.g.: when no
-   *     dialect-specific {@link IndexDbSizeProvider} bean is configured
+   * Returns the index DB size in bytes, or a negative value when it cannot be determined, e.g. when
+   * no dialect-specific {@link IndexDbSizeProvider} bean is configured.
    */
   private long queryIndexDbSize() {
     if (indexDbSizeProvider == null) {

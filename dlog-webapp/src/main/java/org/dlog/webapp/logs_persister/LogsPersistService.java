@@ -6,29 +6,21 @@ import org.dlog.shared.dto.LogEventData;
 public interface LogsPersistService {
 
   /**
-   * Persist all data related to this log line.
-   *
-   * <p>WARNING: MUST BE CALLED IN SINGLE THREAD. Implementation is not thread safe!
+   * Persists one log event together with the span row and the exception rows it belongs to. An
+   * exception thrown while persisting the event propagates to the caller.
    */
   void persist(LogEventData dto);
 
   /**
-   * Persists a batch of log events, amortizing per-invocation costs (lock acquisitions, postponed
-   * maintenance) over the whole batch.
+   * Persists a batch of log events independently of each other. An exception thrown while
+   * persisting one event is logged and does not prevent the remaining events of the batch from
+   * being persisted.
    *
-   * <p>Events are processed independently: a failure to persist one event is logged and does not
-   * prevent the remaining events of the batch from being persisted. Callers may invoke this method
-   * concurrently only when each invocation carries events of distinct trace-id shards; the
-   * implementation internally serializes per shard.
-   *
-   * <p>The default implementation simply delegates to {@link #persist(LogEventData)} per event, so
-   * custom implementations keep working without changes.
+   * <p>Both methods of this interface are safe to call from several threads at the same time.
+   * Events of one trace are always handled one at a time, and events of traces that belong to
+   * different trace-id shards may be persisted concurrently.
    *
    * @param events log events to persist; must not contain {@code null} elements
    */
-  default void persistAll(Collection<LogEventData> events) {
-    for (LogEventData event : events) {
-      persist(event);
-    }
-  }
+  void persistAll(Collection<LogEventData> events);
 }

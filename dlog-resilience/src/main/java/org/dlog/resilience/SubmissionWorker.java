@@ -1,17 +1,17 @@
 package org.dlog.resilience;
 
 import java.io.IOException;
+import org.dlog.shared.netty.ExceptionUtils;
 
 /**
  * Generates traces until the run quota, deadline or graceful stop is reached.
  *
- * <p>One worker owns one {@link TraceGenerator}, producing traces sequentially: log events through
- * the slf4j pipeline (optionally paced by the runner's random per-event pause), record reference
- * metrics, repeat. Reference metrics describe exactly what was sent to slf4j, so the reference file
- * is an inventory of the generated log data; the resilience test then checks that this inventory
- * reached the server. Reference records are written through the shared {@link ReferenceFileWriter},
- * one line per fully generated trace. Queueing, discards, delivery retries and reconnections are
- * the logging pipeline's (appender + sender) own production behavior.
+ * <p>One worker owns one {@link TraceGenerator} and produces traces sequentially; each cycle logs
+ * the events of one trace through the slf4j pipeline, optionally paced by the runner's random
+ * per-event pause, and records the reference metrics. The reference file is an inventory of the
+ * generated log data; see {@link ReferenceFileWriter}, through which the worker writes one record
+ * per fully generated trace. Queueing, discards, delivery retries and reconnections are the logging
+ * pipeline's (appender + sender) own production behavior.
  */
 public class SubmissionWorker implements Runnable {
 
@@ -35,14 +35,15 @@ public class SubmissionWorker implements Runnable {
   public void run() {
     try {
       while (!control.isStopRequested() && control.tryClaimTrace()) {
-        TraceReference reference = generator.generateTrace();
+        TraceReferenceDto reference = generator.generateTrace();
         writer.writeTrace(reference);
         control.traceCompleted();
       }
     } catch (IOException e) {
-      control.markFailed(workerName + " failed to write reference file: " + e.getMessage());
+      control.markFailed(
+          workerName + " failed to write reference file: " + ExceptionUtils.getAllMessagesRaw(e));
     } catch (RuntimeException e) {
-      control.markFailed(workerName + " generation failed: " + e);
+      control.markFailed(workerName + " generation failed: " + ExceptionUtils.getAllMessagesRaw(e));
     }
   }
 }

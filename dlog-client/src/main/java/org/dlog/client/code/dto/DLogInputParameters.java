@@ -1,8 +1,8 @@
 package org.dlog.client.code.dto;
 
 /**
- * A DTO that is used to carry DLog information when Operation is initiated (REST api call, ESB
- * event, Background worker, etc...)
+ * Carries DLog context information into an operation that a service initiates, such as a REST call
+ * or an event.
  */
 public class DLogInputParameters {
 

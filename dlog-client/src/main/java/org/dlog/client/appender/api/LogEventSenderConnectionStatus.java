@@ -1,13 +1,14 @@
 package org.dlog.client.appender.api;
 
 /**
- * Not all senders can cheaply test if connection is available. This interface should be implemented
- * only by those who can test this quick and cheap
+ * Determines cheaply whether a log sender's destination is currently able to receive log records.
  */
 public interface LogEventSenderConnectionStatus {
 
   /**
-   * @return true if destination is available and can receive log records
+   * Reports whether the destination is available and can receive log records.
+   *
+   * @return {@code true} when the destination is available and can receive log records
    */
   boolean isCanSend();
 
@@ -16,11 +17,13 @@ public interface LogEventSenderConnectionStatus {
    * rejection guards.
    *
    * <p>Callers may use this estimate to size submissions so that capacity-bound senders keep their
-   * rejection paths cold. Senders that cannot cheaply bound their capacity report {@link
-   * Integer#MAX_VALUE}; {@link #isCanSend()} and the sender's own submission guards remain the
-   * authoritative safety net for raced or legacy callers. A value of {@code 0} or less means no
-   * capacity at the moment: callers should keep their events pending and wait for readiness, and
-   * {@link #setSenderReadyCallback} notifications can wake that wait early.
+   * rejection paths cold. The default implementation returns {@link Integer#MAX_VALUE}, which says
+   * that the capacity of the sender is not bounded; it is kept for backwards-compatibility, so that
+   * a sender implemented before this method existed does not have to be recompiled. {@link
+   * #isCanSend()} and the sender's own submission guards remain the authoritative safety net for
+   * raced or legacy callers. A value of {@code 0} or less means that no capacity is available at
+   * the moment. Callers then keep their events pending, and {@link #setSenderReadyCallback}
+   * notifications can wake that wait early.
    *
    * @return how many more events the sender can currently accept without a rejection
    */
@@ -35,7 +38,9 @@ public interface LogEventSenderConnectionStatus {
    * confirmation, write completions) call the callback instead of forcing callers to poll on a
    * fixed timer. The callback may be invoked from arbitrary sender threads, must be cheap, and must
    * not submit log events. Passing {@code null} clears any previously registered callback. The
-   * default implementation ignores the callback for senders without readiness notifications.
+   * default implementation accepts the callback and never invokes it; it is kept for
+   * backwards-compatibility, so that a sender implemented before this method existed does not have
+   * to be recompiled.
    *
    * @param callback action to run when the sender becomes ready, or {@code null} to clear
    */

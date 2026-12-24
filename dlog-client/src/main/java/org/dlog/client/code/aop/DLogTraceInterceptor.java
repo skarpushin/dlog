@@ -63,8 +63,6 @@ public class DLogTraceInterceptor implements MethodInterceptor {
   public Object invoke(MethodInvocation invocation) throws Throwable {
     Method ownMethod = ownMethod(invocation.getMethod(), targetClassOf(invocation));
     DLogTrace trace = findTrace(ownMethod);
-    String action = actionName(ownMethod, trace);
-    DLogExceptionLoggingMode loggingMode = loggingModeOf(trace);
 
     List<Throwable> logged = loggedOnThisThread.get();
     boolean outermost = logged == null;
@@ -72,22 +70,32 @@ public class DLogTraceInterceptor implements MethodInterceptor {
       loggedOnThisThread.set(logged = new ArrayList<>());
     }
     try {
-      try (LogSpan ignored = DLogContextHolder.newSpan(action)) {
-        try {
-          return invocation.proceed();
-        } catch (Throwable exception) {
-          // Logged here so that it carries the span; the caller deals with the exception
-          if (isToBeLogged(loggingMode, logged, exception)) {
-            logException(ownMethod, action, exception);
-            logged.add(exception);
-          }
-          throw exception;
-        }
+      try (LogSpan ignored = DLogContextHolder.newSpan(actionName(ownMethod, trace))) {
+        return proceedAndLogException(invocation, ownMethod, trace, logged);
       }
     } finally {
       if (outermost) {
         loggedOnThisThread.remove();
       }
+    }
+  }
+
+  /**
+   * Calls the traced method and logs the exception it throws when {@link DLogTrace} asks for it.
+   * The exception reaches the caller unchanged.
+   */
+  private Object proceedAndLogException(
+      MethodInvocation invocation, Method ownMethod, DLogTrace trace, List<Throwable> logged)
+      throws Throwable {
+    try {
+      return invocation.proceed();
+    } catch (Throwable exception) {
+      // Logged here so that it carries the span; the caller deals with the exception
+      if (isToBeLogged(loggingModeOf(trace), logged, exception)) {
+        logException(ownMethod, actionName(ownMethod, trace), exception);
+        logged.add(exception);
+      }
+      throw exception;
     }
   }
 

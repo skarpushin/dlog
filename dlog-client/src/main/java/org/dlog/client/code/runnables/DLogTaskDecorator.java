@@ -10,14 +10,14 @@ import org.springframework.core.task.TaskDecorator;
  * Decorates tasks executed by Spring's scheduler (invocations of {@code @Scheduled} methods, as
  * well as any other task submitted through the same {@link
  * org.springframework.scheduling.TaskScheduler}) so that each invocation runs within a DLog {@link
- * LogSpan} - see {@link DLogRunnableWrapper} for the actual wrapping behavior.
+ * LogSpan}. See {@link DLogRunnableWrapper} for the wrapping behavior.
  *
- * <p>This is the recommended way of decorating {@code @Scheduled} methods since Spring Framework
- * 6.2 (Spring Boot 3.4+) which made {@link TaskDecorator} consistently available for {@code
- * TaskScheduler} variants - e.g. set it on Spring's {@code ThreadPoolTaskScheduler}. Unlike the
- * deprecated {@link ScheduledExecutorServiceWrapper}, it does not replace the application's
- * scheduler: the application keeps using the scheduler it already has (e.g. the one auto-configured
- * by Spring Boot, including {@code spring.task.scheduling.*} settings and graceful shutdown).
+ * <p>Decorating through {@link TaskDecorator} is the recommended approach since Spring Framework
+ * 6.2 (Spring Boot 3.4+), which made {@code TaskDecorator} consistently available to {@code
+ * TaskScheduler} variants. Unlike the deprecated {@link ScheduledExecutorServiceWrapper}, it does
+ * not replace the application's scheduler. The application keeps using the scheduler it already has
+ * (for example the one auto-configured by Spring Boot, including {@code spring.task.scheduling.*}
+ * settings and graceful shutdown).
  *
  * <p>In Spring Boot applications, decorate the auto-configured scheduler without redefining it
  * (recommended):
@@ -41,9 +41,9 @@ import org.springframework.core.task.TaskDecorator;
  * }
  * </pre>
  *
- * <p>By default generated action names are not descriptive enough for scheduled methods, so it is
- * recommended to adjust action name in the first line of the scheduled method, e.g.: {@code
- * DLogContextHolder.get().setAction("Your background task name")}
+ * <p>Default action names are not descriptive for scheduled methods, so the method sets its own
+ * action name in its first line, for example {@code DLogContextHolder.get().setAction("Your
+ * background task name")}.
  *
  * @author sergey.karpushin
  */
@@ -61,7 +61,7 @@ public class DLogTaskDecorator implements TaskDecorator {
 
   /**
    * Periodic tasks are decorated once when scheduled, but the returned wrapper is re-invoked on
-   * every firing, so each invocation gets a fresh {@link LogSpan}
+   * every firing, so each invocation gets a fresh {@link LogSpan}.
    */
   @Override
   public Runnable decorate(Runnable runnable) {

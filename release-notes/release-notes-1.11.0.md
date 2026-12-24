@@ -1,6 +1,6 @@
 # DLog 1.11.0
 
-Release notes for changes since [1.10.0](https://github.com/skarpushin/dlog/compare/1.10.0...1.11.0) — all changes are in `dlog-client`.
+Release notes for changes since [1.10.0](https://github.com/skarpushin/dlog/compare/1.10.0...1.11.0) — in `dlog-client`, `dlog-shared` and the DLog server.
 
 ## New features
 
@@ -23,3 +23,35 @@ public class AppConfig {
 No new dependencies: the interception is Spring's own proxying (`spring-aop`, which `dlog-client` already brought along via `spring-context`). Beans that are proxied already (e.g. by `@Transactional`) are not proxied twice - the span is added as the outermost advisor, so whatever the other proxy does is logged inside the span. `@Async` is the exception: it wraps the span, so an `@Async` method is traced where it runs, on the executor's thread.
 
 Being proxy-based, it has the same limits as `@Transactional`: only methods of Spring beans are traced, and only when called through the bean (not via `this` from within the same class); private, static and final methods cannot be traced, nor can methods of a final or sealed class (such a bean is left as it is, with a warning in the log); a method returning a `CompletableFuture`, `Mono`, `Flux` etc. is traced only until it returns, not until the asynchronous work completes.
+
+## Breaking changes
+
+### Utility classes are final
+
+`DLogConfigNettyMethods`, `DLogConfigLogbackMethods`, `AppVersionUtils` and `ExceptionUtils` are final classes with a private constructor now, so an application can neither extend nor instantiate them. Their static methods are unchanged.
+
+## Deprecations
+
+- `DLogNettyControl` (since 1.11.0): the `String` constants `AUTH_OK`, `AUTH_FAILED`, `PING` and `PONG`, and the methods `message(String)` and `is(LogEventData, String)` are deprecated. Use the enum `DLogNettyControl.Action` with `message(Action)` and `is(LogEventData, Action)` instead. The values on the wire are the same.
+
+## Behaviour changes
+
+- `LogEventDataIo.deserialize` throws an `IllegalArgumentException` for a payload that is not valid JSON. The exception quotes the whole payload and has the parsing exception as its cause. The Gson exception used to be thrown after the whole payload was logged at ERROR.
+
+## DLog server
+
+### REST API of the Web UI
+
+The endpoints of a trace are under one prefix now, and `GET /rest/spans` is removed.
+
+| 1.10.0 | 1.11.0 |
+| --- | --- |
+| `GET /api/trace/{traceId}/logs` | `GET /api/traces/{traceId}/logs` |
+| `GET /api/trace/{traceId}/events` | `GET /api/traces/{traceId}/events` |
+| `GET /rest/traces/{traceId}/spans` | `GET /api/traces/{traceId}/spans` |
+| `GET /rest/traces/{traceId}/exceptions` | `GET /api/traces/{traceId}/exceptions` |
+| `DELETE /maintenance/clear-all-logs` | `DELETE /api/traces` |
+
+### `maintenance.max-logs-size`
+
+The limit is compared with the sum of the stored file sizes. The README and the comment in `application.properties` promised the allocated disk space, which the server never measured.

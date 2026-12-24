@@ -17,10 +17,16 @@ public final class DLogCredentialsMapper {
     return ret;
   }
 
+  /**
+   * @return true when the event is the auth packet, so {@link #map(LogEventData)} accepts it
+   */
+  public static boolean isAuthPacket(LogEventData logEventData) {
+    return logEventData != null && AUTH_PACKET.equals(logEventData.getTraceId());
+  }
+
   public static DLogCredentials map(LogEventData logEventData) {
     Preconditions.checkArgument(logEventData != null, "logEventData required");
-    Preconditions.checkArgument(
-        AUTH_PACKET.equals(logEventData.getTraceId()), "Packet is not marked as auth packet");
+    Preconditions.checkArgument(isAuthPacket(logEventData), "Packet is not marked as auth packet");
     DLogCredentials ret = new DLogCredentials();
     ret.setUser(logEventData.getUser());
     ret.setPassword(logEventData.getMessage());

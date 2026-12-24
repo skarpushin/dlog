@@ -23,6 +23,7 @@ class KeyedDebouncingCallerTest {
 
   @Test
   void failingItemDoesNotPreventRemainingItemsFromBeingProcessed() throws Exception {
+    // Given: "bad" always fails and "good" succeeds
     List<String> attempted = new CopyOnWriteArrayList<>();
     KeyedDebouncingCaller<String, String> keyedDebouncingCaller =
         new KeyedDebouncingCaller<>(
@@ -37,14 +38,17 @@ class KeyedDebouncingCallerTest {
     keyedDebouncingCaller.postpone("bad", "bad");
     keyedDebouncingCaller.postpone("good", "good");
 
+    // When: both items expire and the pass runs
     Thread.sleep(50); // let items expire
+    assertDoesNotThrow(keyedDebouncingCaller::flushExpired);
 
-    assertDoesNotThrow(keyedDebouncingCaller::processExpired);
+    // Then: the healthy item was handled despite the failed one
     assertTrue(attempted.contains("good"), "healthy item must be processed despite failed item");
   }
 
   @Test
   void failedItemIsRetriedOnNextPass() throws Exception {
+    // Given: the handler fails on its first attempt only
     List<String> attempted = new CopyOnWriteArrayList<>();
     KeyedDebouncingCaller<String, String> keyedDebouncingCaller =
         new KeyedDebouncingCaller<>(
@@ -59,16 +63,19 @@ class KeyedDebouncingCallerTest {
             Duration.ofMillis(10));
     keyedDebouncingCaller.postpone("item", "item");
 
+    // When: the first pass fails and the next pass runs after the retry delay
     Thread.sleep(50); // let item expire
-
-    assertDoesNotThrow(keyedDebouncingCaller::processExpired);
+    assertDoesNotThrow(keyedDebouncingCaller::flushExpired);
     Thread.sleep(15); // first retry is scheduled after one processing interval
-    assertDoesNotThrow(keyedDebouncingCaller::processExpired);
+    assertDoesNotThrow(keyedDebouncingCaller::flushExpired);
+
+    // Then: the item was attempted twice, the second time successfully
     assertEquals(2, attempted.stream().filter(k -> k.equals("item")).count());
   }
 
   @Test
   void persistentlyFailingItemIsGivenUpOnAfterMaxAttempts() throws Exception {
+    // Given: an item whose handler always fails
     AtomicInteger attempts = new AtomicInteger();
     KeyedDebouncingCaller<String, String> keyedDebouncingCaller =
         new KeyedDebouncingCaller<>(
@@ -80,33 +87,34 @@ class KeyedDebouncingCallerTest {
             Duration.ofMillis(10));
     keyedDebouncingCaller.postpone("doomed", "doomed");
 
+    // When: passes run long enough to cover the whole backoff chain
     Thread.sleep(50); // let item expire
-
     // First attempt, then run passes long enough to cover the whole backoff chain
     // (10+20+...+2560ms with the 10ms base interval, capped well below 5 minutes)
-    assertDoesNotThrow(keyedDebouncingCaller::processExpired);
+    assertDoesNotThrow(keyedDebouncingCaller::flushExpired);
     long deadline = System.currentTimeMillis() + 15_000;
     while (attempts.get() < KeyedDebouncingCaller.MAX_ATTEMPTS
         && System.currentTimeMillis() < deadline) {
       Thread.sleep(20);
-      assertDoesNotThrow(keyedDebouncingCaller::processExpired);
+      assertDoesNotThrow(keyedDebouncingCaller::flushExpired);
     }
 
+    // Then: the item was retried exactly MAX_ATTEMPTS times
     assertEquals(
         KeyedDebouncingCaller.MAX_ATTEMPTS,
         attempts.get(),
         "item must be retried exactly MAX_ATTEMPTS times");
 
-    // After give-up the item is dropped: no more attempts happen even with more passes
+    // And: after give-up the item is dropped, so more passes do not attempt it again
     Thread.sleep(50);
-    assertDoesNotThrow(keyedDebouncingCaller::processExpired);
+    assertDoesNotThrow(keyedDebouncingCaller::flushExpired);
     assertEquals(
         KeyedDebouncingCaller.MAX_ATTEMPTS, attempts.get(), "dropped item must not be retried");
   }
 
   @Test
   void healthyItemIsProcessedWhileAnotherItemIsInTheBackoffStage() throws Exception {
-    // An item in backoff must not block processing of other items in the same pass
+    // Given: one item whose handler always fails and one healthy item
     List<String> processed = new CopyOnWriteArrayList<>();
     KeyedDebouncingCaller<String, String> keyedDebouncingCaller =
         new KeyedDebouncingCaller<>(
@@ -121,17 +129,48 @@ class KeyedDebouncingCallerTest {
     keyedDebouncingCaller.postpone("always-bad", "x");
     keyedDebouncingCaller.postpone("healthy", "y");
 
+    // When: the pass runs, then another pass runs while the failed item waits out its backoff
     Thread.sleep(50);
-
-    assertDoesNotThrow(keyedDebouncingCaller::processExpired);
+    assertDoesNotThrow(keyedDebouncingCaller::flushExpired);
     assertTrue(processed.contains("healthy"));
     Thread.sleep(15);
-    assertDoesNotThrow(keyedDebouncingCaller::processExpired);
+    assertDoesNotThrow(keyedDebouncingCaller::flushExpired);
+
+    // Then: the healthy item was processed exactly once
     assertEquals(1, processed.size(), "healthy item must be processed exactly once");
   }
 
   @Test
+  void latestValueOfAFailedItemIsTheOneHandledByANextPass() throws Exception {
+    // Given: an item whose first handling failed
+    List<String> handled = new CopyOnWriteArrayList<>();
+    AtomicInteger failuresLeft = new AtomicInteger(1);
+    KeyedDebouncingCaller<String, String> keyedDebouncingCaller =
+        new KeyedDebouncingCaller<>(
+            (key, subject) -> {
+              if (failuresLeft.getAndDecrement() > 0) {
+                throw new IllegalStateException("simulated flush failure");
+              }
+              handled.add(subject);
+            },
+            Duration.ofMillis(10),
+            Duration.ofMillis(10));
+    keyedDebouncingCaller.postpone("key", "value-1");
+    Thread.sleep(50); // let the item expire
+    assertDoesNotThrow(keyedDebouncingCaller::flushExpired);
+
+    // When: the key receives a new value while its previous one is still pending
+    keyedDebouncingCaller.postpone("key", "value-2");
+    Thread.sleep(50); // the new value gets its own quiet period
+    keyedDebouncingCaller.flushExpired();
+
+    // Then: only the latest value is handled
+    assertEquals(List.of("value-2"), handled);
+  }
+
+  @Test
   void pendingItemsAreCappedAndTheOldestOneIsEvicted() throws Exception {
+    // Given: the cap is 3 and handling fails for every key
     List<String> attempted = new CopyOnWriteArrayList<>();
     KeyedDebouncingCaller<String, String> keyedDebouncingCaller =
         new KeyedDebouncingCaller<>(
@@ -148,9 +187,9 @@ class KeyedDebouncingCallerTest {
     keyedDebouncingCaller.postpone("b", "b");
     keyedDebouncingCaller.postpone("c", "c");
     Thread.sleep(50); // let items expire
-    assertDoesNotThrow(keyedDebouncingCaller::processExpired);
+    assertDoesNotThrow(keyedDebouncingCaller::flushExpired);
 
-    // a 4th key over the cap must evict "a" (the oldest) and still be accepted
+    // When: a 4th key over the cap evicts "a" (the oldest) and an existing key is postponed again
     keyedDebouncingCaller.postpone("d", "d");
     // re-postponing an existing key must not evict anything
     keyedDebouncingCaller.postpone("b", "b2");
@@ -158,7 +197,7 @@ class KeyedDebouncingCallerTest {
     Thread.sleep(50); // let "d" expire
     long deadline = System.currentTimeMillis() + 15_000;
     while (System.currentTimeMillis() < deadline) {
-      assertDoesNotThrow(keyedDebouncingCaller::processExpired);
+      assertDoesNotThrow(keyedDebouncingCaller::flushExpired);
       long totalAttemptsOfSurvivors = attempted.stream().filter(k -> !k.equals("a")).count();
       if (totalAttemptsOfSurvivors >= 3 * KeyedDebouncingCaller.MAX_ATTEMPTS) {
         break;
@@ -166,6 +205,7 @@ class KeyedDebouncingCallerTest {
       Thread.sleep(20);
     }
 
+    // Then: the evicted item was dropped before the give-up limit, the others retried up to it
     assertFalse(
         attempted.stream().filter(k -> k.equals("a")).count() >= KeyedDebouncingCaller.MAX_ATTEMPTS,
         "evicted item must be dropped before reaching the give-up limit");
@@ -179,6 +219,7 @@ class KeyedDebouncingCallerTest {
 
   @Test
   void repeatedUpdatesCannotExtendMaximumWaitAndNextItemGetsFreshDeadline() throws Exception {
+    // Given: a key updated more often than its quiet period
     assertEquals(Duration.ofMinutes(1), KeyedDebouncingCaller.DEFAULT_MAX_WAIT);
 
     List<String> handled = new CopyOnWriteArrayList<>();
@@ -194,19 +235,23 @@ class KeyedDebouncingCallerTest {
     for (int i = 1; i <= 5; i++) {
       Thread.sleep(40);
       keyedDebouncingCaller.postpone("key", "value-" + i);
-      keyedDebouncingCaller.processExpired();
+      keyedDebouncingCaller.flushExpired();
     }
 
+    // When: the maximum wait has elapsed although the key keeps being updated
     Thread.sleep(850); // the key is still being updated more often than quietPeriod
-    keyedDebouncingCaller.processExpired();
+    keyedDebouncingCaller.flushExpired();
+
+    // Then: only the latest value was handled
     assertEquals(List.of("value-5"), handled);
 
+    // And: a new pending item gets a fresh maximum-wait deadline
     keyedDebouncingCaller.postpone("key", "fresh");
-    keyedDebouncingCaller.processExpired();
+    keyedDebouncingCaller.flushExpired();
     assertEquals(1, handled.size(), "a new pending item must get a fresh maximum-wait deadline");
 
     Thread.sleep(1_050);
-    keyedDebouncingCaller.processExpired();
+    keyedDebouncingCaller.flushExpired();
     assertEquals(List.of("value-5", "fresh"), handled);
   }
 }

@@ -4,7 +4,9 @@ import org.dlog.shared.io.LogEventDataIoGsonImpl;
 import org.dlog.webapp.inbound.via_own_server.DLogNettyServer;
 import org.dlog.webapp.inbound.via_own_server.IpWhitelistCheckNoOpImpl;
 import org.dlog.webapp.inbound.via_own_server.UserAuthCheckNoOpImpl;
+import org.dlog.webapp.inbound.via_own_server.handlers.ShardedPersistDispatcher;
 import org.dlog.webapp.inbound.via_own_server.impl.DLogNettyServerConfigLoaderFileImpl;
+import org.dlog.webapp.inbound.via_own_server.impl.DLogNettyServerImpl;
 import org.junit.jupiter.api.Disabled;
 import org.mockito.Mockito;
 
@@ -15,12 +17,12 @@ public class DLogNettyServerDevUtil {
   // test which makes whole junie plan to get stuck
   public void testServerCanBeStarted() throws InterruptedException {
     DLogNettyServer server =
-        new DLogNettyServer(
+        new DLogNettyServerImpl(
             DLogNettyServerConfigLoaderFileImpl.buildDefaultConfig().getServerBindingConfig(),
             new LogEventDataIoGsonImpl(),
             new IpWhitelistCheckNoOpImpl(),
             new UserAuthCheckNoOpImpl(),
-            Mockito.mock(LogsPersistService.class));
+            new ShardedPersistDispatcher(Mockito.mock(LogsPersistService.class)));
     server.start();
     server.blockThreadUntilServerStopped();
   }

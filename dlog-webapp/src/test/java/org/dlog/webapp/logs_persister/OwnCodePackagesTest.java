@@ -2,7 +2,6 @@ package org.dlog.webapp.logs_persister;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
@@ -17,8 +16,10 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 import org.dlog.webapp.db.dao.OwnCodePackageRowService;
 import org.dlog.webapp.db.rows.OwnCodePackageRow;
+import org.dlog.webapp.logs_persister.impl.OwnCodePackagesImpl;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
@@ -34,35 +35,35 @@ class OwnCodePackagesTest {
   private final OwnCodePackageRowService rowService = mock(OwnCodePackageRowService.class);
   private final AtomicLong now = new AtomicLong(1_000_000L);
   private final OwnCodePackages ownCodePackages =
-      new OwnCodePackages(rowService, now::get, INTERVAL);
+      new OwnCodePackagesImpl(rowService, now::get, INTERVAL);
 
   @Test
   void loadsOnceAndServesTheCachedSetUntilTheIntervalElapses() {
     when(rowService.findAll()).thenReturn(List.of(row(1L, "com.acme."), row(2L, "com.example.")));
 
-    assertEquals(List.of("com.acme.", "com.example."), ownCodePackages.get());
+    assertEquals(List.of("com.acme.", "com.example."), ownCodePackages.getBasePackages());
 
     now.addAndGet(INTERVAL.toMillis() - 1);
-    ownCodePackages.get();
+    ownCodePackages.getBasePackages();
     verify(rowService, times(1)).findAll();
 
     // Other nodes change the set in DB: it is picked up when the interval elapses
     when(rowService.findAll()).thenReturn(List.of(row(3L, "com.other.")));
     now.addAndGet(1);
-    assertEquals(List.of("com.other."), ownCodePackages.get());
+    assertEquals(List.of("com.other."), ownCodePackages.getBasePackages());
     verify(rowService, times(2)).findAll();
   }
 
   @Test
   void refreshReReadsTheSetRightAway() {
     when(rowService.findAll()).thenReturn(List.of(row(1L, "com.acme.")));
-    ownCodePackages.get();
+    ownCodePackages.getBasePackages();
 
     when(rowService.findAll()).thenReturn(List.of());
-    assertEquals(List.of("com.acme."), ownCodePackages.get(), "still cached");
+    assertEquals(List.of("com.acme."), ownCodePackages.getBasePackages(), "still cached");
 
     ownCodePackages.refresh();
-    assertEquals(List.of(), ownCodePackages.get());
+    assertEquals(List.of(), ownCodePackages.getBasePackages());
     verify(rowService, times(2)).findAll();
   }
 
@@ -72,27 +73,28 @@ class OwnCodePackagesTest {
         .thenReturn(List.of(row(1L, "com.acme.")))
         .thenThrow(new IllegalStateException("db down"))
         .thenReturn(List.of(row(2L, "com.example.")));
-    ownCodePackages.get();
+    ownCodePackages.getBasePackages();
 
     now.addAndGet(INTERVAL.toMillis());
-    assertEquals(List.of("com.acme."), ownCodePackages.get(), "the previous set must be kept");
+    assertEquals(
+        List.of("com.acme."), ownCodePackages.getBasePackages(), "the previous set must be kept");
 
     // A failing DB must not add a query to every persisted exception: no retry within the interval
     now.addAndGet(INTERVAL.toMillis() - 1);
-    ownCodePackages.get();
+    ownCodePackages.getBasePackages();
     verify(rowService, times(2)).findAll();
 
     now.addAndGet(1);
-    assertEquals(List.of("com.example."), ownCodePackages.get());
+    assertEquals(List.of("com.example."), ownCodePackages.getBasePackages());
   }
 
   @Test
   void failedFirstLoadReportsNoPackages() {
     when(rowService.findAll()).thenThrow(new IllegalStateException("db down"));
 
-    assertEquals(List.of(), ownCodePackages.get());
+    assertEquals(List.of(), ownCodePackages.getBasePackages());
     now.addAndGet(INTERVAL.toMillis());
-    assertEquals(List.of(), ownCodePackages.get());
+    assertEquals(List.of(), ownCodePackages.getBasePackages());
   }
 
   @Test
@@ -107,10 +109,14 @@ class OwnCodePackagesTest {
     verify(rowService).deleteById(2L);
     verify(rowService, never()).deleteById(1L);
     verify(rowService, never()).deleteById(3L);
-    verify(rowService).create(argThat(row -> "com.new.".equals(row.getBasePackage())));
+    verify(rowService).create(argThat(OwnCodePackagesTest::isNewPackage));
     verify(rowService, times(1)).create(any());
-    assertEquals(List.of("com.acme.", "com.keep.", "com.new."), ownCodePackages.get());
+    assertEquals(List.of("com.acme.", "com.keep.", "com.new."), ownCodePackages.getBasePackages());
     verify(rowService, times(2)).findAll();
+  }
+
+  private static boolean isNewPackage(OwnCodePackageRow row) {
+    return "com.new.".equals(row.getBasePackage());
   }
 
   @Test
@@ -120,16 +126,16 @@ class OwnCodePackagesTest {
     ownCodePackages.replace(List.of());
 
     verify(rowService).deleteById(1L);
-    assertEquals(List.of(), ownCodePackages.get());
+    assertEquals(List.of(), ownCodePackages.getBasePackages());
   }
 
   @Test
   void noneIsNotBackedByStorageAndAlwaysReportsNoPackages() {
     OwnCodePackages notBacked = OwnCodePackages.none();
 
-    assertEquals(List.of(), notBacked.get());
+    assertEquals(List.of(), notBacked.getBasePackages());
     notBacked.refresh();
-    assertEquals(List.of(), notBacked.get());
+    assertEquals(List.of(), notBacked.getBasePackages());
     assertThrows(IllegalStateException.class, () -> notBacked.replace(List.of("com.acme.")));
   }
 
@@ -137,32 +143,24 @@ class OwnCodePackagesTest {
   void parseBasePackages_normalizesDeduplicatesAndKeepsTheOrderOfEntry() {
     assertEquals(
         List.of("com.acme.", "org.example."),
-        OwnCodePackages.parseBasePackages(" com.acme \n\norg.example.\ncom.acme.\n\t\ncom.acme"));
-    assertEquals(List.of(), OwnCodePackages.parseBasePackages(null));
-    assertEquals(List.of(), OwnCodePackages.parseBasePackages("  \n \n"));
+        BasePackages.parse(" com.acme \n\norg.example.\ncom.acme.\n\t\ncom.acme"));
+    assertEquals(List.of(), BasePackages.parse(null));
+    assertEquals(List.of(), BasePackages.parse("  \n \n"));
   }
 
   @ParameterizedTest
-  @MethodSource("invalidBasePackages")
-  void invalidBasePackagesAreRejected(String invalid) {
-    IllegalArgumentException ex =
-        assertThrows(
-            IllegalArgumentException.class, () -> OwnCodePackages.normalizeBasePackage(invalid));
-    assertTrue(ex.getMessage().contains("Not a valid package"), ex.getMessage());
+  @MethodSource("enteredPackages")
+  void normalizeTrimsTheEntryAndTerminatesItWithOneDot(String entered, String expected) {
+    assertEquals(expected, BasePackages.normalize(entered));
   }
 
-  static Stream<String> invalidBasePackages() {
+  static Stream<Arguments> enteredPackages() {
     return Stream.of(
-        "",
-        ".",
-        "com..a",
-        "com.a..",
-        "1com.a",
-        "com.a-b",
-        "com a",
-        "com.a*",
-        "com.a.Foo(",
-        "a".repeat(256));
+        Arguments.of(" com.acme ", "com.acme."),
+        Arguments.of("com.acme.", "com.acme."),
+        // Whether an entry is a valid package is for the row validation to decide
+        Arguments.of("com..x", "com..x."),
+        Arguments.of(".", "."));
   }
 
   private static OwnCodePackageRow row(long id, String basePackage) {

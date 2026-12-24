@@ -49,7 +49,7 @@ import org.testcontainers.utility.DockerImageName;
  * database and the line storage.
  *
  * <p>This module intentionally binds slf4j to Logback only (see the {@code log4j-slf4j2-impl}
- * exclusion in {@code pom.xml}), which is why it cannot live in {@code dlog-e2e}.
+ * exclusion in {@code pom.xml}).
  */
 @Testcontainers
 class DLogClientLogbackE2ETest {

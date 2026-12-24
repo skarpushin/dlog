@@ -7,7 +7,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Shared state of one generation run: deadline, trace quota, graceful stop flag and errors.
+ * Holds the shared state of one generation run, which consists of the deadline, the trace quota,
+ * the graceful stop flag and the errors.
  *
  * <p>Workers atomically claim traces from the quota so the run produces exactly the requested
  * number of traces regardless of thread count.
@@ -22,6 +23,8 @@ public class GenerationControl {
   private final List<String> errors = new ArrayList<>();
 
   /**
+   * Constructs the control with the given deadline and trace quota.
+   *
    * @param deadlineMillis epoch millis after which no more traces are claimed; 0 means unbounded
    * @param tracesQuota total traces the run should produce; 0 means unbounded
    */
@@ -76,7 +79,7 @@ public class GenerationControl {
     return true;
   }
 
-  /** Called by a worker after one fully generated trace was recorded. */
+  /** A worker calls this method after it records one fully generated trace. */
   public void traceCompleted() {
     completedTraces.incrementAndGet();
   }

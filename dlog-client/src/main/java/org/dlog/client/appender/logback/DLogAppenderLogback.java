@@ -11,7 +11,7 @@ import org.dlog.client.appender.api.LogEventSender;
 import org.dlog.client.appender.core.AsyncBatchingEventDispatcher;
 
 /**
- * This appender will send logs to remote server. It is the Logback counterpart of the Log4j2 {@code
+ * Sends log events to a remote DLog server. It is the Logback counterpart of the Log4j2 {@code
  * DLogAppender}, intended for applications using Spring Boot's default logging stack.
  *
  * <p>Configure it in {@code logback.xml}:
@@ -20,10 +20,10 @@ import org.dlog.client.appender.core.AsyncBatchingEventDispatcher;
  * <appender name="DLOG" class="org.dlog.client.appender.logback.DLogAppenderLogback"/>
  * }</pre>
  *
- * <p>Make sure to initialize dependencies ASAP via publicly and statically available {@link
- * #INSTANCE}: {@link #setLogEventDataAdapterFactory(LogEventDataAdapterFactory)}, {@link
- * #setLogEventSender(LogEventSender)}, {@link #setLogEventDataMapper(LogEventDataMapper)}. The
- * {@link org.dlog.client.config.DLogConfigLogbackMethods} helper performs this wiring.
+ * <p>The application initializes the dependencies as early as possible through the publicly
+ * available {@link #INSTANCE}; the {@link org.dlog.client.config.DLogConfigLogbackMethods} helper
+ * performs this wiring, and {@link org.dlog.client.appender.log4j2.DLogAppender} documents the same
+ * procedure for the Log4j2 appender.
  *
  * <p>Logback instantiates the appender through reflective {@code start()}/{@code stop()} lifecycle
  * calls, so dependency injection cannot be expressed through configuration; the instance is
@@ -38,7 +38,8 @@ public class DLogAppenderLogback extends UnsynchronizedAppenderBase<ILoggingEven
     implements LogEventBufferMetrics {
   /**
    * The globally accessible appender instance used by the application bootstrap to inject
-   * dependencies and settings.
+   * dependencies and settings; see {@link org.dlog.client.appender.log4j2.DLogAppender#INSTANCE}
+   * for the shared contract.
    *
    * <p>Logback creates the appender through {@code logback.xml}, so dependency injection cannot be
    * expressed through configuration. The instance is therefore published during construction and
@@ -70,15 +71,19 @@ public class DLogAppenderLogback extends UnsynchronizedAppenderBase<ILoggingEven
   private final AsyncBatchingEventDispatcher<ILoggingEvent> dispatcher =
       new AsyncBatchingEventDispatcher<>(host());
 
-  /** Monitor used to wake the sender thread when an event is appended. */
+  /**
+   * Monitor used to wake the sender thread when an event is appended; see {@link
+   * AsyncBatchingEventDispatcher#waiterSync()}.
+   */
   protected final Object waiterSync = dispatcher.waiterSync();
 
-  /** Sender loop draining the local queue; runnable so tests can drive it manually. */
+  /** Sender loop draining the local queue; see {@link AsyncBatchingEventDispatcher#logSender()}. */
   protected final Runnable logSender = dispatcher.logSender();
 
   /**
-   * Signals the sender loop to stop; volatile so append and lifecycle threads see it promptly. The
-   * dispatcher consults this field live through {@link #host()}.
+   * Signals the sender loop to stop; volatile so append and lifecycle threads see it promptly. See
+   * {@link AsyncBatchingEventDispatcher.Host#setInterruptThread(boolean)} for the contract, and
+   * note that the dispatcher consults this field live through {@link #host()}.
    */
   protected volatile boolean isInterruptThread;
 
@@ -102,8 +107,8 @@ public class DLogAppenderLogback extends UnsynchronizedAppenderBase<ILoggingEven
   /**
    * Stops the background sender before allowing Logback to finish stopping the appender.
    *
-   * <p>Stopping is best effort: queued events are not synchronously drained because shutdown must
-   * not block the application indefinitely on a failed network connection.
+   * <p>Stopping is best effort; see {@link AsyncBatchingEventDispatcher#stopThread(long, TimeUnit)}
+   * for the exact semantics.
    */
   @Override
   public void stop() {
@@ -111,56 +116,33 @@ public class DLogAppenderLogback extends UnsynchronizedAppenderBase<ILoggingEven
     super.stop();
   }
 
-  /**
-   * Returns the number of events not yet dispatched or discarded by this appender.
-   *
-   * <p>The value describes the appender's local accounting only. Events already accepted by an
-   * asynchronous sender are counted as dispatched even if a later network failure loses them.
-   *
-   * @return current locally pending event count
-   */
+  /** {@inheritDoc} */
   @Override
   public long getLogEventsCountPendingDispatch() {
     return dispatcher.getLogEventsCountPendingDispatch();
   }
 
-  /**
-   * Returns the number of events accepted by the configured sender.
-   *
-   * <p>This is not a server receipt or persistence acknowledgement because {@link LogEventSender}
-   * is asynchronous.
-   *
-   * @return cumulative locally dispatched count
-   */
+  /** {@inheritDoc} */
   @Override
   public long getDispatchedEvents() {
     return dispatcher.getDispatchedEvents();
   }
 
-  /**
-   * Returns the number of events discarded after the local memory threshold was exceeded.
-   *
-   * @return cumulative discarded count since the last disable/reset
-   */
+  /** {@inheritDoc} */
   @Override
   public long getDiscardedEvents() {
     return dispatcher.getDiscardedEvents();
   }
 
-  /**
-   * @return the currently injected sender, for {@link LogEventBufferMetrics} reporting
-   */
+  /** {@inheritDoc} */
   @Override
   public LogEventSender logEventSender() {
     return logEventSender;
   }
 
   /**
-   * Adds a Logback event to the local queue and wakes the sender thread.
-   *
-   * <p>This method intentionally performs only cheap queueing work on the logging caller's thread.
-   * Conversion, network interaction, retry delays, and threshold discards happen on the sender
-   * thread so application logging is not held up by network faults.
+   * Adds a Logback event to the local queue for dispatch; see {@link
+   * AsyncBatchingEventDispatcher#append(Object)} for the threading contract.
    *
    * <p>NOTE: Logback resolves the MDC lazily, on whichever thread asks first. Because this appender
    * dispatches asynchronously, {@link ILoggingEvent#prepareForDeferredProcessing()} is called here,
@@ -176,22 +158,17 @@ public class DLogAppenderLogback extends UnsynchronizedAppenderBase<ILoggingEven
   }
 
   /**
-   * Disables buffering, stops the sender thread, resets counters, and clears queued events.
-   *
-   * <p>This operation is intentionally lossy for events still held locally. It is intended for
-   * lifecycle reconfiguration, where promptly releasing the appender's resources is more useful
-   * than waiting for a possibly unavailable remote server.
+   * Disables buffering and stops the sender thread; see {@link
+   * AsyncBatchingEventDispatcher#disable()} for the exact behavior.
    */
   public void disable() {
     dispatcher.disable();
   }
 
   /**
-   * Enables buffering and starts the daemon sender thread.
-   *
-   * <p>All dependencies must be injected through {@link #INSTANCE} before this method is called.
-   * The preconditions prevent a background thread from repeatedly failing because configuration is
-   * incomplete.
+   * Enables buffering and starts the daemon sender thread. All dependencies must be injected
+   * through {@link #INSTANCE} before this method is called; see {@link
+   * AsyncBatchingEventDispatcher#enable()} for the full contract.
    *
    * @throws IllegalStateException if the appender is already enabled or a dependency is missing
    */
@@ -199,30 +176,15 @@ public class DLogAppenderLogback extends UnsynchronizedAppenderBase<ILoggingEven
     dispatcher.enable();
   }
 
-  /**
-   * Injects the factory used to adapt Logback events.
-   *
-   * @param logEventDataAdapterFactory event adapter factory
-   */
   public void setLogEventDataAdapterFactory(
       LogEventDataAdapterFactory<ILoggingEvent> logEventDataAdapterFactory) {
     this.logEventDataAdapterFactory = logEventDataAdapterFactory;
   }
 
-  /**
-   * Injects the asynchronous event sender.
-   *
-   * @param logEventSender sender used by the background thread
-   */
   public void setLogEventSender(LogEventSender logEventSender) {
     this.logEventSender = logEventSender;
   }
 
-  /**
-   * Injects the mapper that creates transport events from adapted Logback events.
-   *
-   * @param logEventDataMapper event mapper
-   */
   public void setLogEventDataMapper(LogEventDataMapper logEventDataMapper) {
     this.logEventDataMapper = logEventDataMapper;
   }
@@ -234,8 +196,8 @@ public class DLogAppenderLogback extends UnsynchronizedAppenderBase<ILoggingEven
    * queued events are discarded; a connected sender can still reject when its own outbound buffer
    * is full, so the setting is not a delivery guarantee.
    *
-   * <p>Call this during configuration, before normal event production begins. The default is 20,000
-   * events.
+   * <p>The application calls this during configuration, before normal event production begins. The
+   * default is 20,000 events.
    *
    * @param tooManyPendingMessagesThreshold maximum locally retained event count
    * @throws IllegalArgumentException if the threshold is too small to provide useful buffering
@@ -253,8 +215,8 @@ public class DLogAppenderLogback extends UnsynchronizedAppenderBase<ILoggingEven
    *
    * <p>Larger batches amortize per-submission sender costs over more events but keep events in
    * flight slightly longer; smaller batches reduce that exposure. The sender still enforces its own
-   * bounds and may reject a batch at any size. Call this during configuration, before normal event
-   * production begins. The default is 256 events.
+   * bounds and may reject a batch at any size. The application calls this during configuration,
+   * before normal event production begins. The default is 256 events.
    *
    * @param sendBatchSize maximum events per sender submission
    * @throws IllegalArgumentException if the size is not positive
@@ -265,8 +227,8 @@ public class DLogAppenderLogback extends UnsynchronizedAppenderBase<ILoggingEven
   }
 
   /**
-   * Bridges the dispatcher to this appender's public configuration fields. Every accessor is read
-   * live so dependencies and settings replaced mid-run take effect on the next loop iteration.
+   * Bridges the dispatcher to this appender's public configuration fields; see {@link
+   * AsyncBatchingEventDispatcher.Host} for the live-accessor contract.
    *
    * @return the host view of this appender
    */

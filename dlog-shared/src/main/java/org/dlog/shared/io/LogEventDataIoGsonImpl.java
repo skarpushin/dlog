@@ -3,11 +3,8 @@ package org.dlog.shared.io;
 import com.google.gson.Gson;
 import java.nio.charset.StandardCharsets;
 import org.dlog.shared.dto.LogEventData;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 public class LogEventDataIoGsonImpl implements LogEventDataIo {
-  private final Logger log = LoggerFactory.getLogger(getClass());
 
   private final Gson gson;
 
@@ -28,14 +25,19 @@ public class LogEventDataIoGsonImpl implements LogEventDataIo {
     return gson.toJson(data).getBytes(StandardCharsets.UTF_8);
   }
 
+  /**
+   * @throws IllegalArgumentException when the payload is not a valid JSON representation of {@link
+   *     LogEventData}; its message quotes the whole payload, which is what is needed to find out
+   *     why
+   */
   @Override
   public LogEventData deserialize(byte[] data) {
     String payloadStr = new String(data, StandardCharsets.UTF_8);
     try {
       return gson.fromJson(payloadStr, LogEventData.class);
-    } catch (Exception jse) {
-      log.error("JSON cannot be deserialized: \n\n{}\n\n", payloadStr);
-      throw jse;
+    } catch (Exception e) {
+      throw new IllegalArgumentException(
+          "JSON cannot be deserialized: \n\n" + payloadStr + "\n\n", e);
     }
   }
 }

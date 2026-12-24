@@ -4,29 +4,30 @@ import java.io.Serializable;
 
 public class LogEventData implements Serializable {
   /**
-   * Trace ID is a "Root" ID that is common for all log lines across all services invocations across
-   * all boundaries for given operation
+   * Correlation ID that is common to all log lines of one operation across all services and
+   * boundaries.
    */
   private String traceId;
 
   /**
-   * Span ID is an ID of service boundary, or logical boundary. Whenever request is sent to other
-   * service new span ID must be created. But also you can create new Span while processing some
-   * operation by same service to depict set of actions which belong to certain Domain Object or
-   * processing Step. For root Span, its ID will match TraceID
+   * Identifier of the current service or logical boundary. A new span ID is created for each
+   * request to another service and for each new span that a service opens within one operation. For
+   * a root span the span ID equals the trace ID.
    */
   private String spanId;
 
-  /** ID of a parent span which spawned this span. For root Span, this field will be null. */
+  /** ID of a parent span which spawned this span. For a root span this field is {@code null}. */
   private String parentSpanId;
 
-  /** Millis from epoch int UTC-0 */
+  /** Milliseconds since the epoch, in UTC. */
   private long timeStamp;
 
-  /** IP from which request came. When operation came from event bus, this might be null */
+  /**
+   * IP address from which the request came; {@code null} when the operation arrived through an
+   * event bus.
+   */
   private String ip;
 
-  /** Log message */
   private String message;
 
   /** Exceptions chain, if any. First exception is topmost, and last is a root cause. */

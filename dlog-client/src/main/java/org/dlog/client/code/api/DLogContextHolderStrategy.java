@@ -6,62 +6,52 @@ import org.dlog.client.code.dto.DLogContext;
 
 public interface DLogContextHolderStrategy {
 
-  /**
-   * @return Current span or new span if no current span available
-   */
+  /** Returns the current span, or a new root span when no span is current. */
   @Nonnull
   LogSpan getOrCreate();
 
-  /**
-   * @return Current span or null if no current span is available
-   */
+  /** Returns the current span, or {@code null} when no span is current. */
   @Nullable
   LogSpan getIfPresent();
 
   /**
-   * You must close this span once you've done. Best use it together with try-with-resources
+   * Opens a span nested in the given context. The caller closes the returned span, preferably with
+   * try-with-resources.
    *
-   * <p>You must close this span once you've done. Best use it together with try-with-resources
-   *
-   * @return a new span that is child to provided context
-   * @throws IllegalArgumentException in case argument is invalid
+   * @param parentContext context in which the new span is nested
+   * @throws IllegalArgumentException if the given context is invalid
    */
   @Nonnull
   LogSpan nestedSpan(DLogContext parentContext);
 
   /**
-   * You must close this span once you've done. Best use it together with try-with-resources
+   * Opens a span nested in the given span; see {@link #nestedSpan(DLogContext)} for the close rule.
    *
-   * <p>You must close this span once you've done. Best use it together with try-with-resources
-   *
-   * @return a new span that is child to provided context
-   * @throws IllegalArgumentException in case argument is invalid
+   * @param parentSpan span in which the new span is nested
+   * @throws IllegalArgumentException if the given span is invalid
    */
   @Nonnull
   LogSpan nestedSpan(LogSpan parentSpan);
 
   /**
-   * You must close this span once you've done. Best use it together with try-with-resources
-   *
-   * @return Nested span if current span is available (see {@link #getIfPresent()}). Or root span if
-   *     no current span is available right now.
+   * Returns a span nested in the current span, or a root span when no span is current. The caller
+   * closes the returned span (see {@link #nestedSpan(DLogContext)}).
    */
   @Nonnull
   LogSpan newSpan();
 
   /**
-   * You must close this span once you've done. Best use it together with try-with-resources
+   * Returns a span that is initialized from the given context. The caller closes the returned span
+   * (see {@link #nestedSpan(DLogContext)}).
    *
-   * @return a new span that is initialized from provided context
+   * @param context context from which the span is initialized
    */
   @Nonnull
   LogSpan spanFromContext(DLogContext context);
 
   /**
-   * You must close this span once you've done. Best use it together with try-with-resources
-   *
-   * @return a new root span (even if there is already some span available this will create totally
-   *     new span)
+   * Creates and returns a new root span, even when another span is current. The caller closes the
+   * returned span (see {@link #nestedSpan(DLogContext)}).
    */
   @Nonnull
   LogSpan rootSpan();
@@ -71,7 +61,8 @@ public interface DLogContextHolderStrategy {
   DLogContextFactory getdLogContextFactory();
 
   /**
-   * @return Current span
+   * Returns the current span.
+   *
    * @throws IllegalStateException if no span is currently initialized
    */
   @Nonnull

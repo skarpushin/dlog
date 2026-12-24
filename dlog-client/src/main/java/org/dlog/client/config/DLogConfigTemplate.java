@@ -64,8 +64,8 @@ public abstract class DLogConfigTemplate {
   }
 
   /**
-   * This is needed to make sure dLogUserToLogContextFilter would not end up in both chains --
-   * application chain and spring security chain. We need it only in latter
+   * Prevents registration of the filter in the application-wide chain, because Spring Security
+   * registers it only in its own chain.
    */
   @Bean
   public FilterRegistrationBean<DLogUserToLogContextFilter> dLogUserToLogContextFilterRegistration(

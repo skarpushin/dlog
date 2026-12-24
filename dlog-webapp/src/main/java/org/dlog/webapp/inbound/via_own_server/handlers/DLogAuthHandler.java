@@ -10,6 +10,7 @@ import org.dlog.shared.dto.DLogCredentials;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.netty.DLogCredentialsMapper;
 import org.dlog.shared.netty.DLogNettyControl;
+import org.dlog.shared.netty.DLogNettyControl.Action;
 import org.dlog.webapp.inbound.via_own_server.IpWhitelistCheck;
 import org.dlog.webapp.inbound.via_own_server.UserAuthCheck;
 import org.slf4j.Logger;
@@ -21,7 +22,7 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
   public static final int NON_AUTH_PACKETS_COUNT_THRESHOLD = 10;
 
   /**
-   * The trackers below only deduplicate the warn logs: they remember the keys which were already
+   * The trackers below only deduplicate the warn logs and remember the keys which were already
    * reported as offending. They must be bounded (size + expiry), otherwise on a public endpoint
    * every distinct scanner IP or bad-credential "ip-user" combination ever seen is retained for the
    * whole JVM lifetime and memory grows monotonically.
@@ -56,8 +57,8 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
   @Override
   public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
     if (isAuthenticated) {
-      if (DLogNettyControl.is((LogEventData) msg, DLogNettyControl.PING)) {
-        ctx.writeAndFlush(DLogNettyControl.message(DLogNettyControl.PONG));
+      if (DLogNettyControl.is((LogEventData) msg, Action.PING)) {
+        ctx.writeAndFlush(DLogNettyControl.message(Action.PONG));
         return;
       }
       super.channelRead(ctx, msg);
@@ -65,7 +66,7 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
     }
 
     String ip = LogEventDataHandler.getIp(ctx.channel().remoteAddress());
-    if (!performIpWhitelistCheck(ctx, ip)) {
+    if (!rejectUnlessIpWhitelisted(ctx, ip)) {
       return;
     }
 
@@ -74,17 +75,17 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
       return;
     }
 
-    if (!performUserIpCheck(ip, credentials.getUser(), ctx)) {
+    if (!rejectUnlessIpWhitelistedForUser(ip, credentials.getUser(), ctx)) {
       return;
     }
 
-    if (!performUserCredentialsCheck(ctx, credentials, ip)) {
+    if (!rejectUnlessCredentialsValid(ctx, credentials, ip)) {
       return;
     }
 
     // if we're here, it means that auth fully succeeded
     isAuthenticated = true;
-    ctx.writeAndFlush(DLogNettyControl.message(DLogNettyControl.AUTH_OK));
+    ctx.writeAndFlush(DLogNettyControl.message(Action.AUTH_OK));
     log.info(
         "Auth success for ip {} user {} after {} non-auth packets",
         ip,
@@ -92,7 +93,7 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
         nonAuthPacketsCount);
   }
 
-  private boolean performUserCredentialsCheck(
+  private boolean rejectUnlessCredentialsValid(
       ChannelHandlerContext ctx, DLogCredentials credentials, String ip) {
     String key = ip + "-" + credentials.getUser();
     if (userAuthCheck.isCredentialsOk(credentials)) {
@@ -112,7 +113,8 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
     return false;
   }
 
-  private boolean performUserIpCheck(String ip, String user, ChannelHandlerContext ctx) {
+  private boolean rejectUnlessIpWhitelistedForUser(
+      String ip, String user, ChannelHandlerContext ctx) {
     String key = ip + "-" + user;
     if (userAuthCheck.isIpWhitelistedForUser(ip, user)) {
       NON_WHITELISTED_IPS_FOR_USER.invalidate(key);
@@ -127,18 +129,13 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
   }
 
   /**
-   * Just to keep it simple, we do not introduce complexity into the protocol. We just reuse
-   * existing data structure to transmit credentials info
+   * Resolves credentials from the given event.
    *
    * @return credentials or null if not resolved
    */
   private DLogCredentials resolveCredentials(
       LogEventData msg, String ip, ChannelHandlerContext ctx) {
-    try {
-      DLogCredentials ret = DLogCredentialsMapper.map(msg);
-      NON_AUTH_PACKETS_FOR_IPS.invalidate(ip);
-      return ret;
-    } catch (IllegalArgumentException iae) {
+    if (!DLogCredentialsMapper.isAuthPacket(msg)) {
       if (NON_AUTH_PACKETS_FOR_IPS.asMap().putIfAbsent(ip, true) == null) {
         log.warn("IP \"{}\" sent a packet which does not contain auth information", ip);
       }
@@ -148,9 +145,12 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
       }
       return null;
     }
+
+    NON_AUTH_PACKETS_FOR_IPS.invalidate(ip);
+    return DLogCredentialsMapper.map(msg);
   }
 
-  private boolean performIpWhitelistCheck(ChannelHandlerContext ctx, String ip) {
+  private boolean rejectUnlessIpWhitelisted(ChannelHandlerContext ctx, String ip) {
     if (ipWhitelistCheck.isWhitelisted(ip)) {
       NON_WHITELISTED_IPS.invalidate(ip);
       return true;
@@ -164,7 +164,7 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
   }
 
   private void reject(ChannelHandlerContext ctx) {
-    ctx.writeAndFlush(DLogNettyControl.message(DLogNettyControl.AUTH_FAILED))
+    ctx.writeAndFlush(DLogNettyControl.message(Action.AUTH_FAILED))
         .addListener(ChannelFutureListener.CLOSE);
   }
 }

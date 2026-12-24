@@ -7,7 +7,7 @@ import org.dlog.client.code.api.TraceIdGenerator;
 public class TraceIdGeneratorAlphaNumericImpl implements TraceIdGenerator {
   protected final int length;
 
-  /** NOTE: "O" and "l" are removed to make it more human-readable */
+  /** The characters O and l are absent so that generated identifiers remain human-readable. */
   protected String alphabet = "ABCDEFGHIJKLMNPQRSTUVWXYZ0123456789abcdefghijkmnopqrstuvwxyz_";
 
   protected static final Random random = new Random();

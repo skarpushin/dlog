@@ -2,8 +2,6 @@ package org.dlog.webapp.logs_persister.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.google.common.cache.Cache;
-import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -27,17 +25,24 @@ import org.junit.jupiter.api.io.TempDir;
  * the last lines invisible to {@code pump}.
  *
  * <p>Exercises the leak path by suspending the deferred close (huge maxAge), letting the cached
- * stream go idle past {@code expireAfterAccess}, and forcing cache maintenance: the removal
- * listener must close the stream and make the buffered lines readable.
+ * stream go idle past {@code expireAfterAccess}, and causing cache maintenance the way later
+ * traffic does, through writes into the same stream cache: the removal listener must close the
+ * stream and make the buffered lines readable.
  */
 class LogLinesIoServiceFileBasedImplEvictedStreamTest {
 
-  /** Longer than the test duration, so the deferred close never fires during the test */
+  /**
+   * The max age is longer than the test duration, so the deferred close never fires during the
+   * test.
+   */
   private static final Duration DEFERRED_CLOSE_MAX_AGE = Duration.ofSeconds(60);
 
   private static final Duration DEFERRED_CLOSE_POLLING = Duration.ofMillis(200);
 
-  /** Hardcoded as {@code expireAfterAccess} in the Shard constructor; must idle longer */
+  /**
+   * The stream cache expires entries after this idle time, hardcoded as {@code expireAfterAccess}
+   * in the Shard constructor, so the test must idle longer.
+   */
   private static final long CACHE_TTL_MILLIS = 3_000;
 
   private static final long BUCKET_MILLIS = 1_735_787_045_000L;
@@ -61,17 +66,20 @@ class LogLinesIoServiceFileBasedImplEvictedStreamTest {
           List.of(event("leaky", "span-1", "buffered-1"), event("leaky", "span-2", "buffered-2")),
           BUCKET_MILLIS);
 
-      Cache<?, ?> outCache = outCacheOf(io, "leaky");
       Thread.sleep(CACHE_TTL_MILLIS + 500); // let the entry go idle past expireAfterAccess
 
       // No cache op happened while the entry idled, so Guava's maintenance (and thus the removal
-      // listener) has not run yet: force it.
-      outCache.cleanUp();
+      // listener) has not run yet. A write runs the maintenance for the part of the cache it
+      // lands in, and the cache keeps its entries in four such parts: writing many other traces
+      // of the same shard makes sure the part of the leaky stream is among them.
+      for (String otherTrace : otherTracesInTheShardOf("leaky", 64)) {
+        io.persistLogEvents(List.of(event(otherTrace, "span-1", "unrelated")), BUCKET_MILLIS);
+      }
 
       Path traceFile =
           LogLinesIoServiceFileBasedImpl.bucketDir(tempDir.toString(), "leaky", BUCKET_MILLIS)
               .resolve("leaky");
-      assertEquals(List.of(StorageSize.allocatedBytes(traceFile)), reportedBytes);
+      assertEquals(List.of(StorageSize.sizeBytes(traceFile)), reportedBytes);
 
       List<String> messages = new ArrayList<>();
       io.pump("leaky", BUCKET_MILLIS, dto -> messages.add(dto.getMessage()));
@@ -81,25 +89,18 @@ class LogLinesIoServiceFileBasedImplEvictedStreamTest {
     }
   }
 
-  private static Cache<?, ?> outCacheOf(LogLinesIoServiceFileBasedImpl io, String traceId)
-      throws Exception {
-    Object[] shards = (Object[]) field(io, "shards");
-    Object shard = shards[TraceIdShards.shardFor(traceId, shards.length)];
-    return (Cache<?, ?>) field(shard, "outCache");
-  }
-
-  private static Object field(Object target, String name) throws Exception {
-    Class<?> c = target.getClass();
-    while (c != null) {
-      try {
-        Field f = c.getDeclaredField(name);
-        f.setAccessible(true);
-        return f.get(target);
-      } catch (NoSuchFieldException e) {
-        c = c.getSuperclass();
+  /** Names as many traces as requested which the service keeps in the shard of the given one. */
+  private static List<String> otherTracesInTheShardOf(String traceId, int count) {
+    int shardsCount = 2;
+    int shard = TraceIdShards.shardFor(traceId, shardsCount);
+    List<String> ret = new ArrayList<>();
+    for (int candidate = 0; ret.size() < count; candidate++) {
+      String otherTrace = "other-" + candidate;
+      if (TraceIdShards.shardFor(otherTrace, shardsCount) == shard) {
+        ret.add(otherTrace);
       }
     }
-    throw new NoSuchFieldException(name);
+    return ret;
   }
 
   private static LogEventData event(String traceId, String spanId, String message) {

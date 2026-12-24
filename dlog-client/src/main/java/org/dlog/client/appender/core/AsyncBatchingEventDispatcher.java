@@ -17,14 +17,7 @@ import org.dlog.shared.netty.ExceptionUtils;
 
 /**
  * Logging-framework-neutral async batching dispatcher shared by every DLog appender backend
- * (Log4j2, Logback, ...). It owns the in-memory pending-event queue, the background sender thread,
- * the batched dispatch loop with slot clamping, the discard threshold and the counters.
- *
- * <p>NOTE on impl: I thought of using <a
- * href="https://lmax-exchange.github.io/disruptor/user-guide/index.html">LMAX Disruptor</a> but it
- * feels like it is more complicated than we need in our scenarios. Current impl is based on
- * ConcurrentLinkedDeque which is not as performant as aforementioned Disruptor, but for our use
- * cases seem to be good enough.
+ * (Log4j2, Logback, ...).
  *
  * @param <T> logging framework event type queued for dispatch
  */
@@ -32,20 +25,23 @@ public class AsyncBatchingEventDispatcher<T> {
 
   /** Outcome of one attempt by the sender loop to dispatch a queued event. */
   private enum SendOutcome {
-    /** Event was accepted by the sender, or there was nothing to send. */
+    /** Reports that the sender accepted the batch or that there was nothing to send. */
     DISPATCHED,
-    /** Sender is temporarily not ready to accept events; retry after a short delay. */
+    /**
+     * Reports that the sender is temporarily not ready to accept events, so the loop retries after
+     * a short delay.
+     */
     SENDER_BUSY,
-    /** Submission failed; retry after the long failure delay. */
+    /** Reports that the submission failed, so the loop retries after the long failure delay. */
     SEND_FAILED
   }
 
   /**
    * Bridge to the appender hosting this dispatcher.
    *
-   * <p>Hosts own their publicly configurable fields, so every accessor is consulted live: a
-   * dependency or setting replaced mid-run (as done by tests and lifecycle reconfiguration) takes
-   * effect on the next loop iteration without re-registering the dispatcher.
+   * <p>Hosts own their publicly configurable fields, so the dispatcher consults every accessor
+   * live. A dependency or setting that is replaced mid-run takes effect on the next loop iteration
+   * without re-registering the dispatcher.
    *
    * @param <T> logging framework event type queued for dispatch
    */
@@ -56,29 +52,19 @@ public class AsyncBatchingEventDispatcher<T> {
 
     LogEventDataMapper logEventDataMapper();
 
-    /**
-     * @return configured pending-event memory bound used for warnings and discards
-     */
+    /** Returns the configured pending-event memory bound used for warnings and discards. */
     long tooManyPendingMessagesThreshold();
 
-    /**
-     * @return configured retry delay after a failed submission
-     */
+    /** Returns the configured retry delay after a failed submission. */
     int delayWhenSendFailedMillis();
 
-    /**
-     * @return configured retry delay while the sender is not ready to accept
-     */
+    /** Returns the configured retry delay for a sender that is not ready to accept. */
     int delayWhenSenderNotReadyMillis();
 
-    /**
-     * @return configured maximum number of queued events per sender submission
-     */
+    /** Returns the configured maximum number of queued events per sender submission. */
     int sendBatchSize();
 
-    /**
-     * @return whether the sender loop was asked to stop
-     */
+    /** Returns whether the sender loop has been asked to stop. */
     boolean isInterruptThread();
 
     /**
@@ -90,9 +76,7 @@ public class AsyncBatchingEventDispatcher<T> {
      */
     void setInterruptThread(boolean isInterruptThread);
 
-    /**
-     * @return name for the sender thread created by {@link #enable()}
-     */
+    /** Returns the name of the sender thread that {@link #enable()} creates. */
     String senderThreadName();
   }
 
@@ -102,15 +86,15 @@ public class AsyncBatchingEventDispatcher<T> {
   /** Background thread that drains {@link #logEvents}; {@code null} when it is not running. */
   protected volatile Thread senderThread;
 
-  /** Prevents the same send failure from being printed repeatedly until a send succeeds. */
+  /**
+   * Prevents a series of failed submissions from printing its warning more than once before a
+   * submission succeeds.
+   */
   protected volatile boolean isSendFailureLogged;
 
-  /**
-   * Prevents repeated threshold warnings until the pending count falls below the threshold.
-   *
-   * <p>The flag is an atomic guard because every logging thread evaluates it concurrently; a plain
-   * check-then-act boolean would let all of them pass the check before any of them sets it.
-   */
+  /** Prevents repeated threshold warnings until the pending count falls below the threshold. */
+  // Every logging thread evaluates this flag concurrently, so it is an atomic guard; a plain
+  // check-then-act boolean would let all of them pass the check before any of them sets it.
   protected final AtomicBoolean isTooManyPendingMessagesWarnWritten = new AtomicBoolean(false);
 
   /**
@@ -143,20 +127,10 @@ public class AsyncBatchingEventDispatcher<T> {
         public void run() {
           try {
             while (!host.isInterruptThread()) {
-              while (!host.isInterruptThread() && !logEvents.isEmpty()) {
-                switch (sendBatched()) {
-                  case DISPATCHED -> {}
-                  case SENDER_BUSY -> waitForProgress(host.delayWhenSenderNotReadyMillis());
-                  case SEND_FAILED -> waitForProgress(host.delayWhenSendFailedMillis());
-                }
-              }
+              drainQueuedEvents();
 
               // now wait until more data available
-              synchronized (waiterSync) {
-                while (logEvents.isEmpty() && !host.isInterruptThread()) {
-                  waiterSync.wait(2000, 0);
-                }
-              }
+              waitForEvents();
             }
           } catch (InterruptedException ignored) {
             System.err.println("DLog sender thread interrupted");
@@ -166,6 +140,30 @@ public class AsyncBatchingEventDispatcher<T> {
           }
         }
       };
+
+  /**
+   * Submits the queued events batch by batch until the queue is empty or the host asks to stop. A
+   * batch the sender did not accept is followed by the retry delay of the reported outcome.
+   */
+  private void drainQueuedEvents() throws InterruptedException {
+    while (!host.isInterruptThread() && !logEvents.isEmpty()) {
+      SendOutcome outcome = sendBatched();
+      if (outcome == SendOutcome.SENDER_BUSY) {
+        waitForProgress(host.delayWhenSenderNotReadyMillis());
+      } else if (outcome == SendOutcome.SEND_FAILED) {
+        waitForProgress(host.delayWhenSendFailedMillis());
+      }
+    }
+  }
+
+  /** Waits until events are appended or the host asks the sender loop to stop. */
+  private void waitForEvents() throws InterruptedException {
+    synchronized (waiterSync) {
+      while (logEvents.isEmpty() && !host.isInterruptThread()) {
+        waiterSync.wait(2000, 0);
+      }
+    }
+  }
 
   /**
    * Creates a dispatcher driven by the given host.
@@ -275,12 +273,9 @@ public class AsyncBatchingEventDispatcher<T> {
    * notification. Once a sender accepts a batch, this dispatcher considers its events dispatched
    * even though they may still be lost if the connection fails.
    *
-   * <p>A readiness-aware sender also reports its remaining capacity through {@link
-   * LogEventSenderConnectionStatus#getAvailableWriteSlots()}. When no capacity is left the
-   * dispatcher submits nothing - the events simply stay pending until the sender reports readiness
-   * again - so capacity-bound senders are never deliberately pushed into their rejection path and
-   * no failure message is logged for a merely full sender. When some capacity is left, the drained
-   * batch is clamped to it so only events that fit are submitted in this attempt.
+   * <p>For a sender that also implements {@link LogEventSenderConnectionStatus}, this dispatcher
+   * follows the readiness protocol documented on that interface and clamps the drained batch to the
+   * {@link LogEventSenderConnectionStatus#getAvailableWriteSlots() available write slots}.
    *
    * @return the outcome describing which retry delay, if any, the caller should apply
    */
@@ -344,7 +339,11 @@ public class AsyncBatchingEventDispatcher<T> {
   /**
    * Prints one warning per series of failed submissions until a submission succeeds again.
    *
-   * @param e failure raised by conversion or submission
+   * <p>The warning carries the messages of the whole cause chain and no stack trace: a server which
+   * cannot be reached fails every submission, and the stack trace of such a failure is of no help
+   * to the application whose log receives the warning.
+   *
+   * @param e exception raised by conversion or submission
    */
   private void logSendFailure(Throwable e) {
     if (!isSendFailureLogged) {
@@ -357,7 +356,7 @@ public class AsyncBatchingEventDispatcher<T> {
   /**
    * Drops oldest queued events until the configured local memory bound is satisfied.
    *
-   * <p>Dropping is deliberate best-effort behavior: protecting the application from unbounded
+   * <p>Dropping is deliberate best-effort behavior. Protecting the application from unbounded
    * memory growth takes precedence over retaining every log line during a prolonged outage.
    */
   private void discardEventsIfNeeded() {
@@ -374,8 +373,9 @@ public class AsyncBatchingEventDispatcher<T> {
    *
    * <p>The wait is bounded by {@code delayMillis} but ends early when a readiness callback fires
    * ({@link LogEventSenderConnectionStatus#setSenderReadyCallback}) or, while the queue is empty,
-   * when a new event is appended. Interruption is treated as a stop request rather than a send
-   * error, mirroring the previous sleep-based behavior.
+   * when a new event is appended. An interrupt ends the wait without a report: {@link
+   * #stopThread(long, TimeUnit)} interrupts the thread to stop it, and the loop stops when it sees
+   * the stop flag.
    *
    * @param delayMillis maximum wait duration in milliseconds
    */
@@ -384,7 +384,7 @@ public class AsyncBatchingEventDispatcher<T> {
       synchronized (waiterSync) {
         waiterSync.wait(delayMillis);
       }
-    } catch (InterruptedException ie) {
+    } catch (InterruptedException ignored) {
       // no need to handle this exception; the loop re-checks isInterruptThread
     }
   }
@@ -479,7 +479,9 @@ public class AsyncBatchingEventDispatcher<T> {
    * Interrupts and joins the sender thread, if one is running.
    *
    * <p>Stopping is best effort: queued events are not synchronously drained because shutdown must
-   * not block the application indefinitely on a failed network connection.
+   * not block the application indefinitely on a failed network connection. An interrupt of the
+   * joining thread is not reported either: it only means that this thread was asked to stop
+   * waiting.
    *
    * @param timeout maximum join duration
    * @param timeUnit unit of {@code timeout}
@@ -492,7 +494,7 @@ public class AsyncBatchingEventDispatcher<T> {
       try {
         threadToStop.interrupt();
         threadToStop.join(timeUnit.toMillis(timeout));
-      } catch (InterruptedException e) {
+      } catch (InterruptedException ignored) {
         // that's ok
       }
     }

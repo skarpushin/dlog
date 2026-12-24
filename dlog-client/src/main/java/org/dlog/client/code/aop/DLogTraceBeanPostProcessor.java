@@ -42,8 +42,8 @@ import org.springframework.util.ClassUtils;
 public class DLogTraceBeanPostProcessor extends AbstractAdvisingBeanPostProcessor {
 
   /**
-   * Is the order that this post-processor has when {@link EnableDLogAopBasedMethodsLogging} does
-   * not specify another one.
+   * The order that this post-processor has when {@link EnableDLogAopBasedMethodsLogging#order()}
+   * specifies no other one.
    *
    * @see EnableDLogAopBasedMethodsLogging#order()
    */

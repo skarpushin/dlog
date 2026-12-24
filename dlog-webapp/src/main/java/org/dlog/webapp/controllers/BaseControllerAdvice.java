@@ -21,14 +21,17 @@ public class BaseControllerAdvice {
     return authentication.getName();
   }
 
-  /** Timezone used to render timestamps: resolved from the cookie, defaults to UTC. */
+  /**
+   * Returns the timezone used to render timestamps, which is resolved from the cookie and defaults
+   * to UTC.
+   */
   @ModelAttribute("tz")
   public ZoneId timezone(
       @CookieValue(name = TimeZones.COOKIE_NAME, required = false) String timezoneCookie) {
     return TimeZones.resolve(timezoneCookie);
   }
 
-  /** Zone ids to offer in the timezone selector. */
+  /** Returns the zone ids to offer in the timezone selector. */
   @ModelAttribute("availableTimeZones")
   public List<String> availableTimeZones() {
     return TimeZones.availableZones();

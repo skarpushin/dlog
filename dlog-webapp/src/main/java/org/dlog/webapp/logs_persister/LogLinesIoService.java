@@ -12,34 +12,36 @@ public interface LogLinesIoService {
    * Persists a batch of log events, amortizing per-invocation costs (lock acquisitions, stream
    * maintenance) over the whole batch.
    *
-   * <p>The default implementation simply delegates to {@link #persistLogEvent(LogEventData, long)}
-   * per event, so custom implementations keep working without changes.
-   *
    * @param events log events to persist
    * @param bucketMillis epoch millis used to resolve the trace's storage bucket
    */
-  default void persistLogEvents(Collection<LogEventData> events, long bucketMillis) {
-    for (LogEventData dto : events) {
-      persistLogEvent(dto, bucketMillis);
-    }
-  }
+  void persistLogEvents(Collection<LogEventData> events, long bucketMillis);
 
   /**
-   * Delete files persisted for traceId
+   * Deletes the files persisted for the given trace.
    *
-   * @return total allocated (on-disk) size in bytes of the deleted files, 0 if nothing was deleted
+   * @return total size in bytes of the deleted files, 0 if nothing was deleted
+   * @throws RuntimeException when a file cannot be deleted
    */
   long delete(String traceId, long bucketMillis);
 
-  /** Call this method to pump log contents to consumer */
+  /**
+   * Pumps the stored log events of the given trace to the consumer, which returns {@code false} to
+   * stop the traversal. The traversal also ends without an exception at the first line which cannot
+   * be deserialized, at an exception of the consumer, and at a file which cannot be read up to its
+   * end, as it is the case while the file is still being written to; the consumer has received
+   * every event before that point.
+   */
   void pump(String traceId, long bucketMillis, Function<LogEventData, Boolean> consumer);
 
   /**
-   * Same as {@link #pump(String, long, Function)}, but consumer gets each stored line as raw JSON,
-   * exactly as persisted - no deserialization into {@link LogEventData} happens. Return {@code
-   * false} from the consumer to stop traversing.
+   * Pumps the log contents to the consumer like {@link #pump(String, long, Function)}, but the
+   * consumer receives each stored line as raw JSON, exactly as persisted, with no deserialization
+   * into {@link LogEventData}. The traversal ends like the one of {@link #pump(String, long,
+   * Function)} at an exception of the consumer and at a file which cannot be read up to its end.
    */
   void pumpJson(String traceId, long bucketMillis, Function<String, Boolean> consumer);
 
+  /** Deletes every stored log file. A failure to delete them is logged. */
   void deleteAll();
 }

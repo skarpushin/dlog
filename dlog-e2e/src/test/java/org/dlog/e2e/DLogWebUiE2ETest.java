@@ -128,16 +128,7 @@ class DLogWebUiE2ETest {
           assertTrue(page.contains(traceId), "The UI should show the client event trace");
           assertTrue(page.contains("e2e-user"), "The UI should show the client event user");
           driver.findElement(By.linkText(traceId)).click();
-          String expectedMessage = "e2e-logged-event-marker-" + traceId;
-          new WebDriverWait(driver, Duration.ofSeconds(15))
-              .until(
-                  webDriver -> {
-                    webDriver.navigate().refresh();
-                    return webDriver
-                        .findElement(By.tagName("body"))
-                        .getText()
-                        .contains(expectedMessage);
-                  });
+          waitUntilPageContains(driver, "e2e-logged-event-marker-" + traceId);
           openExceptionsPageAndVerify(driver, app.port());
         } finally {
           driver.quit();
@@ -203,17 +194,19 @@ class DLogWebUiE2ETest {
     return new RemoteWebDriver(seleniumUrl, options);
   }
 
-  private void openExceptionsPageAndVerify(WebDriver driver, int appPort) {
-    driver.get("http://" + UI_HOST + ":" + appPort + "/exceptions");
+  /** Refreshes the page until its body contains the given text. */
+  private static void waitUntilPageContains(WebDriver driver, String text) {
     new WebDriverWait(driver, Duration.ofSeconds(15))
         .until(
             webDriver -> {
               webDriver.navigate().refresh();
-              return webDriver
-                  .findElement(By.tagName("body"))
-                  .getText()
-                  .contains("IllegalStateException");
+              return webDriver.findElement(By.tagName("body")).getText().contains(text);
             });
+  }
+
+  private void openExceptionsPageAndVerify(WebDriver driver, int appPort) {
+    driver.get("http://" + UI_HOST + ":" + appPort + "/exceptions");
+    waitUntilPageContains(driver, "IllegalStateException");
     String page = driver.findElement(By.tagName("body")).getText();
     assertTrue(
         page.contains("IllegalStateException"),

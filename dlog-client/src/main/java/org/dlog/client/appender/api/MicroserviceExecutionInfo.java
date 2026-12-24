@@ -1,18 +1,14 @@
 package org.dlog.client.appender.api;
 
-/** Gives general information about the microservice that is running */
+/** Exposes the name, version, and node details of the running microservice. */
 public interface MicroserviceExecutionInfo {
   String getServiceName();
 
   String getServiceVersion();
 
-  /**
-   * @return node ip on which service is running
-   */
+  /** Returns the IP address of the node on which the service runs. */
   String getNodeIp();
 
-  /**
-   * @return node name on which service is running
-   */
+  /** Returns the name of the node on which the service runs. */
   String getNodeName();
 }

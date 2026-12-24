@@ -15,10 +15,9 @@ public enum DLogExceptionLoggingMode {
   DEFAULT,
 
   /**
-   * Is the recommended mode. The exception is logged and deduplicated, which means that it is
-   * logged in the span of the innermost traced method that logs exceptions. The traced methods
-   * above it pass the exception on without logging it. One record is written per exception, in the
-   * span where the exception originated.
+   * The recommended mode, in which each exception is logged once, in the span of the innermost
+   * traced method that logs it. The traced methods above it pass the exception on without logging
+   * it. One record is written per exception, in the span where the exception originated.
    */
   LOG_FIRST_OCCURRENCE,
 
@@ -30,11 +29,11 @@ public enum DLogExceptionLoggingMode {
   DO_NOT_LOG,
 
   /**
-   * Is not recommended. The exception is logged every time it is thrown, even when it is rethrown,
-   * so that the same exception appears in the log several times. The exception is logged in the
-   * span of every traced method that it passes through, that is, in the span of the method that
-   * threw it and in the span of each traced method above it in the call. All of these spans show as
-   * failed, and each of them contains the exception in full.
+   * This mode is not recommended. The exception is logged every time it is thrown, even when it is
+   * rethrown, so that the same exception appears in the log several times. The exception is logged
+   * in the span of every traced method that it passes through, that is, in the span of the method
+   * that threw it and in the span of each traced method above it in the call. All of these spans
+   * show as failed, and each of them contains the exception in full.
    */
   LOG_EVERY_OCCURRENCE
 }

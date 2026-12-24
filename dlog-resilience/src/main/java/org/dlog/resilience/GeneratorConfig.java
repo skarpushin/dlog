@@ -3,12 +3,52 @@ package org.dlog.resilience;
 import java.security.SecureRandom;
 
 /**
- * Command-line parameters for a generation run, with sensible defaults.
+ * Holds the command-line parameters for a generation run and provides sensible defaults.
  *
- * <p>Arguments are accepted as {@code --key value} or {@code --key=value}. See {@link #usage()} for
- * the full list of supported keys.
+ * <p>Arguments are accepted as {@code --key value} or {@code --key=value}. The full list of
+ * supported keys appears in {@link #usage()}.
  */
 public class GeneratorConfig {
+
+  /**
+   * Command-line parameter of a generation run; the key is how the parameter is written after the
+   * dashes.
+   */
+  private enum Parameter {
+    HOST("host"),
+    PORT("port"),
+    USER("user"),
+    PASSWORD("password"),
+    THREADS("threads"),
+    DURATION_HOURS("duration-hours"),
+    TRACES("traces"),
+    MAX_EVENTS("max-events"),
+    MAX_MESSAGE_BYTES("max-message-bytes"),
+    EXCEPTION_RATE("exception-rate"),
+    EVENT_DELAY_MILLIS("event-delay-millis"),
+    CONNECT_TIMEOUT_SECONDS("connect-timeout-seconds"),
+    OUTPUT("output"),
+    SEED("seed");
+
+    private final String key;
+
+    Parameter(String key) {
+      this.key = key;
+    }
+
+    /**
+     * @return the parameter written that way after the dashes, or {@code null} when there is none
+     */
+    static Parameter fromKey(String key) {
+      for (Parameter parameter : values()) {
+        if (parameter.key.equals(key)) {
+          return parameter;
+        }
+      }
+      return null;
+    }
+  }
+
   private String host = "localhost";
   private int port = 4223;
   private String user = "client";
@@ -47,83 +87,88 @@ public class GeneratorConfig {
         }
         value = args[++i];
       }
-      config.apply(key, value);
+      Parameter parameter = Parameter.fromKey(key);
+      if (parameter == null) {
+        throw new IllegalArgumentException("Unknown parameter: --" + key);
+      }
+      config.apply(parameter, value);
       i++;
     }
     return config;
   }
 
-  private void apply(String key, String value) {
-    switch (key) {
-      case "host":
+  private void apply(Parameter parameter, String value) {
+    switch (parameter) {
+      case HOST:
         host = value;
         break;
-      case "port":
-        port = parseInt(key, value);
+      case PORT:
+        port = parseInt(parameter, value);
         break;
-      case "user":
+      case USER:
         user = value;
         break;
-      case "password":
+      case PASSWORD:
         password = value;
         break;
-      case "threads":
-        threads = parseInt(key, value);
+      case THREADS:
+        threads = parseInt(parameter, value);
         break;
-      case "duration-hours":
-        durationHours = parseDouble(key, value);
+      case DURATION_HOURS:
+        durationHours = parseDouble(parameter, value);
         break;
-      case "traces":
-        traces = parseInt(key, value);
+      case TRACES:
+        traces = parseInt(parameter, value);
         break;
-      case "max-events":
-        maxEvents = parseInt(key, value);
+      case MAX_EVENTS:
+        maxEvents = parseInt(parameter, value);
         break;
-      case "max-message-bytes":
-        maxMessageBytes = parseInt(key, value);
+      case MAX_MESSAGE_BYTES:
+        maxMessageBytes = parseInt(parameter, value);
         break;
-      case "exception-rate":
-        exceptionRate = parseDouble(key, value);
+      case EXCEPTION_RATE:
+        exceptionRate = parseDouble(parameter, value);
         break;
-      case "event-delay-millis":
-        eventDelayMillis = parseInt(key, value);
+      case EVENT_DELAY_MILLIS:
+        eventDelayMillis = parseInt(parameter, value);
         break;
-      case "connect-timeout-seconds":
-        connectTimeoutSeconds = parseInt(key, value);
+      case CONNECT_TIMEOUT_SECONDS:
+        connectTimeoutSeconds = parseInt(parameter, value);
         break;
-      case "output":
+      case OUTPUT:
         output = value;
         break;
-      case "seed":
-        seed = parseLong(key, value);
+      case SEED:
+        seed = parseLong(parameter, value);
         seedExplicit = true;
         break;
       default:
-        throw new IllegalArgumentException("Unknown parameter: --" + key);
+        throw new IllegalStateException("Unexpected parameter: " + parameter);
     }
   }
 
-  private static int parseInt(String key, String value) {
+  private static int parseInt(Parameter parameter, String value) {
     try {
       return Integer.parseInt(value);
     } catch (NumberFormatException e) {
-      throw new IllegalArgumentException("Invalid integer for --" + key + ": " + value);
+      throw new IllegalArgumentException(
+          "Invalid integer for --" + parameter.key + ": " + value, e);
     }
   }
 
-  private static long parseLong(String key, String value) {
+  private static long parseLong(Parameter parameter, String value) {
     try {
       return Long.parseLong(value);
     } catch (NumberFormatException e) {
-      throw new IllegalArgumentException("Invalid number for --" + key + ": " + value);
+      throw new IllegalArgumentException("Invalid number for --" + parameter.key + ": " + value, e);
     }
   }
 
-  private static double parseDouble(String key, String value) {
+  private static double parseDouble(Parameter parameter, String value) {
     try {
       return Double.parseDouble(value);
     } catch (NumberFormatException e) {
-      throw new IllegalArgumentException("Invalid number for --" + key + ": " + value);
+      throw new IllegalArgumentException("Invalid number for --" + parameter.key + ": " + value, e);
     }
   }
 
@@ -133,31 +178,31 @@ public class GeneratorConfig {
     requireNonBlank("user", user);
     requireNonBlank("password", password);
     requireNonBlank("output", output);
-    check("--port must be in range 1..65535", port >= 1 && port <= 65535);
-    check("--threads must be >= 1", threads >= 1);
-    check("--traces must be >= 0 (0 means unbounded)", traces >= 0);
-    check("--max-events must be >= 1", maxEvents >= 1);
-    check("--max-message-bytes must be >= 1", maxMessageBytes >= 1);
-    check(
+    requireTrue("--port must be in range 1..65535", port >= 1 && port <= 65535);
+    requireTrue("--threads must be >= 1", threads >= 1);
+    requireTrue("--traces must be >= 0 (0 means unbounded)", traces >= 0);
+    requireTrue("--max-events must be >= 1", maxEvents >= 1);
+    requireTrue("--max-message-bytes must be >= 1", maxMessageBytes >= 1);
+    requireTrue(
         "--exception-rate must be in range 0.0..1.0", exceptionRate >= 0.0 && exceptionRate <= 1.0);
-    check("--event-delay-millis must be >= 0 (0 means full speed)", eventDelayMillis >= 0);
-    check("--connect-timeout-seconds must be >= 1", connectTimeoutSeconds >= 1);
+    requireTrue("--event-delay-millis must be >= 0 (0 means full speed)", eventDelayMillis >= 0);
+    requireTrue("--connect-timeout-seconds must be >= 1", connectTimeoutSeconds >= 1);
   }
 
   private static void requireNonBlank(String key, String value) {
-    check("--" + key + " must not be blank", value != null && !value.isBlank());
+    requireTrue("--" + key + " must not be blank", value != null && !value.isBlank());
   }
 
-  private static void check(String message, boolean condition) {
+  private static void requireTrue(String message, boolean condition) {
     if (!condition) {
       throw new IllegalArgumentException(message);
     }
   }
 
   /**
-   * Returns the seed to use for this run: the explicit {@code --seed} value or a fresh random one.
-   * The resolved seed is recorded in the reference file header, so passing it via {@code --seed}
-   * reproduces the same generated data.
+   * Returns the seed for this run, which is the explicit {@code --seed} value or a fresh random
+   * one. The resolved seed is recorded in the reference file header, so passing it via {@code
+   * --seed} reproduces the same generated data.
    */
   public long resolveSeed() {
     if (seedExplicit) {

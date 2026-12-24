@@ -12,10 +12,11 @@ import org.dlog.webapp.inbound.via_own_server.IpWhitelistCheckNoOpImpl;
 import org.dlog.webapp.inbound.via_own_server.UserAuthCheck;
 import org.dlog.webapp.inbound.via_own_server.UserAuthCheckImpl;
 import org.dlog.webapp.inbound.via_own_server.UserAuthCheckNoOpImpl;
-import org.dlog.webapp.inbound.via_own_server.dto.DLogNettyServerConfig;
-import org.dlog.webapp.inbound.via_own_server.dto.DLogNettyUserConfig;
+import org.dlog.webapp.inbound.via_own_server.dto.DLogNettyServerConfigDto;
+import org.dlog.webapp.inbound.via_own_server.dto.DLogNettyUserConfigDto;
+import org.dlog.webapp.inbound.via_own_server.handlers.PersistDispatcher;
 import org.dlog.webapp.inbound.via_own_server.impl.DLogNettyServerConfigLoaderFileImpl;
-import org.dlog.webapp.logs_persister.LogsPersistService;
+import org.dlog.webapp.inbound.via_own_server.impl.DLogNettyServerImpl;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -36,26 +37,22 @@ public class OwnNetworkServerConfig {
   @Bean
   DLogNettyServer nettyServer(
       DLogNettyServerConfigLoader dLogNettyServerConfigLoader,
-      LogsPersistService logsPersistService,
-      @Value("${logs-persist.shards:4}") int persistShards,
-      @Value("${logs-persist.max-batch:100}") int persistMaxBatch) {
+      PersistDispatcher persistDispatcher) {
 
-    DLogNettyServerConfig config = dLogNettyServerConfigLoader.load();
+    DLogNettyServerConfigDto config = dLogNettyServerConfigLoader.load();
 
     DLogNettyServer server =
-        new DLogNettyServer(
+        new DLogNettyServerImpl(
             config.getServerBindingConfig(),
             new LogEventDataIoGsonImpl(),
             buildIpWhiteListCheck(config.getRestrictedToIps()),
             buildUserCheck(config.getUsers()),
-            logsPersistService,
-            persistShards,
-            persistMaxBatch);
+            persistDispatcher);
     server.start();
     return server;
   }
 
-  private UserAuthCheck buildUserCheck(List<DLogNettyUserConfig> users) {
+  private UserAuthCheck buildUserCheck(List<DLogNettyUserConfigDto> users) {
     if (CollectionUtils.isEmpty(users)) {
       log.warn(
           "!!! NettyServer config is missing user access restrictions. Any user will be accepted !!!");

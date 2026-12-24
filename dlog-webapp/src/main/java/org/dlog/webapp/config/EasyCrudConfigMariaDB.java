@@ -14,7 +14,7 @@ import org.summerb.easycrud.dao.SqlTypeOverridesDelegatingImpl;
 import org.summerb.validation.ValidationContextConfig;
 
 /**
- * Common configuration used by data layer
+ * Provides the common configuration used by the data layer.
  *
  * @author Sergey Karpushin
  */

@@ -13,7 +13,7 @@ class MetricsConfigTest {
   @Test
   void postgresIndexDbSizeProviderIsEnabledOnlyForPostgresProfile() throws NoSuchMethodException {
     Profile profile =
-        ServicesConfig.class
+        MetricsConfig.class
             .getDeclaredMethod("postgresIndexDbSizeProvider", DataSource.class)
             .getAnnotation(Profile.class);
 
@@ -24,7 +24,7 @@ class MetricsConfigTest {
   @Test
   void mariaDbIndexDbSizeProviderIsEnabledOnlyForMariaDbProfile() throws NoSuchMethodException {
     Profile profile =
-        ServicesConfig.class
+        MetricsConfig.class
             .getDeclaredMethod("mariaDbIndexDbSizeProvider", DataSource.class)
             .getAnnotation(Profile.class);
 
@@ -36,12 +36,12 @@ class MetricsConfigTest {
   void providerBeanMethodsReturnCommonIndexDbSizeProviderType() throws NoSuchMethodException {
     assertEquals(
         IndexDbSizeProvider.class,
-        ServicesConfig.class
+        MetricsConfig.class
             .getDeclaredMethod("postgresIndexDbSizeProvider", DataSource.class)
             .getReturnType());
     assertEquals(
         IndexDbSizeProvider.class,
-        ServicesConfig.class
+        MetricsConfig.class
             .getDeclaredMethod("mariaDbIndexDbSizeProvider", DataSource.class)
             .getReturnType());
   }

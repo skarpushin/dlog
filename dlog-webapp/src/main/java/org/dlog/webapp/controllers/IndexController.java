@@ -1,35 +1,25 @@
 package org.dlog.webapp.controllers;
 
-import com.google.common.base.Preconditions;
-import jakarta.servlet.http.HttpServletResponse;
-import java.io.PrintWriter;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Objects;
-import java.util.Set;
-import java.util.Stack;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.stream.Collectors;
 import org.dlog.shared.dto.ExceptionDescription;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.dto.StackTraceRow;
-import org.dlog.webapp.config.DLogRoles;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
+import org.dlog.webapp.security.DLogRoles;
 import org.dlog.webapp.utils.HumanReadableDuration;
 import org.dlog.webapp.utils.IndexPreferences;
-import org.dlog.webapp.utils.PrintWriterSkipNulls;
 import org.dlog.webapp.utils.TimeZones;
+import org.dlog.webapp.utils.TimestampFormat;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.access.annotation.Secured;
@@ -38,33 +28,34 @@ import org.springframework.ui.Model;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.summerb.easycrud.query.OrderBy;
 import org.summerb.easycrud.query.Query;
-import org.summerb.easycrud.tools.EasyCrudDtoUtils;
 import org.summerb.security.api.Roles;
 import org.summerb.utils.easycrud.api.dto.Top;
 
 /**
- * I know this is just plain old MVC controller. At some point when there will be a real need, we'll
- * develop som modern UI for it. For now (MVP phase) this seem to be sufficient.
+ * Serves the index page of the WebUI: the traces of the logs index under the filters of the page,
+ * in pages which continue behind the oldest trace shown. The trace and the span pages are served by
+ * {@link TraceController}.
  */
 @Controller
 @Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
 public class IndexController {
   private final Logger log = LoggerFactory.getLogger(getClass());
 
+  /** Holds the minute-precision pattern of the date-time filters of the index page. */
   private static final DateTimeFormatter DATE_TIME_FORMAT =
       DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-  public static final DateTimeFormatter DATE_TIME_W_SECONDS_FORMAT =
-      DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
 
   private final SpanRowService spanRowService;
   private final LogLinesIoService logLinesIoService;
   private final OrderBy orderByStartedAt;
 
-  /** Keyset paging order: newest first, ties broken by id so the total order is deterministic */
+  /**
+   * Holds the keyset paging order which serves the paging contract of {@link SpansListDto}, newest
+   * first with ties broken by id.
+   */
   private final OrderBy orderByFinishedAt;
 
   private final OrderBy orderById;
@@ -98,12 +89,10 @@ public class IndexController {
       @RequestParam(name = "log-contains", required = false) String filterByLogContains,
       @RequestParam(name = "older-than", required = false) Long olderThan,
       @RequestParam(name = "older-span", required = false) String olderSpan) {
-
     log.info("Query for index");
     ZoneId tz = TimeZones.resolve(timezoneCookie);
     int pageSize = IndexPreferences.resolvePageSize(pageSizeCookie);
     int scanLimit = IndexPreferences.resolveScanLimit(scanLimitCookie);
-
     LocalDateTime fromDateTime = parseFromDateTime(fromDateTimeStr);
     LocalDateTime tillDateTime = parseTillDateTime(tillDateTimeStr);
 
@@ -119,7 +108,6 @@ public class IndexController {
         fromDateTime,
         tillDateTime,
         filterByLogContains);
-
     model.addAttribute(
         "querySuffix",
         buildQuerySuffix(
@@ -133,13 +121,12 @@ public class IndexController {
             onlyExceptions,
             showNoTraceId,
             filterByLogContains));
-
     model.addAttribute("pageSize", pageSize);
     model.addAttribute("pageSizeOptions", IndexPreferences.PAGE_SIZE_OPTIONS);
     model.addAttribute("scanLimit", scanLimit);
     model.addAttribute("scanLimitOptions", IndexPreferences.SCAN_LIMIT_OPTIONS);
 
-    Query<String, SpanRow> q =
+    Query<String, SpanRow> query =
         buildQuery(
             filterByUser,
             filterByService,
@@ -151,59 +138,79 @@ public class IndexController {
             fromDateTime,
             tillDateTime,
             tz);
-    applyKeysetCursor(q, olderThan, olderSpan);
+    applyKeysetCursor(query, olderThan, olderSpan);
+    SpansPage page = findSpansPage(query, filterByLogContains, pageSize, scanLimit);
 
-    log.info("Before query");
-    List<SpanRow> spans;
-    boolean hasMore;
-    boolean logScanTruncated = false;
-    LogScanOutcome logScanOutcome = null;
-    if (!StringUtils.hasText(filterByLogContains) || filterByLogContains.trim().length() < 4) {
-      // Count-free keyset page: pageSize rows newest-first, continuing strictly behind the cursor
-      // of the previously displayed page. A full page means older traces may exist
-      spans = q.findPage(new Top(pageSize), orderByFinishedAt, orderById);
-      hasMore = spans.size() == pageSize;
-    } else {
-      // The log-contents filter scans the log files of every candidate span -- expensive, so the
-      // scan stops as soon as a full page of matches is collected or at the boundary of the
-      // user-selected window, whichever comes first. The covered time span is reported and the
-      // next page continues strictly behind the oldest scanned candidate (even a non-matching
-      // one), so older traces stay reachable page by page
-      List<SpanRow> candidates = q.findPage(new Top(scanLimit), orderByFinishedAt, orderById);
-      String lowerCase = filterByLogContains.toLowerCase();
-      List<SpanRow> matched = new ArrayList<>();
-      int scanned = 0;
-      while (scanned < candidates.size() && matched.size() < pageSize) {
-        SpanRow candidate = candidates.get(scanned++);
-        if (traceContains(candidate, lowerCase)) {
-          matched.add(candidate);
-        }
-      }
-      spans = List.copyOf(matched);
-      boolean pageFilled = matched.size() == pageSize;
-      // Older traces remain either unscanned behind the page boundary or outside the window
-      hasMore = candidates.size() == scanLimit || (pageFilled && scanned < candidates.size());
-      logScanTruncated = candidates.size() == scanLimit && !pageFilled;
-      if (!candidates.isEmpty()) {
-        logScanOutcome =
-            new LogScanOutcome(scanned, candidates.get(0), candidates.get(scanned - 1));
-      }
-    }
-    SpansResponseDto resultDto =
-        buildSpansResponseDto(spans, tz, pageSize, hasMore, logScanTruncated, logScanOutcome);
-    log.info("After query");
-
-    model.addAttribute("result", resultDto);
+    model.addAttribute("result", buildSpansListDto(page, tz, pageSize));
 
     log.info("End of index method");
     return "index";
   }
 
   /**
-   * Keyset paging cursor: continue right after the oldest row of the previously displayed page.
-   * Rows sharing the boundary millisecond are ordered by id, so the cursor must mirror that
-   * tie-break -- a plain "finishedAt older than the boundary" predicate would silently skip tied
-   * rows
+   * Finds the page behind the keyset cursor. A log-contents filter needs the log files of the
+   * candidates to be read; without it the newest rows are the page.
+   */
+  private SpansPage findSpansPage(
+      Query<String, SpanRow> query, String filterByLogContains, int pageSize, int scanLimit) {
+    log.info("Before query");
+    SpansPage ret;
+    if (logFilterIsTooShort(filterByLogContains)) {
+      ret = newestSpansPage(query, pageSize);
+    } else {
+      ret = spansMatchingLogContents(query, filterByLogContains, pageSize, scanLimit);
+    }
+    log.info("After query");
+    return ret;
+  }
+
+  private static boolean logFilterIsTooShort(String filterByLogContains) {
+    return !StringUtils.hasText(filterByLogContains) || filterByLogContains.trim().length() < 4;
+  }
+
+  private SpansPage newestSpansPage(Query<String, SpanRow> query, int pageSize) {
+    // Count-free keyset page: pageSize rows newest-first, continuing strictly behind the cursor
+    // of the previously displayed page. A full page means older traces may exist
+    List<SpanRow> spans = query.findPage(new Top(pageSize), orderByFinishedAt, orderById);
+    return new SpansPage(spans, spans.size() == pageSize, false, null);
+  }
+
+  private SpansPage spansMatchingLogContents(
+      Query<String, SpanRow> query, String filterByLogContains, int pageSize, int scanLimit) {
+    // The log-contents filter scans the log files of every candidate span -- expensive, so the
+    // scan stops as soon as a full page of matches is collected or at the boundary of the
+    // user-selected window, whichever comes first. The covered time span is reported and the
+    // next page continues strictly behind the oldest scanned candidate (even a non-matching
+    // one), so older traces stay reachable page by page
+    List<SpanRow> candidates = query.findPage(new Top(scanLimit), orderByFinishedAt, orderById);
+    String lowerCase = filterByLogContains.toLowerCase();
+    List<SpanRow> matched = new ArrayList<>();
+    int scanned = 0;
+    while (scanned < candidates.size() && matched.size() < pageSize) {
+      SpanRow candidate = candidates.get(scanned++);
+      if (traceContains(candidate, lowerCase)) {
+        matched.add(candidate);
+      }
+    }
+
+    boolean pageFilled = matched.size() == pageSize;
+    // Older traces remain either unscanned behind the page boundary or outside the window
+    boolean hasMore = candidates.size() == scanLimit || (pageFilled && scanned < candidates.size());
+    LogScanOutcome logScanOutcome =
+        candidates.isEmpty()
+            ? null
+            : new LogScanOutcome(scanned, candidates.get(0), candidates.get(scanned - 1));
+    return new SpansPage(
+        List.copyOf(matched),
+        hasMore,
+        candidates.size() == scanLimit && !pageFilled,
+        logScanOutcome);
+  }
+
+  /**
+   * Appends the keyset paging cursor which continues right after the oldest row of the previously
+   * displayed page. The cursor mirrors the id tie-break of the paging order described in {@link
+   * SpansListDto}.
    */
   private void applyKeysetCursor(Query<String, SpanRow> q, Long olderThan, String olderSpanId) {
     if (olderThan == null) {
@@ -322,31 +329,40 @@ public class IndexController {
   private record LogScanOutcome(int scannedCount, SpanRow youngestScanned, SpanRow oldestScanned) {}
 
   /**
-   * Assembles the page result: the displayed time span between the newest and the oldest rows and,
-   * when a full page was returned, the keyset cursor pointing at the oldest displayed row. When a
-   * log-contents scan was performed ({@code logScanOutcome} is not null), the covered time span of
-   * that scan is reported and the cursor continues behind the oldest scanned candidate instead
+   * One page of the index: the spans to show, newest first, and what the query learned about the
+   * pages behind them. {@code hasMore} tells whether older traces may exist behind the page. The
+   * other two components describe the scan of the log contents which selected the page: {@code
+   * logScanTruncated} tells whether it stopped at the scan limit before the page was full, and
+   * {@code logScanOutcome} is {@code null} when no candidate was scanned.
    */
-  private SpansResponseDto buildSpansResponseDto(
+  private record SpansPage(
       List<SpanRow> spans,
-      ZoneId tz,
-      int pageSize,
       boolean hasMore,
       boolean logScanTruncated,
-      LogScanOutcome logScanOutcome) {
-    SpansResponseDto ret = new SpansResponseDto();
+      LogScanOutcome logScanOutcome) {}
+
+  /**
+   * Assembles the page result for the template. It contains the displayed time span between the
+   * newest and the oldest rows and, when a full page was returned, the keyset cursor pointing at
+   * the oldest displayed row. When the log contents were scanned, the covered time span of that
+   * scan is reported and the cursor continues behind the oldest scanned candidate instead.
+   */
+  private static SpansListDto buildSpansListDto(SpansPage page, ZoneId tz, int pageSize) {
+    SpansListDto ret = new SpansListDto();
+    List<SpanRow> spans = page.spans();
     ret.setTimezone(tz);
     ret.setPageSize(pageSize);
-    ret.setHasMore(hasMore);
-    ret.setLogScanTruncated(logScanTruncated);
-    ret.setItems(spans.stream().map(x -> toSpanDto(x, tz)).collect(Collectors.toList()));
+    ret.setHasMore(page.hasMore());
+    ret.setLogScanTruncated(page.logScanTruncated());
+    ret.setItems(spans);
     if (!spans.isEmpty()) {
       SpanRow newest = spans.get(0);
       SpanRow oldest = spans.get(spans.size() - 1);
       ret.setDisplayedTimeSpan(
           HumanReadableDuration.format(newest.getFinishedAt() - oldest.getFinishedAt()));
     }
-    if (hasMore) {
+    LogScanOutcome logScanOutcome = page.logScanOutcome();
+    if (page.hasMore()) {
       // The cursor continues strictly behind the last analyzed row: the oldest displayed one for
       // a regular page, the oldest scanned candidate (even a non-matching one) for a log-contents
       // scan
@@ -358,435 +374,85 @@ public class IndexController {
     if (logScanOutcome != null) {
       ret.setLogScanScannedCount(logScanOutcome.scannedCount());
       ret.setLogScanYoungestFinishedAt(
-          formatTimestamp(logScanOutcome.youngestScanned().getFinishedAt(), tz));
+          TimestampFormat.format(logScanOutcome.youngestScanned().getFinishedAt(), tz));
       ret.setLogScanOldestFinishedAt(
-          formatTimestamp(logScanOutcome.oldestScanned().getFinishedAt(), tz));
+          TimestampFormat.format(logScanOutcome.oldestScanned().getFinishedAt(), tz));
     }
     return ret;
-  }
-
-  private static SpanDto toSpanDto(SpanRow spanRow, ZoneId tz) {
-    SpanDto ret = new SpanDto();
-    ret.setRow(spanRow);
-    ret.setTimestamp(formatTimestamp(spanRow.getFinishedAt(), tz));
-    return ret;
-  }
-
-  /**
-   * HTML-based view of the trace contents. The timezone needed by the page is provided by {@code
-   * BaseControllerAdvice}.
-   */
-  @GetMapping("/trace/{traceId}")
-  public String traceView(@PathVariable("traceId") String traceId, Model model) {
-    Preconditions.checkArgument(StringUtils.hasText(traceId), "Trace ID required");
-    model.addAttribute("traceId", traceId);
-    model.addAttribute("focusSpanId", null);
-    model.addAttribute("recursive", false);
-    model.addAttribute("action", resolveRootSpanAction(traceId));
-    return "trace";
-  }
-
-  /**
-   * HTML-based view of the span contents. Resolves the trace this span belongs to; when there is no
-   * SpanRow for the given id, falls back to spans referring to it as parent - mirroring the
-   * resolution logic of {@link #getSpanRaw(String, HttpServletResponse, boolean, String)}.
-   */
-  @GetMapping("/span/{spanId}")
-  public String spanView(
-      @PathVariable("spanId") String spanId,
-      @RequestParam(name = "recursive", defaultValue = "false") boolean recursive,
-      Model model) {
-    Preconditions.checkArgument(StringUtils.hasText(spanId), "Span ID required");
-    SpanRow spanRow = resolveSpanRow(spanId);
-    model.addAttribute("traceId", spanRow == null ? null : spanRow.getTraceId());
-    model.addAttribute("focusSpanId", spanId);
-    model.addAttribute("recursive", recursive);
-    model.addAttribute("action", spanRow == null ? null : spanRow.getAction());
-    model.addAttribute("focusUserId", spanRow == null ? null : spanRow.getUserId());
-    model.addAttribute("focusIp", spanRow == null ? null : spanRow.getIp());
-    return "trace";
-  }
-
-  private SpanRow resolveSpanRow(String spanId) {
-    SpanRow spanRow = spanRowService.findById(spanId);
-    if (spanRow != null) {
-      return spanRow;
-    }
-    // Fallback for case when there is no SpanRow for given ID, but spans refer to it as parent
-    List<SpanRow> directChildren =
-        spanRowService.query().eq(SpanRow::getParentSpanId, spanId).findAll(orderByStartedAt);
-    return directChildren.stream().findFirst().orElse(null);
-  }
-
-  private String resolveRootSpanAction(String traceId) {
-    // root spans have no parent span (NULL parentSpanId); take the earliest one like the index does
-    return spanRowService
-        .query()
-        .eq(SpanRow::getTraceId, traceId)
-        .isNull(SpanRow::getParentSpanId)
-        .findAll(orderByStartedAt)
-        .stream()
-        .map(SpanRow::getAction)
-        .filter(StringUtils::hasText)
-        .findFirst()
-        .orElse(null);
-  }
-
-  @GetMapping("/trace/{traceId}/raw")
-  public void getTraceRaw(
-      @PathVariable("traceId") String traceId,
-      HttpServletResponse response,
-      @CookieValue(name = TimeZones.COOKIE_NAME, required = false) String timezoneCookie)
-      throws Exception {
-    Preconditions.checkArgument(StringUtils.hasText(traceId), "Trace ID required");
-    ZoneId tz = TimeZones.resolve(timezoneCookie);
-
-    response.setContentType("text/plain; charset=UTF-8");
-    response.setCharacterEncoding("UTF-8");
-    PrintWriter out = new PrintWriterSkipNulls(response.getWriter());
-
-    // Headers of all spans of this trace, then the log lines
-    for (SpanRow spanRow :
-        spanRowService.query().eq(SpanRow::getTraceId, traceId).findAll(orderByStartedAt)) {
-      outSpanHeader(spanRow, out, tz);
-    }
-
-    renderTrace(traceId, out, tz);
-  }
-
-  private void renderTrace(String traceId, PrintWriter out, ZoneId tz) {
-    Long bucketMillis = spanRowService.findTraceBucket(traceId);
-    if (bucketMillis == null) {
-      return;
-    }
-
-    logLinesIoService.pump(
-        traceId,
-        bucketMillis,
-        event -> {
-          outLine(event, out, tz);
-          return true;
-        });
-  }
-
-  @GetMapping("/span/{spanId}/raw")
-  public void getSpanRaw(
-      @PathVariable("spanId") String spanId,
-      HttpServletResponse response,
-      @RequestParam(name = "recursive", defaultValue = "false") boolean recursive,
-      @CookieValue(name = TimeZones.COOKIE_NAME, required = false) String timezoneCookie)
-      throws Exception {
-    Preconditions.checkArgument(StringUtils.hasText(spanId), "Span ID required");
-    ZoneId tz = TimeZones.resolve(timezoneCookie);
-
-    response.setContentType("text/plain; charset=UTF-8");
-    response.setCharacterEncoding("UTF-8");
-    PrintWriter out = new PrintWriterSkipNulls(response.getWriter());
-
-    // Find this span and all child spans
-    List<SpanRow> spans = findThisAndChildSpans(spanId);
-    Set<String> spanIds = spans.stream().map(SpanRow::getId).collect(Collectors.toSet());
-    String traceId = spans.stream().map(SpanRow::getTraceId).findFirst().orElse(null);
-    if (traceId == null) {
-      out.printf("Couldn't identify Trace ID for Span ID %s", spanId);
-      return;
-    }
-
-    // Traversal above is depth-first, so sort flat to get headers in chronological order
-    spans.sort(Comparator.comparingLong(SpanRow::getStartedAt));
-
-    // Headers of the spans actually being displayed: this span only, or this and all child spans
-    for (SpanRow spanRow : spans) {
-      if (!recursive && !spanId.equals(spanRow.getId())) {
-        continue;
-      }
-      outSpanHeader(spanRow, out, tz);
-    }
-
-    Long bucketMillis = spanRowService.findTraceBucket(traceId);
-    if (bucketMillis == null) {
-      return;
-    }
-
-    logLinesIoService.pump(
-        traceId,
-        bucketMillis,
-        event -> {
-          if (recursive) {
-            if (!spanIds.contains(event.getSpanId())) {
-              return true;
-            }
-          } else {
-            if (!spanId.equals(event.getSpanId())) {
-              return true;
-            }
-          }
-
-          outLine(event, out, tz);
-          return true;
-        });
-  }
-
-  /** Prints a header describing the given SpanRow before its log lines. */
-  private void outSpanHeader(SpanRow spanRow, PrintWriter out, ZoneId tz) {
-    if (Objects.equals(spanRow.getId(), spanRow.getTraceId())) {
-      out.println("Trace ID: " + spanRow.getTraceId());
-    } else {
-      if (StringUtils.hasText(spanRow.getParentSpanId())
-          && Objects.equals(spanRow.getTraceId(), spanRow.getParentSpanId())) {
-        // Child the 1st level child
-        out.println("Child Span ID: " + spanRow.getId());
-      } else {
-        out.println("Span ID: " + spanRow.getId() + ", Child of: " + spanRow.getParentSpanId());
-      }
-    }
-
-    out.println("  action:          " + spanRow.getAction());
-    out.println(
-        "  user ID:         "
-            + (spanRow.getUserId() == null ? "<not specified>" : spanRow.getUserId()));
-    out.println("  user IP:         " + spanRow.getIp());
-    out.println(
-        "  tenant ID:       "
-            + (spanRow.getTenantId() == null ? "<not specified>" : spanRow.getTenantId()));
-    out.println("  Started At:      " + formatTimestamp(spanRow.getStartedAt(), tz));
-    out.println(
-        "  Finished At:     "
-            + formatTimestamp(spanRow.getFinishedAt(), tz)
-            + " ("
-            + formatDuration(spanRow.getFinishedAt() - spanRow.getStartedAt())
-            + ")");
-
-    out.println("  node IP / Name:  " + spanRow.getNodeIp() + " / " + spanRow.getNodeName());
-    out.println("  Service:         " + spanRow.getServiceName());
-    out.println("  Service version: " + spanRow.getServiceVersion());
-
-    out.println();
-  }
-
-  private static String formatTimestamp(long timestamp, ZoneId tz) {
-    return DATE_TIME_W_SECONDS_FORMAT.format(
-        Instant.ofEpochMilli(timestamp).atZone(tz).toLocalDateTime());
-  }
-
-  /** Formats the given duration in a human readable form, e.g. "1h 2m 3s 456ms". */
-  private static String formatDuration(long durationMillis) {
-    long millis = durationMillis % 1000;
-    long seconds = durationMillis / 1000 % 60;
-    long minutes = durationMillis / 60_000 % 60;
-    long hours = durationMillis / 3_600_000;
-    StringBuilder ret = new StringBuilder();
-    if (hours > 0) {
-      ret.append(hours).append("h ");
-    }
-    if (minutes > 0) {
-      ret.append(minutes).append("m ");
-    }
-    if (seconds > 0) {
-      ret.append(seconds).append("s ");
-    }
-    if (millis > 0) {
-      ret.append(millis).append("ms");
-    }
-    if (ret.isEmpty()) {
-      return "0ms";
-    }
-    return ret.toString().trim();
-  }
-
-  private List<SpanRow> findThisAndChildSpans(String spanId) {
-    SpanRow spanRow = spanRowService.findById(spanId);
-    if (spanRow != null) {
-      return collectThisAndChildSpans(spanRow);
-    }
-
-    return resolveChildrenUsingParentIdOnly(spanId);
-  }
-
-  /**
-   * This is for case when there is no SpanRow for Parent Span ID, but we have spans that refer to
-   * this span as parent
-   */
-  private List<SpanRow> resolveChildrenUsingParentIdOnly(String spanId) {
-    List<SpanRow> directChildren =
-        spanRowService.query().eq(SpanRow::getParentSpanId, spanId).findAll(orderByStartedAt);
-    if (directChildren.isEmpty()) {
-      return Collections.emptyList();
-    }
-
-    String traceId =
-        directChildren.stream()
-            .map(SpanRow::getTraceId)
-            .findFirst()
-            .orElseThrow(
-                () -> new IllegalStateException("traceId must not be null in found spans"));
-
-    List<SpanRow> all =
-        spanRowService
-            .query()
-            .eq(SpanRow::getTraceId, traceId)
-            .notIn(SpanRow::getId, EasyCrudDtoUtils.enumerateIds(directChildren))
-            .findAll(orderByStartedAt);
-    if (all.isEmpty()) {
-      return directChildren;
-    }
-
-    List<SpanRow> ret = new ArrayList<>(directChildren);
-    Stack<SpanRow> stack = new Stack<>();
-    directChildren.forEach(stack::push);
-    resolveChildren(stack, all, ret);
-
-    return ret;
-  }
-
-  private List<SpanRow> collectThisAndChildSpans(SpanRow spanRow) {
-    List<SpanRow> ret = new ArrayList<>();
-    ret.add(spanRow);
-
-    List<SpanRow> all =
-        spanRowService
-            .query()
-            .eq(SpanRow::getTraceId, spanRow.getTraceId())
-            .ne(SpanRow::getId, spanRow.getId())
-            .findAll(orderByStartedAt);
-
-    if (all.isEmpty()) {
-      return ret;
-    }
-
-    Stack<SpanRow> stack = new Stack<>();
-    stack.push(spanRow);
-    resolveChildren(stack, all, ret);
-
-    return ret;
-  }
-
-  private static void resolveChildren(Stack<SpanRow> stack, List<SpanRow> all, List<SpanRow> ret) {
-    while (!stack.isEmpty()) {
-      SpanRow cur = stack.pop();
-      List<SpanRow> children =
-          all.stream()
-              .filter(x -> cur.getId().equals(x.getParentSpanId()))
-              .collect(Collectors.toList());
-      children.forEach(stack::push);
-      ret.addAll(children);
-    }
-  }
-
-  private void outLine(LogEventData event, PrintWriter os, ZoneId tz) {
-    try {
-      os.print(
-          DATE_TIME_W_SECONDS_FORMAT.format(
-              Instant.ofEpochMilli(event.getTimeStamp()).atZone(tz).toLocalDateTime()));
-      os.print("  ");
-      padRight(5, event.getSeverity(), os);
-      os.print("  ");
-      os.print(event.getSpanId());
-      os.print("  ");
-      os.print(event.getServiceName());
-      os.print("  ");
-      os.print(getShortLoggerName(event));
-      os.print("  ");
-      os.print(event.getMessage());
-      os.println();
-
-      if (event.getExceptionsChain() != null) {
-        for (ExceptionDescription exception : event.getExceptionsChain()) {
-          os.print(exception.getExceptionClass());
-          os.print(": ");
-          os.println(exception.getMessage());
-          for (StackTraceRow stRow : exception.getStackTrace()) {
-            os.print("    ");
-            os.print(stRow.toString());
-            os.println();
-          }
-        }
-        os.println();
-      }
-
-    } catch (Exception e) {
-      log.warn("Failed to out log line", e);
-    }
-  }
-
-  private void padRight(int count, String severity, PrintWriter os) {
-    if (severity == null) {
-      printSpaces(count, os);
-      return;
-    }
-
-    if (severity.length() >= count) {
-      os.print(severity);
-      return;
-    }
-
-    printSpaces(count - severity.length(), os);
-    os.print(severity);
-  }
-
-  private static void printSpaces(int count, PrintWriter os) {
-    for (int i = 0; i < count; i++) {
-      os.print(" ");
-    }
-  }
-
-  private static String getShortLoggerName(LogEventData event) {
-    String ret = event.getLoggerName();
-    if (!ret.contains(".")) {
-      return ret;
-    }
-    int dotPos = ret.lastIndexOf('.');
-    return ret.substring(dotPos + 1);
   }
 
   private boolean traceContains(SpanRow spanRow, String needleLower) {
     AtomicBoolean found = new AtomicBoolean(false);
     try {
       logLinesIoService.pump(
-          spanRow.getTraceId(),
-          spanRow.getBucket(),
-          event -> {
-            try {
-              // Message
-              String msg = event.getMessage();
-              if (msg != null && msg.toLowerCase().contains(needleLower)) {
-                found.set(true);
-                return false;
-              }
-              // Exceptions
-              if (event.getExceptionsChain() != null) {
-                for (ExceptionDescription ex : event.getExceptionsChain()) {
-                  String exClass = ex.getExceptionClass();
-                  if (exClass != null && exClass.toLowerCase().contains(needleLower)) {
-                    found.set(true);
-                    return false;
-                  }
-                  String exMsg = ex.getMessage();
-                  if (exMsg != null && exMsg.toLowerCase().contains(needleLower)) {
-                    found.set(true);
-                    return false;
-                  }
-                  StackTraceRow[] stack = ex.getStackTrace();
-                  if (stack != null) {
-                    for (StackTraceRow row : stack) {
-                      String rowStr = row == null ? null : row.toString();
-                      if (rowStr != null && rowStr.toLowerCase().contains(needleLower)) {
-                        found.set(true);
-                        return false;
-                      }
-                    }
-                  }
-                }
-              }
-            } catch (Exception e) {
-              log.warn("Error during log content scan", e);
-            }
-            return true;
-          });
+          spanRow.getTraceId(), spanRow.getBucket(), event -> scanEvent(event, needleLower, found));
     } catch (Exception e) {
       log.warn("Failed to pump logs for trace {}", spanRow.getTraceId(), e);
     }
     return found.get();
+  }
+
+  /**
+   * Scans one event of the trace for the text and remembers the first match. Returns {@code false}
+   * to stop the scan once the text is found; an event that cannot be scanned is skipped.
+   */
+  private boolean scanEvent(LogEventData event, String needleLower, AtomicBoolean found) {
+    try {
+      if (eventContains(event, needleLower)) {
+        found.set(true);
+        return false;
+      }
+    } catch (Exception e) {
+      log.warn("Error during log content scan", e);
+    }
+    return true;
+  }
+
+  /**
+   * Returns {@code true} when the message of the event, or the class, the message or a stack trace
+   * row of one of its exceptions, contains the text.
+   */
+  private static boolean eventContains(LogEventData event, String needleLower) {
+    String msg = event.getMessage();
+    if (msg != null && msg.toLowerCase().contains(needleLower)) {
+      return true;
+    }
+    ExceptionDescription[] exceptionsChain = event.getExceptionsChain();
+    if (exceptionsChain == null) {
+      return false;
+    }
+    for (ExceptionDescription exception : exceptionsChain) {
+      if (exceptionContains(exception, needleLower)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns {@code true} when the class, the message or a stack trace row of the exception contains
+   * the text.
+   */
+  private static boolean exceptionContains(ExceptionDescription exception, String needleLower) {
+    String exClass = exception.getExceptionClass();
+    if (exClass != null && exClass.toLowerCase().contains(needleLower)) {
+      return true;
+    }
+    String exMsg = exception.getMessage();
+    if (exMsg != null && exMsg.toLowerCase().contains(needleLower)) {
+      return true;
+    }
+    StackTraceRow[] stack = exception.getStackTrace();
+    if (stack == null) {
+      return false;
+    }
+    for (StackTraceRow row : stack) {
+      String rowStr = row == null ? null : row.toString();
+      if (rowStr != null && rowStr.toLowerCase().contains(needleLower)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static String buildQuerySuffix(

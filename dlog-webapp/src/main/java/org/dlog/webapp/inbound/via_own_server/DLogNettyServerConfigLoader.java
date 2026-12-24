@@ -1,11 +1,9 @@
 package org.dlog.webapp.inbound.via_own_server;
 
-import org.dlog.webapp.inbound.via_own_server.dto.DLogNettyServerConfig;
+import org.dlog.webapp.inbound.via_own_server.dto.DLogNettyServerConfigDto;
 
 public interface DLogNettyServerConfigLoader {
 
-  /**
-   * @return loaded config or default config
-   */
-  DLogNettyServerConfig load();
+  /** Loads the server config. Returns the default config when the config file does not exist. */
+  DLogNettyServerConfigDto load();
 }

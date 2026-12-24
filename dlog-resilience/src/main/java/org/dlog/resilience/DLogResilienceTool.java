@@ -3,32 +3,56 @@ package org.dlog.resilience;
 import java.util.Arrays;
 
 /**
- * Command-line entry point of the resilience tool.
+ * Runs the resilience tool from the command line.
  *
- * <p>Supported modes:
+ * <p>The tool supports the following modes.
  *
  * <ul>
- *   <li>{@code generate} (default) - generates random traces and submits them to a DLog server
- *       through the real end-to-end logging pipeline (slf4j &rarr; log4j2 &rarr; DLogAppender
- *       &rarr; Netty sender), writing reference data that describes exactly what was sent to slf4j.
- *   <li>{@code verify} - reads the reference file written by {@code generate}, logs into the DLog
- *       Web UI, fetches every referenced trace through its JSON API, recomputes the reference
- *       metrics from the returned messages and compares them with the reference data, proving that
- *       everything sent to slf4j reached the server.
- *   <li>{@code throughput} - paced variant of {@code generate} that continuously adapts its event
- *       production rate to measure the maximum end-to-end throughput the pipeline absorbs without
- *       discarding events.
+ *   <li>In the {@code generate} mode (default), the tool generates random traces and submits them
+ *       to a DLog server through the real end-to-end logging pipeline (slf4j &rarr; log4j2 &rarr;
+ *       DLogAppender &rarr; Netty sender), writing reference data that describes exactly what was
+ *       sent to slf4j.
+ *   <li>In the {@code verify} mode, the tool reads the reference file written by {@code generate},
+ *       logs into the DLog Web UI, fetches every referenced trace through its JSON API, recomputes
+ *       the reference metrics from the returned messages and compares them with the reference data,
+ *       proving that everything sent to slf4j reached the server.
+ *   <li>In the {@code throughput} mode, the tool runs a paced variant of {@code generate} that
+ *       continuously adapts its event production rate to measure the maximum end-to-end throughput
+ *       the pipeline absorbs without discarding events.
  * </ul>
  *
- * <p>Exit codes: 0 - success, 1 - run failure, 2 - usage error or unsupported mode. For {@code
- * generate}, failure means authentication that did not succeed within the startup budget,
- * reference-file I/O, or generation errors; the run never fails because of discarded events or
- * undelivered writes: the generator sends data and records reference data without validating the
- * client-server communication. For {@code verify}, failure means missing traces, traces with
- * mismatched event counts, messages lengths or messages hashes, fetch errors, or problems reading
- * the reference file / logging in to the Web UI.
+ * <p>The tool exits with code 0 on success, 1 on run failure and 2 on a usage error or an
+ * unsupported mode. For {@code generate}, failure means authentication that did not succeed within
+ * the startup budget, reference-file I/O, or generation errors. For {@code verify}, failure means
+ * missing traces, traces with mismatched event counts, messages lengths or messages hashes, fetch
+ * errors, or problems reading the reference file / logging in to the Web UI.
  */
 public class DLogResilienceTool {
+
+  /** Mode the tool runs in. The argument value is how the mode is named on the command line. */
+  public enum Mode {
+    GENERATE("generate"),
+    VERIFY("verify"),
+    THROUGHPUT("throughput");
+
+    private final String argumentValue;
+
+    Mode(String argumentValue) {
+      this.argumentValue = argumentValue;
+    }
+
+    /**
+     * @return the mode named that way on the command line, or {@code null} when there is none
+     */
+    public static Mode fromArgumentValue(String argumentValue) {
+      for (Mode mode : values()) {
+        if (mode.argumentValue.equals(argumentValue)) {
+          return mode;
+        }
+      }
+      return null;
+    }
+  }
 
   public static void main(String[] args) {
     for (String arg : args) {
@@ -38,28 +62,31 @@ public class DLogResilienceTool {
       }
     }
 
-    String mode = "generate";
+    Mode mode = Mode.GENERATE;
     String[] remainingArgs = args;
     if (args.length > 0 && !args[0].startsWith("--")) {
-      mode = args[0];
+      mode = Mode.fromArgumentValue(args[0]);
+      if (mode == null) {
+        System.err.println("Unknown mode: " + args[0]);
+        System.err.println();
+        System.err.println(GeneratorConfig.usage());
+        System.exit(2);
+      }
       remainingArgs = Arrays.copyOfRange(args, 1, args.length);
     }
 
     switch (mode) {
-      case "generate":
+      case GENERATE:
         System.exit(runGenerate(remainingArgs));
         return;
-      case "verify":
+      case VERIFY:
         System.exit(runVerify(remainingArgs));
         return;
-      case "throughput":
+      case THROUGHPUT:
         System.exit(runThroughput(remainingArgs));
         return;
       default:
-        System.err.println("Unknown mode: " + mode);
-        System.err.println();
-        System.err.println(GeneratorConfig.usage());
-        System.exit(2);
+        throw new IllegalStateException("Unexpected mode: " + mode);
     }
   }
 
@@ -69,7 +96,7 @@ public class DLogResilienceTool {
       config = GeneratorConfig.parse(args);
       config.validate();
     } catch (IllegalArgumentException e) {
-      System.err.println("Invalid arguments: " + e.getMessage());
+      ErrorReports.print("Invalid arguments", e);
       System.err.println();
       System.err.println(GeneratorConfig.usage());
       return 2;
@@ -83,7 +110,7 @@ public class DLogResilienceTool {
       config = ThroughputConfig.parse(args);
       config.validate();
     } catch (IllegalArgumentException e) {
-      System.err.println("Invalid arguments: " + e.getMessage());
+      ErrorReports.print("Invalid arguments", e);
       System.err.println();
       System.err.println(GeneratorConfig.usage());
       return 2;
@@ -97,12 +124,12 @@ public class DLogResilienceTool {
       config = VerifyConfig.parse(args);
       config.validate();
     } catch (IllegalArgumentException e) {
-      System.err.println("Invalid arguments: " + e.getMessage());
+      ErrorReports.print("Invalid arguments", e);
       System.err.println();
       System.err.println(GeneratorConfig.usage());
       return 2;
     }
-    VerifyResult result = new VerifyRunner(config).run();
+    VerifyResult result = new VerifyRunner(config, new DLogWebUiClient(config)).run();
     return result.isSuccess() ? 0 : 1;
   }
 }

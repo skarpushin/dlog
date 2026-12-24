@@ -27,6 +27,16 @@
             <groupId>com.google.code.gson</groupId>
             <artifactId>gson</artifactId>
         </dependency>
+        <!-- The Web UI is consumed through RestTemplate. It needs micrometer-observation at
+             runtime, although spring-web declares it as optional -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-observation</artifactId>
+        </dependency>
         <!-- slf4j-to-log4j2 bridge so the tool logs through the real log4j2 pipeline -->
         <dependency>
             <groupId>org.apache.logging.log4j</groupId>

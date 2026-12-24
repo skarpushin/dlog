@@ -1,0 +1,184 @@
+package org.dlog.webapp;
+
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+
+import jakarta.servlet.http.Cookie;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.function.Consumer;
+import org.dlog.webapp.controllers.BaseControllerAdvice;
+import org.dlog.webapp.controllers.ExceptionLoggingControllerAdvice;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.test.web.servlet.setup.StandaloneMockMvcBuilder;
+import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.servlet.ViewResolver;
+import org.thymeleaf.spring6.SpringTemplateEngine;
+import org.thymeleaf.spring6.view.ThymeleafViewResolver;
+import org.thymeleaf.templatemode.TemplateMode;
+import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
+
+/**
+ * Sends the requests of the WebUI tests. It is the only place that talks to MockMvc, so a test only
+ * states its requests, with the details built by this class, and reads the answer to the last
+ * request through {@link #status()}, {@link #body()}, {@link #redirectedUrl()} and {@link
+ * #header(String)}.
+ */
+public final class MvcActions {
+  private final MockMvc mockMvc;
+  private MockHttpServletResponse response;
+
+  private MvcActions(MockMvc mockMvc) {
+    this.mockMvc = mockMvc;
+  }
+
+  /** Sends requests to the given controllers alone, with the advices of the WebUI. */
+  public static MvcActions standalone(Object... controllers) {
+    return new MvcActions(build(controllers, null));
+  }
+
+  /**
+   * Sends requests to the given controllers alone, with the advices of the WebUI and the templates
+   * of the WebUI, so that a response carries the page a user would see.
+   */
+  public static MvcActions renderingPages(Object... controllers) {
+    return new MvcActions(build(controllers, thymeleafViewResolver()));
+  }
+
+  /**
+   * Sends requests to the beans of the given application context through its Spring Security filter
+   * chain.
+   */
+  public static MvcActions behindSecurity(WebApplicationContext context) {
+    return new MvcActions(
+        MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build());
+  }
+
+  private static MockMvc build(Object[] controllers, ViewResolver viewResolver) {
+    StandaloneMockMvcBuilder builder =
+        MockMvcBuilders.standaloneSetup(controllers)
+            .setControllerAdvice(
+                new BaseControllerAdvice(), new ExceptionLoggingControllerAdvice());
+    if (viewResolver != null) {
+      builder.setViewResolvers(viewResolver);
+    }
+    return builder.build();
+  }
+
+  private static ViewResolver thymeleafViewResolver() {
+    ClassLoaderTemplateResolver templateResolver = new ClassLoaderTemplateResolver();
+    templateResolver.setPrefix("templates/");
+    templateResolver.setSuffix(".html");
+    templateResolver.setTemplateMode(TemplateMode.HTML);
+    templateResolver.setCharacterEncoding("UTF-8");
+    SpringTemplateEngine templateEngine = new SpringTemplateEngine();
+    templateEngine.setTemplateResolver(templateResolver);
+
+    ThymeleafViewResolver viewResolver = new ThymeleafViewResolver();
+    viewResolver.setTemplateEngine(templateEngine);
+    viewResolver.setCharacterEncoding("UTF-8");
+    return viewResolver;
+  }
+
+  /** Sends the request as a user who has the given roles. */
+  public static RequestDetail asUser(String name, String... roles) {
+    return new RequestDetail(request -> request.with(user(name).roles(roles)));
+  }
+
+  /** Adds a valid CSRF token to the request. */
+  public static RequestDetail withCsrf() {
+    return new RequestDetail(request -> request.with(csrf()));
+  }
+
+  /** Sends the request inside the given session. */
+  public static RequestDetail inSession(MockHttpSession session) {
+    return new RequestDetail(request -> request.session(session));
+  }
+
+  /** Adds a header to the request. */
+  public static RequestDetail header(String name, String value) {
+    return new RequestDetail(request -> request.header(name, value));
+  }
+
+  /** Adds a parameter to the request. */
+  public static RequestDetail parameter(String name, String... values) {
+    return new RequestDetail(request -> request.param(name, values));
+  }
+
+  /** Adds cookies to the request. */
+  public static RequestDetail cookie(Cookie... cookies) {
+    return new RequestDetail(request -> request.cookie(cookies));
+  }
+
+  /** Performs a GET request to the given path. */
+  public MvcActions get(String path, RequestDetail... details) throws Exception {
+    return send(MockMvcRequestBuilders.get(path), details);
+  }
+
+  /** Performs a POST request to the given path. */
+  public MvcActions post(String path, RequestDetail... details) throws Exception {
+    return send(MockMvcRequestBuilders.post(path), details);
+  }
+
+  /** Performs a DELETE request to the given path. */
+  public MvcActions delete(String path, RequestDetail... details) throws Exception {
+    return send(MockMvcRequestBuilders.delete(path), details);
+  }
+
+  private MvcActions send(MockHttpServletRequestBuilder request, RequestDetail[] details)
+      throws Exception {
+    for (RequestDetail detail : details) {
+      detail.applyTo(request);
+    }
+    response = mockMvc.perform(request).andReturn().getResponse();
+    return this;
+  }
+
+  /** Returns the status of the answer to the last request. */
+  public int status() {
+    return response.getStatus();
+  }
+
+  /**
+   * Returns the body of the answer to the last request as UTF-8 text.
+   *
+   * @throws IOException when the body cannot be read with that charset
+   */
+  public String body() throws IOException {
+    return response.getContentAsString(StandardCharsets.UTF_8);
+  }
+
+  /**
+   * Returns the location the answer to the last request redirects to.
+   *
+   * @return the value of the {@code Location} header, or {@code null} when the answer is not a
+   *     redirect
+   */
+  public String redirectedUrl() {
+    return response.getRedirectedUrl();
+  }
+
+  /** Returns the value of the given header in the answer to the last request. */
+  public String header(String name) {
+    return response.getHeader(name);
+  }
+
+  /** One detail of a request, built by the static methods of {@link MvcActions}. */
+  public static final class RequestDetail {
+    private final Consumer<MockHttpServletRequestBuilder> applier;
+
+    private RequestDetail(Consumer<MockHttpServletRequestBuilder> applier) {
+      this.applier = applier;
+    }
+
+    private void applyTo(MockHttpServletRequestBuilder request) {
+      applier.accept(request);
+    }
+  }
+}

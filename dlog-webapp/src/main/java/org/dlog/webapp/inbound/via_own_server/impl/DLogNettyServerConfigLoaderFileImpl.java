@@ -6,8 +6,8 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import org.apache.commons.io.FileUtils;
 import org.dlog.webapp.inbound.via_own_server.DLogNettyServerConfigLoader;
-import org.dlog.webapp.inbound.via_own_server.dto.DLogNettyServerBindingConfig;
-import org.dlog.webapp.inbound.via_own_server.dto.DLogNettyServerConfig;
+import org.dlog.webapp.inbound.via_own_server.dto.DLogNettyServerBindingConfigDto;
+import org.dlog.webapp.inbound.via_own_server.dto.DLogNettyServerConfigDto;
 
 public class DLogNettyServerConfigLoaderFileImpl implements DLogNettyServerConfigLoader {
   private final File file;
@@ -20,21 +20,22 @@ public class DLogNettyServerConfigLoaderFileImpl implements DLogNettyServerConfi
   }
 
   @Override
-  public DLogNettyServerConfig load() {
+  public DLogNettyServerConfigDto load() {
     try {
       if (!file.exists()) {
         return buildDefaultConfig();
       }
       String str = FileUtils.readFileToString(file, StandardCharsets.UTF_8);
-      return gson.fromJson(str, DLogNettyServerConfig.class);
+      return gson.fromJson(str, DLogNettyServerConfigDto.class);
     } catch (Exception e) {
       throw new RuntimeException("Failed to load config from " + file.getAbsolutePath(), e);
     }
   }
 
-  public static DLogNettyServerConfig buildDefaultConfig() {
-    DLogNettyServerConfig defaultConfig = new DLogNettyServerConfig();
-    DLogNettyServerBindingConfig defaultServerBindingConfig = new DLogNettyServerBindingConfig();
+  public static DLogNettyServerConfigDto buildDefaultConfig() {
+    DLogNettyServerConfigDto defaultConfig = new DLogNettyServerConfigDto();
+    DLogNettyServerBindingConfigDto defaultServerBindingConfig =
+        new DLogNettyServerBindingConfigDto();
     defaultServerBindingConfig.setPort(4223);
     defaultConfig.setServerBindingConfig(defaultServerBindingConfig);
     return defaultConfig;

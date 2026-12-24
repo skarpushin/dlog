@@ -7,8 +7,8 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
- * Queries logs index DB size from MySQL/MariaDB {@code information_schema}, e.g.: for profile
- * {@code db-mariadb}
+ * Queries the logs index DB size from the MySQL/MariaDB {@code information_schema}, e.g. for the
+ * {@code db-mariadb} profile.
  */
 public class MariaDbIndexDbSizeProvider implements IndexDbSizeProvider {
   private static final Logger log = LoggerFactory.getLogger(MariaDbIndexDbSizeProvider.class);

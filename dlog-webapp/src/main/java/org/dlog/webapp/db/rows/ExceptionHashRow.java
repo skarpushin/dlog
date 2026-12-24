@@ -2,33 +2,30 @@ package org.dlog.webapp.db.rows;
 
 import org.summerb.easycrud.row.HasAutoincrementId;
 
-/**
- * This represents an exception "type". If the exception stack trace matches, then their occurrences
- * will be clubbed together in such a table row
- */
+/** Represents an exception type which clubs together the occurrences whose stack traces match. */
 public class ExceptionHashRow implements HasAutoincrementId {
   private Long id;
 
-  /** Hash is calculated based on the full stack trace WITHOUT messages */
+  /** Holds the hash which is calculated from the full stack trace without messages. */
   private String exceptionHash;
 
-  /** An example of the stack trace for such hash - with messages */
+  /** Holds an example of the stack trace for such a hash, with messages. */
   private String stackTraceExample;
 
   /**
-   * The same stack trace example reduced to the frames of the own code packages, with messages.
-   * Empty for exceptions registered before own code packages were introduced and for exceptions
-   * whose stack trace has no own code frames.
+   * Holds the same stack trace example reduced to the frames of the own code packages, with
+   * messages. It is empty for exceptions registered before own code packages were introduced and
+   * for exceptions whose stack trace has no own code frames.
    */
   private String filteredStackTraceExample;
 
   /**
-   * An example of the whole message chain for such hash (all messages from all exceptions in a
-   * chain)
+   * Holds an example of the whole message chain for such a hash (all messages from all exceptions
+   * in the chain).
    */
   private String messageChainExample;
 
-  /** A timestamp in UTC millis as to when this exception was last seen */
+  /** Holds the timestamp in UTC milliseconds when this exception was last seen. */
   private long lastSeenAt;
 
   public String getStackTraceExample() {

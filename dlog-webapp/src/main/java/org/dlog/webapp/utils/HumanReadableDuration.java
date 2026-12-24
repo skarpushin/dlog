@@ -1,8 +1,8 @@
 package org.dlog.webapp.utils;
 
 /**
- * Renders a duration in a compact human-readable form: the two most significant units, e.g. "3 d 4
- * h", "5 min 30 s", "42 s"; anything below a second renders as "&lt;1 s"
+ * Renders a duration in a compact human-readable form with the two most significant units, e.g. "3
+ * d 4 h", "5 min 30 s" or "42 s"; anything below a second renders as "&lt;1 s".
  */
 public final class HumanReadableDuration {
 
@@ -30,7 +30,7 @@ public final class HumanReadableDuration {
     return twoUnits(v / DAY, "d", (v % DAY) / HOUR, "h");
   }
 
-  /** The larger unit first; the smaller one only when it is non-zero */
+  /** Renders the larger unit first and the smaller one only when it is non-zero. */
   private static String twoUnits(long large, String largeUnit, long small, String smallUnit) {
     if (small == 0) {
       return large + " " + largeUnit;

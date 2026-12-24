@@ -42,6 +42,10 @@ import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServic
 // Add files cleanup - remove them if no record in db. And remove DB entries if files are
 //  missing
 
+/**
+ * Starts the application. The controllers and their advices are found by the component scan of this
+ * package; every other bean is registered in a configuration class of the configuration package.
+ */
 @SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 public class DLogWebApp {
 

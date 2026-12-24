@@ -3,13 +3,55 @@ package org.dlog.resilience;
 import java.security.SecureRandom;
 
 /**
- * Command-line parameters for a {@code throughput} run, with sensible defaults.
+ * Holds the command-line parameters for a {@code throughput} run and provides sensible defaults.
  *
  * <p>A throughput run submits traces at a controlled pace and continuously adjusts that pace to
- * find the maximum event rate the end-to-end pipeline can absorb without discarding events. See
- * {@link GeneratorConfig#usage()} for the full list of supported keys.
+ * find the maximum event rate the end-to-end pipeline can absorb without discarding events. The
+ * full list of supported keys appears in {@link GeneratorConfig#usage()}.
  */
 public class ThroughputConfig {
+
+  /**
+   * Command-line parameter of a throughput run; the key is how the parameter is written after the
+   * dashes.
+   */
+  private enum Parameter {
+    HOST("host"),
+    PORT("port"),
+    USER("user"),
+    PASSWORD("password"),
+    THREADS("threads"),
+    DURATION_HOURS("duration-hours"),
+    TRACES("traces"),
+    MAX_EVENTS("max-events"),
+    MAX_MESSAGE_BYTES("max-message-bytes"),
+    EXCEPTION_RATE("exception-rate"),
+    CONNECT_TIMEOUT_SECONDS("connect-timeout-seconds"),
+    OUTPUT("output"),
+    SEED("seed"),
+    START_RATE_EPS("start-rate-eps"),
+    MIN_RATE_EPS("min-rate-eps"),
+    ADJUST_INTERVAL_SECONDS("adjust-interval-seconds");
+
+    private final String key;
+
+    Parameter(String key) {
+      this.key = key;
+    }
+
+    /**
+     * @return the parameter written that way after the dashes, or {@code null} when there is none
+     */
+    static Parameter fromKey(String key) {
+      for (Parameter parameter : values()) {
+        if (parameter.key.equals(key)) {
+          return parameter;
+        }
+      }
+      return null;
+    }
+  }
+
   private String host = "localhost";
   private int port = 4223;
   private String user = "client";
@@ -28,7 +70,7 @@ public class ThroughputConfig {
   private double minRateEps = 50;
   private int adjustIntervalSeconds = 2;
 
-  /** Parses CLI arguments of the form {@code --key value} or {@code --key=value}. */
+  /** Parses CLI arguments the same way as {@link GeneratorConfig#parse}. */
   public static ThroughputConfig parse(String[] args) {
     ThroughputConfig config = new ThroughputConfig();
     int i = 0;
@@ -50,119 +92,122 @@ public class ThroughputConfig {
         }
         value = args[++i];
       }
-      config.apply(key, value);
+      Parameter parameter = Parameter.fromKey(key);
+      if (parameter == null) {
+        throw new IllegalArgumentException("Unknown parameter: --" + key);
+      }
+      config.apply(parameter, value);
       i++;
     }
     return config;
   }
 
-  private void apply(String key, String value) {
-    switch (key) {
-      case "host":
+  private void apply(Parameter parameter, String value) {
+    switch (parameter) {
+      case HOST:
         host = value;
         break;
-      case "port":
-        port = (int) parseLong(key, value);
+      case PORT:
+        port = (int) parseLong(parameter, value);
         break;
-      case "user":
+      case USER:
         user = value;
         break;
-      case "password":
+      case PASSWORD:
         password = value;
         break;
-      case "threads":
-        threads = (int) parseLong(key, value);
+      case THREADS:
+        threads = (int) parseLong(parameter, value);
         break;
-      case "duration-hours":
-        durationHours = parseDouble(key, value);
+      case DURATION_HOURS:
+        durationHours = parseDouble(parameter, value);
         break;
-      case "traces":
-        traces = (int) parseLong(key, value);
+      case TRACES:
+        traces = (int) parseLong(parameter, value);
         break;
-      case "max-events":
-        maxEvents = (int) parseLong(key, value);
+      case MAX_EVENTS:
+        maxEvents = (int) parseLong(parameter, value);
         break;
-      case "max-message-bytes":
-        maxMessageBytes = (int) parseLong(key, value);
+      case MAX_MESSAGE_BYTES:
+        maxMessageBytes = (int) parseLong(parameter, value);
         break;
-      case "exception-rate":
-        exceptionRate = parseDouble(key, value);
+      case EXCEPTION_RATE:
+        exceptionRate = parseDouble(parameter, value);
         break;
-      case "connect-timeout-seconds":
-        connectTimeoutSeconds = (int) parseLong(key, value);
+      case CONNECT_TIMEOUT_SECONDS:
+        connectTimeoutSeconds = (int) parseLong(parameter, value);
         break;
-      case "output":
+      case OUTPUT:
         output = value;
         break;
-      case "seed":
-        seed = parseLong(key, value);
+      case SEED:
+        seed = parseLong(parameter, value);
         seedExplicit = true;
         break;
-      case "start-rate-eps":
-        startRateEps = parseDouble(key, value);
+      case START_RATE_EPS:
+        startRateEps = parseDouble(parameter, value);
         break;
-      case "min-rate-eps":
-        minRateEps = parseDouble(key, value);
+      case MIN_RATE_EPS:
+        minRateEps = parseDouble(parameter, value);
         break;
-      case "adjust-interval-seconds":
-        adjustIntervalSeconds = (int) parseLong(key, value);
+      case ADJUST_INTERVAL_SECONDS:
+        adjustIntervalSeconds = (int) parseLong(parameter, value);
         break;
       default:
-        throw new IllegalArgumentException("Unknown parameter: --" + key);
+        throw new IllegalStateException("Unexpected parameter: " + parameter);
     }
   }
 
-  private static long parseLong(String key, String value) {
+  private static long parseLong(Parameter parameter, String value) {
     try {
       return Long.parseLong(value);
     } catch (NumberFormatException e) {
-      throw new IllegalArgumentException("Invalid number for --" + key + ": " + value);
+      throw new IllegalArgumentException("Invalid number for --" + parameter.key + ": " + value, e);
     }
   }
 
-  private static double parseDouble(String key, String value) {
+  private static double parseDouble(Parameter parameter, String value) {
     try {
       return Double.parseDouble(value);
     } catch (NumberFormatException e) {
-      throw new IllegalArgumentException("Invalid number for --" + key + ": " + value);
+      throw new IllegalArgumentException("Invalid number for --" + parameter.key + ": " + value, e);
     }
   }
 
-  /** Verifies that the current combination of values is usable for a run. */
+  /**
+   * Verifies that the current combination of values is usable for a run and checks the same limits
+   * as {@link GeneratorConfig#validate} plus the throughput-specific rate parameters.
+   */
   public void validate() {
     requireNonBlank("host", host);
     requireNonBlank("user", user);
     requireNonBlank("password", password);
     requireNonBlank("output", output);
-    check("--port must be in range 1..65535", port >= 1 && port <= 65535);
-    check("--threads must be >= 1", threads >= 1);
-    check("--traces must be >= 0 (0 means unbounded)", traces >= 0);
-    check("--max-events must be >= 1", maxEvents >= 1);
-    check("--max-message-bytes must be >= 1", maxMessageBytes >= 1);
-    check(
+    requireTrue("--port must be in range 1..65535", port >= 1 && port <= 65535);
+    requireTrue("--threads must be >= 1", threads >= 1);
+    requireTrue("--traces must be >= 0 (0 means unbounded)", traces >= 0);
+    requireTrue("--max-events must be >= 1", maxEvents >= 1);
+    requireTrue("--max-message-bytes must be >= 1", maxMessageBytes >= 1);
+    requireTrue(
         "--exception-rate must be in range 0.0..1.0", exceptionRate >= 0.0 && exceptionRate <= 1.0);
-    check("--connect-timeout-seconds must be >= 1", connectTimeoutSeconds >= 1);
-    check("--start-rate-eps must be > 0", startRateEps > 0);
-    check("--min-rate-eps must be > 0", minRateEps > 0);
-    check("--start-rate-eps must be >= --min-rate-eps", startRateEps >= minRateEps);
-    check("--adjust-interval-seconds must be >= 1", adjustIntervalSeconds >= 1);
+    requireTrue("--connect-timeout-seconds must be >= 1", connectTimeoutSeconds >= 1);
+    requireTrue("--start-rate-eps must be > 0", startRateEps > 0);
+    requireTrue("--min-rate-eps must be > 0", minRateEps > 0);
+    requireTrue("--start-rate-eps must be >= --min-rate-eps", startRateEps >= minRateEps);
+    requireTrue("--adjust-interval-seconds must be >= 1", adjustIntervalSeconds >= 1);
   }
 
   private static void requireNonBlank(String key, String value) {
-    check("--" + key + " must not be blank", value != null && !value.isBlank());
+    requireTrue("--" + key + " must not be blank", value != null && !value.isBlank());
   }
 
-  private static void check(String message, boolean condition) {
+  private static void requireTrue(String message, boolean condition) {
     if (!condition) {
       throw new IllegalArgumentException(message);
     }
   }
 
-  /**
-   * Returns the seed to use for this run: the explicit {@code --seed} value or a fresh random one.
-   * The resolved seed is recorded in the reference file header, so passing it via {@code --seed}
-   * reproduces the same generated data.
-   */
+  /** Resolves the seed the same way as {@link GeneratorConfig#resolveSeed}. */
   public long resolveSeed() {
     if (seedExplicit) {
       return seed;

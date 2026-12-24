@@ -99,8 +99,8 @@ class DLogTraceBeanPostProcessorTest {
   @AfterEach
   void cleanup() {
     for (Watch watch : watches) {
-      watch.logger.detachAppender(watch.appender);
-      watch.appender.stop();
+      watch.logger().detachAppender(watch.appender());
+      watch.appender().stop();
     }
     watches.clear();
     for (String key :
@@ -322,7 +322,7 @@ class DLogTraceBeanPostProcessorTest {
           assertThrows(IllegalStateException.class, () -> context.getBean(Controller.class).post());
 
       // controller -> service -> repo: three spans failed, each with the same exception
-      assertEquals(List.of("repo.save", "service.handle", "controller.post"), actionsOf(logged));
+      assertEquals(List.of("repo.save", "service.save", "controller.post"), actionsOf(logged));
       for (ILoggingEvent event : logged) {
         assertEquals(thrown.getClass().getName(), event.getThrowableProxy().getClassName());
       }
@@ -549,19 +549,18 @@ class DLogTraceBeanPostProcessorTest {
 
       // reported once per class, not once per bean, and saying why
       assertEquals(2, reported.size());
+      String finalServiceName = FinalService.class.getName();
+      String sealedServiceName = SealedService.class.getName();
+      assertTrue(
+          reported.stream()
+              .map(ILoggingEvent::getFormattedMessage)
+              .anyMatch(message -> message.contains(finalServiceName) && message.endsWith("final")));
       assertTrue(
           reported.stream()
               .map(ILoggingEvent::getFormattedMessage)
               .anyMatch(
                   message ->
-                      message.contains(FinalService.class.getName()) && message.endsWith("final")));
-      assertTrue(
-          reported.stream()
-              .map(ILoggingEvent::getFormattedMessage)
-              .anyMatch(
-                  message ->
-                      message.contains(SealedService.class.getName())
-                          && message.endsWith("the class is sealed")));
+                      message.contains(sealedServiceName) && message.endsWith("the class is sealed")));
     }
     assertNothingLeftOpen();
   }
@@ -1179,8 +1178,8 @@ class DLogTraceBeanPostProcessorTest {
       this.repo = repo;
     }
 
-    @DLogTrace("service.handle")
-    public void handle() {
+    @DLogTrace("service.save")
+    public void save() {
       repo.save();
     }
   }
@@ -1194,7 +1193,7 @@ class DLogTraceBeanPostProcessorTest {
 
     @DLogTrace("controller.post")
     public void post() {
-      service.handle();
+      service.save();
     }
   }
 

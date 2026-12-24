@@ -12,15 +12,16 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
+import org.dlog.resilience.VerifyResult.Mismatch;
 
 /**
- * Orchestrates a verification run: reference file reading, Web UI login, concurrent trace fetching
- * and the comparison summary.
+ * Orchestrates a verification run, which comprises the reference file reading, the Web UI login,
+ * the concurrent trace fetching and the comparison summary.
  *
  * <p>Worker threads pull trace indexes from the shared reference list and fetch each trace's
  * messages from DLog Web UI. For every fetched trace the same metrics as during generation are
  * recomputed via {@link TraceMetrics} and compared with the reference record: event count, total
- * messages length and messages hash. Each mismatch category is counted independently, up to ten
+ * messages length and messages hash. Each mismatch category is counted independently, and up to ten
  * sample trace ids are kept per category for the summary. Progress is written to stderr while the
  * run is in progress; the final summary goes to stdout. The exit decision is derived by the caller
  * from the returned {@link VerifyResult}: missing traces, mismatches and fetch errors mean the
@@ -33,12 +34,7 @@ public class VerifyRunner {
   private final VerifyConfig config;
   private final TraceLogFetcher fetcher;
 
-  /** Runs verification against the DLog Web UI described by {@code config}. */
-  public VerifyRunner(VerifyConfig config) {
-    this(config, new DLogWebUiClient(config));
-  }
-
-  /** Runs verification against the given fetcher; visible for testing. */
+  /** Runs verification against the DLog Web UI through the given fetcher of trace events. */
   VerifyRunner(VerifyConfig config, TraceLogFetcher fetcher) {
     this.config = config;
     this.fetcher = fetcher;
@@ -56,7 +52,7 @@ public class VerifyRunner {
               + "': "
               + (e instanceof NoSuchFileException ? "file does not exist" : e.getMessage()));
     }
-    List<TraceReference> traces = reference.getTraces();
+    List<TraceReferenceDto> traces = reference.getTraces();
 
     try {
       fetcher.login();
@@ -76,16 +72,7 @@ public class VerifyRunner {
     ExecutorService executor = Executors.newFixedThreadPool(config.getThreads());
     try {
       for (int worker = 0; worker < config.getThreads(); worker++) {
-        executor.submit(
-            () -> {
-              while (true) {
-                int index = nextTraceIndex.getAndIncrement();
-                if (index >= traces.size()) {
-                  return;
-                }
-                verifyTrace(traces.get(index), counters);
-              }
-            });
+        executor.submit(() -> verifyTracesConcurrently(traces, counters, nextTraceIndex));
       }
     } finally {
       executor.shutdown();
@@ -103,7 +90,22 @@ public class VerifyRunner {
     return printSummary(reference, counters, startedAtMillis);
   }
 
-  private void verifyTrace(TraceReference referenceTrace, Counters counters) {
+  /**
+   * Verifies the traces one by one, each time taking the next index of the shared reference list
+   * until the list is exhausted.
+   */
+  private void verifyTracesConcurrently(
+      List<TraceReferenceDto> traces, Counters counters, AtomicInteger nextTraceIndex) {
+    while (true) {
+      int index = nextTraceIndex.getAndIncrement();
+      if (index >= traces.size()) {
+        return;
+      }
+      verifyTrace(traces.get(index), counters);
+    }
+  }
+
+  private void verifyTrace(TraceReferenceDto referenceTrace, Counters counters) {
     TraceMetrics metrics = new TraceMetrics();
     TraceFetchResult result =
         fetcher.fetchTraceEvents(referenceTrace.getTraceId(), metrics::update);
@@ -116,14 +118,13 @@ public class VerifyRunner {
       case NOT_FOUND:
         counters.processed.incrementAndGet();
         counters.missing.increment();
-        counters.addSample(VerifyResult.SAMPLE_MISSING, referenceTrace.getTraceId());
+        counters.addSample(Mismatch.MISSING, referenceTrace.getTraceId());
         break;
       case ERROR:
         counters.processed.incrementAndGet();
         counters.fetchErrors.increment();
         counters.addSample(
-            VerifyResult.SAMPLE_FETCH_ERRORS,
-            referenceTrace.getTraceId() + ": " + result.getErrorMessage());
+            Mismatch.FETCH_ERRORS, referenceTrace.getTraceId() + ": " + result.getErrorMessage());
         break;
       default:
         throw new IllegalStateException("Unknown fetch status: " + result.getStatus());
@@ -132,12 +133,12 @@ public class VerifyRunner {
   }
 
   private static void compare(
-      TraceReference referenceTrace, TraceMetrics metrics, Counters counters) {
+      TraceReferenceDto referenceTrace, TraceMetrics metrics, Counters counters) {
     String traceId = referenceTrace.getTraceId();
     if (metrics.getEventCount() != referenceTrace.getEventCount()) {
       counters.eventCountMismatches.increment();
       counters.addSample(
-          VerifyResult.SAMPLE_EVENTS_COUNT,
+          Mismatch.EVENTS_COUNT,
           traceId
               + ": expected "
               + referenceTrace.getEventCount()
@@ -147,7 +148,7 @@ public class VerifyRunner {
     if (metrics.getTotalMessagesLength() != referenceTrace.getTotalMessagesLength()) {
       counters.messagesLengthMismatches.increment();
       counters.addSample(
-          VerifyResult.SAMPLE_MESSAGES_LENGTH,
+          Mismatch.MESSAGES_LENGTH,
           traceId
               + ": expected "
               + referenceTrace.getTotalMessagesLength()
@@ -156,7 +157,7 @@ public class VerifyRunner {
     }
     if (!metrics.messagesHash().equals(referenceTrace.getMessagesHash())) {
       counters.messagesHashMismatches.increment();
-      counters.addSample(VerifyResult.SAMPLE_MESSAGES_HASH, traceId);
+      counters.addSample(Mismatch.MESSAGES_HASH, traceId);
     }
   }
 
@@ -197,8 +198,8 @@ public class VerifyRunner {
 
     if (!result.isSuccess()) {
       System.out.println("  verification FAILED:");
-      for (Map.Entry<String, List<String>> samples : result.getSamples().entrySet()) {
-        System.out.println("    - " + samples.getKey() + ":");
+      for (Map.Entry<Mismatch, List<String>> samples : result.getSamples().entrySet()) {
+        System.out.println("    - " + samples.getKey().getLabel() + ":");
         for (String sample : samples.getValue()) {
           System.out.println("        " + sample);
         }
@@ -209,7 +210,7 @@ public class VerifyRunner {
 
   private VerifyResult reportFailure(String message) {
     System.err.println("Verification failed: " + message);
-    return VerifyResult.failed(0, message);
+    return new VerifyResult.Builder().failureReason(message).build();
   }
 
   private static final class Counters {
@@ -220,9 +221,11 @@ public class VerifyRunner {
     final LongAdder messagesHashMismatches = new LongAdder();
     final LongAdder fetchErrors = new LongAdder();
     final AtomicLong processed = new AtomicLong();
-    final Map<String, List<String>> samples = new LinkedHashMap<>();
+    // The map keeps the order in which the categories first occur, the order the samples are shown
+    // in
+    final Map<Mismatch, List<String>> samples = new LinkedHashMap<>();
 
-    synchronized void addSample(String category, String traceId) {
+    synchronized void addSample(Mismatch category, String traceId) {
       List<String> categorySamples = samples.computeIfAbsent(category, key -> new ArrayList<>());
       if (categorySamples.size() < MAX_SAMPLES_PER_CATEGORY) {
         categorySamples.add(traceId);
@@ -230,19 +233,19 @@ public class VerifyRunner {
     }
 
     VerifyResult toResult(long totalTraces, long malformedLines) {
-      Map<String, List<String>> samplesCopy = new LinkedHashMap<>();
+      Map<Mismatch, List<String>> samplesCopy = new LinkedHashMap<>();
       samples.forEach((key, value) -> samplesCopy.put(key, List.copyOf(value)));
-      return new VerifyResult(
-          totalTraces,
-          checked.sum(),
-          missing.sum(),
-          eventCountMismatches.sum(),
-          messagesLengthMismatches.sum(),
-          messagesHashMismatches.sum(),
-          fetchErrors.sum(),
-          malformedLines,
-          samplesCopy,
-          null);
+      return new VerifyResult.Builder()
+          .totalTraces(totalTraces)
+          .tracesChecked(checked.sum())
+          .missingTraces(missing.sum())
+          .eventCountMismatches(eventCountMismatches.sum())
+          .messagesLengthMismatches(messagesLengthMismatches.sum())
+          .messagesHashMismatches(messagesHashMismatches.sum())
+          .fetchErrors(fetchErrors.sum())
+          .malformedReferenceLines(malformedLines)
+          .samples(samplesCopy)
+          .build();
     }
   }
 }

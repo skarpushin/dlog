@@ -239,7 +239,7 @@ non-zero from the saturated windows.
 Verification connects to the DLog Web UI (not the Netty inbound server): it performs the same
 form-based login as the browser (GET `/login` for the CSRF token, POST `/login` with the
 credentials) and then fetches every trace listed in the reference file through the JSON API
-`GET /api/trace/{traceId}/logs`, which streams the trace's events as newline-delimited JSON - one
+`GET /api/traces/{traceId}/logs`, which streams the trace's events as newline-delimited JSON - one
 JSON object per line, exactly like the storage format. Events are parsed line by line, so traces
 of any size are verified with flat memory use.
 

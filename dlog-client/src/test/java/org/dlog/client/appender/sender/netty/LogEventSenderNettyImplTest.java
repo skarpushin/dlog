@@ -7,14 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.netty.bootstrap.Bootstrap;
-import io.netty.channel.ChannelOutboundBuffer;
+import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
 import io.netty.channel.WriteBufferWaterMark;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.io.IOException;
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Timer;
@@ -62,7 +61,8 @@ class LogEventSenderNettyImplTest {
     LogEventSenderNettyImpl sender = newSender();
     EmbeddedChannel channel = new EmbeddedChannel();
     channel.config().setWriteBufferWaterMark(new WriteBufferWaterMark(0, 1));
-    incrementPendingOutboundBytes(channel);
+    // A write which is never flushed fills the outbound buffer beyond the watermark of one byte
+    channel.write(Unpooled.wrappedBuffer(new byte[2]));
     attachAuthenticatedChannel(sender, channel);
 
     try {
@@ -290,12 +290,5 @@ class LogEventSenderNettyImplTest {
     Field field = LogEventSenderNettyImpl.class.getDeclaredField(name);
     field.setAccessible(true);
     field.set(target, value);
-  }
-
-  private static void incrementPendingOutboundBytes(EmbeddedChannel channel) throws Exception {
-    Method method =
-        ChannelOutboundBuffer.class.getDeclaredMethod("incrementPendingOutboundBytes", long.class);
-    method.setAccessible(true);
-    method.invoke(channel.unsafe().outboundBuffer(), 2L);
   }
 }

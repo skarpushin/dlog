@@ -5,10 +5,10 @@ import org.dlog.shared.dto.LogEventData;
 /**
  * Dispatches decoded log events to the persistence layer.
  *
- * <p>Implementations decide how events reach {@code LogsPersistService} - a trivial implementation
- * hands each event to an executor, while the production one groups events by trace-id shard and
- * persists them in batches. The callback must be executed exactly once per event, whether or not
- * persistence succeeded, because the caller uses it to release its in-flight permit.
+ * <p>Implementations decide how events reach {@code LogsPersistService}; the production one groups
+ * events by trace and persists them in batches. The callback must be executed exactly once per
+ * event, whether or not persistence succeeded, because the caller uses it to release its in-flight
+ * permit.
  */
 public interface PersistDispatcher {
 

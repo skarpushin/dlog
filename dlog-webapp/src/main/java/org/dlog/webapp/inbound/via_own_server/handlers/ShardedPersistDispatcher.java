@@ -85,7 +85,7 @@ public class ShardedPersistDispatcher implements PersistDispatcher {
     }
   }
 
-  /** Package-visible test hook: whether every shard queue is fully drained. */
+  /** Reports whether every shard queue is fully drained; package-visible test hook. */
   boolean drainedAllQueues() {
     for (LinkedBlockingQueue<PendingEvent> queue : queues) {
       if (!queue.isEmpty()) {
@@ -137,5 +137,6 @@ public class ShardedPersistDispatcher implements PersistDispatcher {
     }
   }
 
+  /** One event taken from a shard queue, with the callback to run once it is persisted. */
   private record PendingEvent(LogEventData event, Runnable onComplete) {}
 }

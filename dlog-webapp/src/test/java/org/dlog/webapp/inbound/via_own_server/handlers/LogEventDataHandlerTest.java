@@ -12,10 +12,12 @@ import org.junit.jupiter.api.Test;
 
 class LogEventDataHandlerTest {
 
+  private static final PersistDispatcher COUNTING_DISPATCHER =
+      new CountingDispatcher(new AtomicInteger());
+
   @Test
   void pausesReadsAndKeepsConnectionWhenPersistenceBacklogIsFull() {
-    LogEventDataHandler handler =
-        new LogEventDataHandler(data -> {}, Runnable::run, new Semaphore(0), 1);
+    LogEventDataHandler handler = new LogEventDataHandler(COUNTING_DISPATCHER, new Semaphore(0), 1);
     EmbeddedChannel channel = new EmbeddedChannel(handler);
 
     channel.writeInbound(new LogEventData());
@@ -28,7 +30,7 @@ class LogEventDataHandlerTest {
   @Test
   void resumesReadsAfterPersistenceBacklogDrains() {
     Semaphore permits = new Semaphore(0);
-    LogEventDataHandler handler = new LogEventDataHandler(data -> {}, Runnable::run, permits, 1);
+    LogEventDataHandler handler = new LogEventDataHandler(COUNTING_DISPATCHER, permits, 1);
     EmbeddedChannel channel = new EmbeddedChannel(handler);
 
     channel.writeInbound(new LogEventData());
@@ -48,13 +50,32 @@ class LogEventDataHandlerTest {
   void releasesPermitAfterPersistenceCompletes() {
     AtomicInteger persisted = new AtomicInteger();
     LogEventDataHandler handler =
-        new LogEventDataHandler(
-            data -> persisted.incrementAndGet(), Runnable::run, new Semaphore(1));
+        new LogEventDataHandler(new CountingDispatcher(persisted), new Semaphore(1));
     EmbeddedChannel channel = new EmbeddedChannel(handler);
 
     channel.writeInbound(new LogEventData());
 
     assertEquals(1, persisted.get());
     channel.finishAndReleaseAll();
+  }
+
+  /** Hands every event straight to the persistence and counts what it was given. */
+  private static final class CountingDispatcher implements PersistDispatcher {
+    private final AtomicInteger persisted;
+
+    CountingDispatcher(AtomicInteger persisted) {
+      this.persisted = persisted;
+    }
+
+    @Override
+    public void dispatch(LogEventData event, Runnable onComplete) {
+      persisted.incrementAndGet();
+      onComplete.run();
+    }
+
+    @Override
+    public void shutdown() {
+      // nothing to stop
+    }
   }
 }

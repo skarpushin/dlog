@@ -1,44 +1,48 @@
 package org.dlog.webapp.controllers;
 
+import static org.dlog.webapp.MvcActions.asUser;
+import static org.dlog.webapp.MvcActions.parameter;
+import static org.dlog.webapp.MvcActions.withCsrf;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
-import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
+import java.util.Locale;
+import org.dlog.webapp.MvcActions;
+import org.dlog.webapp.config.CommonBeansConfig;
 import org.dlog.webapp.config.SecurityConfig;
 import org.dlog.webapp.logs_persister.OwnCodePackages;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.MessageSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.mock.web.MockServletContext;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.handler.HandlerMappingIntrospector;
+import org.summerb.validation.ValidationException;
+import org.summerb.validation.errors.MustMatchPattern;
 import org.thymeleaf.spring6.SpringTemplateEngine;
 import org.thymeleaf.spring6.view.ThymeleafViewResolver;
 import org.thymeleaf.templatemode.TemplateMode;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 
 /**
- * The own code packages page behind the real {@link SecurityConfig} filter chain: the form is CSRF
- * protected and both WebUI roles may use it, like on every other page. The settings component is
- * mocked; how the set is stored and cached is covered by {@code OwnCodePackagesTest}.
+ * Verifies the own code packages page behind the real {@link SecurityConfig} filter chain, where
+ * the form is CSRF protected and both WebUI roles may use it, as on every other page. The messages
+ * come from the application's {@link CommonBeansConfig}; the settings component is mocked, and how
+ * the set is stored, validated and cached is covered by {@code OwnCodePackagesTest}, {@code
+ * OwnCodePackageRowValidationTest} and {@code OwnCodePackagesIntegrationTest}.
  */
 class OwnCodePackagesControllerTest {
 
@@ -47,16 +51,16 @@ class OwnCodePackagesControllerTest {
   private static final AnnotationConfigWebApplicationContext applicationContext =
       new AnnotationConfigWebApplicationContext();
 
-  private static MockMvc mockMvc;
+  private static MvcActions mvc;
 
   @BeforeAll
   static void setUpContext() {
     applicationContext.setServletContext(new MockServletContext());
-    applicationContext.register(SecurityConfig.class, ControllerTestConfig.class);
+    applicationContext.register(
+        SecurityConfig.class, ControllerTestConfig.class, CommonBeansConfig.class);
     applicationContext.refresh();
 
-    mockMvc =
-        MockMvcBuilders.webAppContextSetup(applicationContext).apply(springSecurity()).build();
+    mvc = MvcActions.behindSecurity(applicationContext);
   }
 
   @BeforeEach
@@ -71,16 +75,11 @@ class OwnCodePackagesControllerTest {
 
   @Test
   void pageShowsTheConfiguredPackagesInACsrfProtectedForm() throws Exception {
-    when(ownCodePackages.get()).thenReturn(List.of("com.acme.", "org.example."));
+    when(ownCodePackages.getBasePackages()).thenReturn(List.of("com.acme.", "org.example."));
 
-    String html =
-        mockMvc
-            .perform(get("/own-code-packages").with(user("probe-user").roles("DLOG")))
-            .andExpect(status().isOk())
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
+    String html = mvc.get("/own-code-packages", asUser("probe-user", "DLOG")).body();
 
+    assertEquals(200, mvc.status());
     assertTrue(
         html.contains(
             "<textarea name=\"packages\" rows=\"10\" spellcheck=\"false\">com.acme.\norg.example.</textarea>"),
@@ -92,91 +91,85 @@ class OwnCodePackagesControllerTest {
 
   @Test
   void savedIsShownAfterTheRedirectFollowingASave() throws Exception {
-    when(ownCodePackages.get()).thenReturn(List.of("com.acme."));
+    when(ownCodePackages.getBasePackages()).thenReturn(List.of("com.acme."));
 
     String html =
-        mockMvc
-            .perform(
-                get("/own-code-packages")
-                    .param("saved", "true")
-                    .with(user("probe-user").roles("ADMIN")))
-            .andExpect(status().isOk())
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
+        mvc.get("/own-code-packages", parameter("saved", "true"), asUser("probe-user", "ADMIN"))
+            .body();
 
+    assertEquals(200, mvc.status());
     assertTrue(html.contains("Saved."), html);
     assertTrue(html.contains(">com.acme.</textarea>"), html);
   }
 
   @Test
   void savingReplacesTheWholeSetAndRedirects() throws Exception {
-    mockMvc
-        .perform(
-            post("/own-code-packages")
-                .with(user("probe-user").roles("DLOG"))
-                .with(csrf())
-                .param("packages", "com.acme\n\norg.example.\ncom.acme."))
-        .andExpect(status().is3xxRedirection())
-        .andExpect(redirectedUrl("/own-code-packages?saved=true"));
+    mvc.post(
+        "/own-code-packages",
+        asUser("probe-user", "DLOG"),
+        withCsrf(),
+        parameter("packages", "com.acme\n\norg.example.\ncom.acme."));
 
+    assertEquals(302, mvc.status());
+    assertEquals("/own-code-packages?saved=true", mvc.redirectedUrl());
     verify(ownCodePackages).replace(List.of("com.acme.", "org.example."));
   }
 
   @Test
   void savingEmptyTextClearsTheSet() throws Exception {
-    mockMvc
-        .perform(post("/own-code-packages").with(user("probe-user").roles("ADMIN")).with(csrf()))
-        .andExpect(status().is3xxRedirection());
+    mvc.post("/own-code-packages", asUser("probe-user", "ADMIN"), withCsrf());
 
+    assertEquals(302, mvc.status());
     verify(ownCodePackages).replace(List.of());
   }
 
   @Test
-  void invalidPackageIsReportedAndNothingIsSaved() throws Exception {
-    String html =
-        mockMvc
-            .perform(
-                post("/own-code-packages")
-                    .with(user("probe-user").roles("ADMIN"))
-                    .with(csrf())
-                    .param("packages", "com.acme\ncom..x"))
-            .andExpect(status().isOk())
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
+  void rejectedPackagesAreReportedTogetherWithTheEnteredText() throws Exception {
+    doThrow(
+            new ValidationException(
+                new MustMatchPattern("basePackage", MustMatchPattern.MESSAGE_CODE)))
+        .when(ownCodePackages)
+        .replace(List.of("com.acme.", "com..x."));
 
-    // Thymeleaf escapes the quotes of the message in text content
-    assertTrue(html.contains("Not a valid package: &#39;com..x&#39;"), html);
+    String html =
+        mvc.post(
+                "/own-code-packages",
+                asUser("probe-user", "ADMIN"),
+                withCsrf(),
+                parameter("packages", "com.acme\ncom..x"))
+            .body();
+
+    // The reason is the localized message of the validation error
+    String reason =
+        applicationContext.getMessage(MustMatchPattern.MESSAGE_CODE, null, Locale.getDefault());
+    assertEquals(200, mvc.status());
+    assertTrue(html.contains("<p class=\"status-error\">" + reason + "</p>"), html);
     assertTrue(html.contains(">com.acme\ncom..x</textarea>"), html);
-    verify(ownCodePackages, never()).replace(any());
   }
 
   @Test
   void postWithoutCsrfTokenIsForbidden() throws Exception {
-    mockMvc
-        .perform(
-            post("/own-code-packages")
-                .with(user("probe-user").roles("ADMIN"))
-                .param("packages", "com.acme."))
-        .andExpect(status().isForbidden());
+    mvc.post(
+        "/own-code-packages", asUser("probe-user", "ADMIN"), parameter("packages", "com.acme."));
 
+    assertEquals(403, mvc.status());
     verify(ownCodePackages, never()).replace(any());
   }
 
   @Test
   void pageIsForbiddenForOtherRolesAndForAnonymousRequests() throws Exception {
-    mockMvc
-        .perform(get("/own-code-packages").with(user("probe-user").roles("USER")))
-        .andExpect(status().isForbidden());
-    mockMvc.perform(get("/own-code-packages")).andExpect(status().isForbidden());
-    mockMvc
-        .perform(
-            post("/own-code-packages")
-                .with(user("probe-user").roles("USER"))
-                .with(csrf())
-                .param("packages", "com.acme."))
-        .andExpect(status().isForbidden());
+    mvc.get("/own-code-packages", asUser("probe-user", "USER"));
+    assertEquals(403, mvc.status());
+
+    mvc.get("/own-code-packages");
+    assertEquals(403, mvc.status());
+
+    mvc.post(
+        "/own-code-packages",
+        asUser("probe-user", "USER"),
+        withCsrf(),
+        parameter("packages", "com.acme."));
+    assertEquals(403, mvc.status());
 
     verify(ownCodePackages, never()).replace(any());
   }
@@ -185,8 +178,8 @@ class OwnCodePackagesControllerTest {
   static class ControllerTestConfig {
 
     @Bean
-    OwnCodePackagesController ownCodePackagesController() {
-      return new OwnCodePackagesController(ownCodePackages);
+    OwnCodePackagesController ownCodePackagesController(MessageSource messageSource) {
+      return new OwnCodePackagesController(ownCodePackages, messageSource);
     }
 
     @Bean
@@ -213,7 +206,10 @@ class OwnCodePackagesControllerTest {
       return ret;
     }
 
-    /** Spring Security needs this bean to build {@code requestMatchers} based rules. */
+    /**
+     * Registers the same bean as {@link SecurityConfigTest}, which explains why Spring Security
+     * needs it.
+     */
     @Bean
     static HandlerMappingIntrospector mvcHandlerMappingIntrospector() {
       return new HandlerMappingIntrospector();

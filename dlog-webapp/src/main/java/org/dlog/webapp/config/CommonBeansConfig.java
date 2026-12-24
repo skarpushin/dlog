@@ -2,14 +2,10 @@ package org.dlog.webapp.config;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import java.util.List;
-import java.util.Map;
-import java.util.stream.Collectors;
 import org.springframework.context.MessageSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.support.ReloadableResourceBundleMessageSource;
-import org.springframework.core.env.Environment;
 import org.springframework.web.servlet.LocaleContextResolver;
 import org.springframework.web.servlet.i18n.FixedLocaleResolver;
 import org.summerb.utils.spring.MessageSourceExposableImpl;
@@ -57,18 +53,5 @@ public class CommonBeansConfig {
         "classpath:org/springframework/security/messages");
     messageSource.setDefaultEncoding("UTF-8");
     return messageSource;
-  }
-
-  @Bean
-  Map<String, String> externalEndpointsLocations(Environment env) {
-    return buildExternalEndpointsLocationsMap(env);
-  }
-
-  public static final List<String> EXTERNAL_ENDPOINTS_LOCATIONS_PROPERTY_NAMES =
-      List.of("spring.datasource.url");
-
-  public static Map<String, String> buildExternalEndpointsLocationsMap(Environment env) {
-    return EXTERNAL_ENDPOINTS_LOCATIONS_PROPERTY_NAMES.stream()
-        .collect(Collectors.toMap(k -> k, v -> env.getProperty(v, "missing")));
   }
 }

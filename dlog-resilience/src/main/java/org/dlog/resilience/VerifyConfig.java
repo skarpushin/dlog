@@ -1,14 +1,45 @@
 package org.dlog.resilience;
 
 /**
- * Command-line parameters for a verification run, with sensible defaults.
+ * Holds the command-line parameters for a verification run and provides sensible defaults.
  *
- * <p>Arguments are accepted as {@code --key value} or {@code --key=value}. See {@link
- * GeneratorConfig#usage()} for the full list of supported keys. Verification connects to the DLog
- * Web UI (not the Netty inbound server): it logs into the Web UI with {@code --user}/{@code
- * --password} and fetches every trace listed in the reference file through the Web UI's JSON API.
+ * <p>Arguments are accepted as {@code --key value} or {@code --key=value}. The full list of
+ * supported keys appears in {@link GeneratorConfig#usage()}. Verification connects to the DLog Web
+ * UI, not the Netty inbound server; see {@link VerifyRunner}.
  */
 public class VerifyConfig {
+
+  /**
+   * Command-line parameter of a verification run; the key is how the parameter is written after the
+   * dashes.
+   */
+  private enum Parameter {
+    URL("url"),
+    USER("user"),
+    PASSWORD("password"),
+    INPUT("input"),
+    THREADS("threads"),
+    CONNECT_TIMEOUT_SECONDS("connect-timeout-seconds");
+
+    private final String key;
+
+    Parameter(String key) {
+      this.key = key;
+    }
+
+    /**
+     * @return the parameter written that way after the dashes, or {@code null} when there is none
+     */
+    static Parameter fromKey(String key) {
+      for (Parameter parameter : values()) {
+        if (parameter.key.equals(key)) {
+          return parameter;
+        }
+      }
+      return null;
+    }
+  }
+
   private String url = "http://localhost:8080";
   private String user = "admin";
   private String password = "pwd1";
@@ -16,7 +47,7 @@ public class VerifyConfig {
   private int threads = 4;
   private int connectTimeoutSeconds = 30;
 
-  /** Parses CLI arguments of the form {@code --key value} or {@code --key=value}. */
+  /** Parses CLI arguments the same way as {@link GeneratorConfig#parse}. */
   public static VerifyConfig parse(String[] args) {
     VerifyConfig config = new VerifyConfig();
     int i = 0;
@@ -38,60 +69,68 @@ public class VerifyConfig {
         }
         value = args[++i];
       }
-      config.apply(key, value);
+      Parameter parameter = Parameter.fromKey(key);
+      if (parameter == null) {
+        throw new IllegalArgumentException("Unknown parameter: --" + key);
+      }
+      config.apply(parameter, value);
       i++;
     }
     return config;
   }
 
-  private void apply(String key, String value) {
-    switch (key) {
-      case "url":
+  private void apply(Parameter parameter, String value) {
+    switch (parameter) {
+      case URL:
         url = value;
         break;
-      case "user":
+      case USER:
         user = value;
         break;
-      case "password":
+      case PASSWORD:
         password = value;
         break;
-      case "input":
+      case INPUT:
         input = value;
         break;
-      case "threads":
-        threads = parseInt(key, value);
+      case THREADS:
+        threads = parseInt(parameter, value);
         break;
-      case "connect-timeout-seconds":
-        connectTimeoutSeconds = parseInt(key, value);
+      case CONNECT_TIMEOUT_SECONDS:
+        connectTimeoutSeconds = parseInt(parameter, value);
         break;
       default:
-        throw new IllegalArgumentException("Unknown parameter: --" + key);
+        throw new IllegalStateException("Unexpected parameter: " + parameter);
     }
   }
 
-  private static int parseInt(String key, String value) {
+  private static int parseInt(Parameter parameter, String value) {
     try {
       return Integer.parseInt(value);
     } catch (NumberFormatException e) {
-      throw new IllegalArgumentException("Invalid integer for --" + key + ": " + value);
+      throw new IllegalArgumentException(
+          "Invalid integer for --" + parameter.key + ": " + value, e);
     }
   }
 
-  /** Verifies that the current combination of values is usable for a run. */
+  /**
+   * Verifies that the current combination of values is usable for a run, checking the same limits
+   * as {@link GeneratorConfig#validate}.
+   */
   public void validate() {
     requireNonBlank("url", url);
     requireNonBlank("user", user);
     requireNonBlank("password", password);
     requireNonBlank("input", input);
-    check("--threads must be >= 1", threads >= 1);
-    check("--connect-timeout-seconds must be >= 1", connectTimeoutSeconds >= 1);
+    requireTrue("--threads must be >= 1", threads >= 1);
+    requireTrue("--connect-timeout-seconds must be >= 1", connectTimeoutSeconds >= 1);
   }
 
   private static void requireNonBlank(String key, String value) {
-    check("--" + key + " must not be blank", value != null && !value.isBlank());
+    requireTrue("--" + key + " must not be blank", value != null && !value.isBlank());
   }
 
-  private static void check(String message, boolean condition) {
+  private static void requireTrue(String message, boolean condition) {
     if (!condition) {
       throw new IllegalArgumentException(message);
     }

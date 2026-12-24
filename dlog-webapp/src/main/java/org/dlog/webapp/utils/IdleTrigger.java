@@ -9,9 +9,9 @@ import org.slf4j.LoggerFactory;
  * Runs a task after no new {@link #postpone()} call arrives during the configured quiet period. A
  * daemon thread checks for due tasks and runs them while holding the supplied lock.
  *
- * <p>Use this to trigger deferred work during idle periods, for example by passing {@link
- * KeyedDebouncingCaller#processExpired()} as the task. Use the same lock as code that accesses that
- * work; failed runs are retried on a later polling cycle.
+ * <p>It serves to trigger deferred work during idle periods, for example by passing {@link
+ * KeyedDebouncingCaller#flushExpired()} as the task. The supplied lock must be the same one the
+ * code accessing that work uses; failed runs are retried on a later polling cycle.
  */
 public class IdleTrigger {
   private static final Logger log = LoggerFactory.getLogger(IdleTrigger.class);
@@ -61,37 +61,46 @@ public class IdleTrigger {
         @Override
         public void run() {
           while (true) {
-            if (isItTimeToRunRunnable()) {
-              synchronized (syncRoot) {
-                if (isItTimeToRunRunnable()) {
-                  try {
-                    runnable.run();
-                    // Mark as processed only after a successful run: a failed run leaves
-                    // processedAt stale so the failure is retried on the next polling wake,
-                    // instead of stranding the deferred work.
-                    processedAt = expiresAt;
-                  } catch (Exception e) {
-                    log.warn("Deferred run failed, will retry on next polling wake", e);
-                  }
-                }
-              }
-            }
+            runIfDue();
 
             try {
               //noinspection BusyWait
               Thread.sleep(pollingPeriodMs);
-            } catch (InterruptedException e) {
+            } catch (InterruptedException ignored) {
+              // Nobody interrupts the checker thread, but a daemon thread must not keep the
+              // application from exiting
               return;
             }
           }
         }
-
-        private boolean isItTimeToRunRunnable() {
-          // Strictly greater: paired KeyedDebouncingCaller.isExpired() also requires now >
-          // expiresAt, so a
-          // wake landing exactly on expiresAt must not consume the trigger (processedAt =
-          // expiresAt) without running the runnable - otherwise it would never run.
-          return expiresAt != processedAt && System.currentTimeMillis() > expiresAt;
-        }
       };
+
+  /** Runs the task under the lock when its quiet period has elapsed. */
+  private void runIfDue() {
+    if (!isItTimeToRunRunnable()) {
+      return;
+    }
+    synchronized (syncRoot) {
+      if (!isItTimeToRunRunnable()) {
+        return;
+      }
+      try {
+        runnable.run();
+        // Mark as processed only after a successful run: a failed run leaves
+        // processedAt stale so the failure is retried on the next polling wake,
+        // instead of stranding the deferred work.
+        processedAt = expiresAt;
+      } catch (Exception e) {
+        log.warn("Deferred run failed, will retry on next polling wake", e);
+      }
+    }
+  }
+
+  private boolean isItTimeToRunRunnable() {
+    // Strictly greater: paired KeyedDebouncingCaller.isExpired() also requires now >
+    // expiresAt, so a
+    // wake landing exactly on expiresAt must not consume the trigger (processedAt =
+    // expiresAt) without running the runnable - otherwise it would never run.
+    return expiresAt != processedAt && System.currentTimeMillis() > expiresAt;
+  }
 }

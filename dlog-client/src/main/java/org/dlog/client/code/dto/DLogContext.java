@@ -8,7 +8,7 @@ public class DLogContext {
   /** Span ID that initiated this call */
   private String parentSpanId;
 
-  /** Our Span ID */
+  /** Span ID of this context */
   private String spanId;
 
   public String getTraceId() {

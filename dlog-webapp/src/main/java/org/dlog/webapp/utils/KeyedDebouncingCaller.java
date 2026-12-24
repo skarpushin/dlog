@@ -11,14 +11,14 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Defers handling until a key has been quiet for the configured period, keeping only its latest
- * value. A value is also processed after it has been pending for {@link #DEFAULT_MAX_WAIT}, even if
- * the key keeps receiving updates. Call {@link #postpone(Object, Object)} to queue or replace a
- * value, then process ready values with {@link #processIfDue()} or schedule {@link
- * #processExpired()} with {@link IdleTrigger}.
+ * value. A value is also flushed after it has been pending for {@link #DEFAULT_MAX_WAIT}, even if
+ * the key keeps receiving updates. Callers queue or replace a value with {@link #postpone(Object,
+ * Object)}, then flush ready values with {@link #flushIfDue()} or schedule {@link #flushExpired()}
+ * with {@link IdleTrigger}.
  *
- * <p>Handler failures are retried with backoff up to {@link #MAX_ATTEMPTS}; the oldest pending
- * value is evicted if the queue reaches {@link #DEFAULT_MAX_PENDING_ITEMS}. This class is not
- * thread-safe; synchronize all access.
+ * <p>A value whose handler throws is handled again after a backoff delay, up to {@link
+ * #MAX_ATTEMPTS} times in total. The oldest pending value is evicted if the queue reaches {@link
+ * #DEFAULT_MAX_PENDING_ITEMS}. This class is not thread-safe; synchronize all access.
  *
  * @param <TKey> identifies a unit of pending work
  * @param <TSubject> latest value passed to the handler
@@ -26,37 +26,45 @@ import org.slf4j.LoggerFactory;
 public class KeyedDebouncingCaller<TKey, TSubject> {
   private static final Logger log = LoggerFactory.getLogger(KeyedDebouncingCaller.class);
 
-  /** How many times a failed action is retried before the item is dropped */
+  /**
+   * Holds how many times a value is offered to its handler in total before it is dropped. The
+   * retries keep the values queued behind a temporary storage failure; the limit keeps a value
+   * which fails for good from staying in the queue forever.
+   */
   public static final int MAX_ATTEMPTS = 5;
 
-  /** Upper bound for the exponential retry backoff delay */
+  /** Holds the upper bound for the exponential retry backoff delay. */
   public static final Duration MAX_RETRY_BACKOFF = Duration.ofMinutes(1);
 
-  /** Maximum time an item can wait before its first handling attempt, regardless of new updates. */
+  /**
+   * Holds the maximum time an item can wait before its first handling attempt, regardless of new
+   * updates.
+   */
   public static final Duration DEFAULT_MAX_WAIT = Duration.ofMinutes(1);
 
   /**
-   * Upper bound for the number of pending items. It is a safety valve for sustained handler
-   * failures at high ingest rates: normal operation flushes items after {@code quietPeriod}, so the
-   * cap is never approached. Worst-case memory is roughly cap × per-item size (~1KB for a SpanRow
-   * subject), e.g.: 25k items ≈ 25-40MB per instance
+   * Holds the upper bound for the number of pending items. It is a safety valve for sustained
+   * handler failures at high ingest rates; normal operation flushes items after {@code
+   * quietPeriod}, so the cap is never approached. Worst-case memory is roughly cap × per-item size
+   * (~1KB for a SpanRow subject), e.g. 25k items ≈ 25-40MB per instance.
    */
   public static final int DEFAULT_MAX_PENDING_ITEMS = 25_000;
 
-  /** How often to log the fact that pending items overflow the cap (to avoid log flooding) */
+  /** Holds how often the overflow of pending items is logged (to avoid log flooding). */
   private static final Duration EVICTION_WARN_INTERVAL = Duration.ofSeconds(30);
 
   private final Map<TKey, DelayedItem<TSubject>> items = new LinkedHashMap<>();
 
   /**
-   * How long a key must go without a new {@link #postpone} before it is ready. Each update restarts
-   * this period, so a busy key keeps being deferred until {@link #maxWaitMillis} caps it.
+   * Holds how long a key must go without a new {@link #postpone} before it is ready. Each update
+   * restarts this period, so a busy key keeps being deferred until {@link #maxWaitMillis} caps it.
    */
   private final long quietPeriodMillis;
 
   /**
-   * Longest time a key can stay pending, counted from its first {@link #postpone}, before it is
-   * ready regardless of further updates. Retry backoff after a failure is not shortened by it.
+   * Holds the longest time a key can stay pending, counted from its first {@link #postpone}, before
+   * it is ready regardless of further updates. The retry backoff after a failure is not shortened
+   * by it.
    */
   private final long maxWaitMillis;
 
@@ -72,7 +80,7 @@ public class KeyedDebouncingCaller<TKey, TSubject> {
    *
    * @param actionHandler handles a key and its latest value when ready
    * @param quietPeriod time without updates after which a key's latest value is ready
-   * @param processingInterval minimum time between checks made by {@link #processIfDue()}
+   * @param processingInterval minimum time between checks made by {@link #flushIfDue()}
    */
   public KeyedDebouncingCaller(
       BiConsumer<TKey, TSubject> actionHandler, Duration quietPeriod, Duration processingInterval) {
@@ -84,7 +92,10 @@ public class KeyedDebouncingCaller<TKey, TSubject> {
         DEFAULT_MAX_WAIT);
   }
 
-  /** Same as above, with an explicit pending-item limit for testing. */
+  /**
+   * Creates the same coalescer as the primary constructor, with an explicit pending-item limit for
+   * testing.
+   */
   KeyedDebouncingCaller(
       BiConsumer<TKey, TSubject> actionHandler,
       Duration quietPeriod,
@@ -93,7 +104,10 @@ public class KeyedDebouncingCaller<TKey, TSubject> {
     this(actionHandler, quietPeriod, processingInterval, maxPendingItems, DEFAULT_MAX_WAIT);
   }
 
-  /** Same as above, with explicit pending-item and maximum-wait limits for testing. */
+  /**
+   * Creates the same coalescer as the primary constructor, with explicit pending-item and
+   * maximum-wait limits for testing.
+   */
   KeyedDebouncingCaller(
       BiConsumer<TKey, TSubject> actionHandler,
       Duration quietPeriod,
@@ -133,60 +147,78 @@ public class KeyedDebouncingCaller<TKey, TSubject> {
   }
 
   /**
-   * Processes ready values if at least {@code processingInterval} has elapsed since the last check.
+   * Flushes the ready values, but only if at least {@code processingInterval} has elapsed since the
+   * last flush.
    */
-  public void processIfDue() {
+  public void flushIfDue() {
     long now = System.currentTimeMillis();
     if (lastProcessedAt + processingIntervalMillis < now) {
       lastProcessedAt = now;
-      processExpired();
+      flushExpired();
     }
   }
 
-  /** Immediately processes values whose quiet period, maximum wait, or retry delay has elapsed. */
-  public void processExpired() {
+  /**
+   * Flushes the values whose quiet period, maximum wait, or retry delay has elapsed.
+   *
+   * <p>A value whose handler throws stays pending and does not prevent the other ready values from
+   * being handled. It is offered to its handler again after a backoff delay, and it is dropped once
+   * it has failed {@link #MAX_ATTEMPTS} times, so that pending updates are neither stranded behind
+   * one failing value nor kept in the queue without end.
+   */
+  public void flushExpired() {
     long now = System.currentTimeMillis();
 
     for (Iterator<Map.Entry<TKey, DelayedItem<TSubject>>> iter = items.entrySet().iterator();
         iter.hasNext(); ) {
       Map.Entry<TKey, DelayedItem<TSubject>> entry = iter.next();
       DelayedItem<TSubject> value = entry.getValue();
-
-      if (value.isExpired(now)) {
-        try {
-          actionHandler.accept(entry.getKey(), value.subject);
-          iter.remove();
-        } catch (Exception e) {
-          // A single failed flush must not abort the pass: the failed item stays queued so it
-          // is retried after a backoff delay, and the remaining items still get processed.
-          value.attempts++;
-          if (value.attempts >= MAX_ATTEMPTS) {
-            iter.remove();
-            log.error(
-                "Deferred action for key \"{}\" failed {} times, giving up on it",
-                entry.getKey(),
-                value.attempts,
-                e);
-          } else {
-            long backoffMillis =
-                Math.min(
-                    processingIntervalMillis * (1L << (value.attempts - 1)),
-                    MAX_RETRY_BACKOFF.toMillis());
-            value.expiresAt = now + backoffMillis;
-            log.warn(
-                "Deferred action for key \"{}\" failed (attempt {}/{}), will retry in {} ms",
-                entry.getKey(),
-                value.attempts,
-                MAX_ATTEMPTS,
-                backoffMillis,
-                e);
-          }
-        }
+      if (!value.isExpired(now)) {
+        continue;
+      }
+      try {
+        actionHandler.accept(entry.getKey(), value.subject);
+        iter.remove();
+      } catch (Exception e) {
+        rescheduleAfterFailure(entry.getKey(), value, now, e, iter);
       }
     }
   }
 
-  /** Makes room for a new pending item by dropping the least recently postponed one */
+  /**
+   * Keeps the failed value queued for a retry after a backoff delay, or drops it when it has used
+   * all its {@link #MAX_ATTEMPTS} attempts.
+   */
+  private void rescheduleAfterFailure(
+      TKey key,
+      DelayedItem<TSubject> value,
+      long now,
+      Exception e,
+      Iterator<Map.Entry<TKey, DelayedItem<TSubject>>> iter) {
+    value.attempts++;
+    if (value.attempts >= MAX_ATTEMPTS) {
+      iter.remove();
+      log.error(
+          "Deferred action for key \"{}\" failed {} times, giving up on it",
+          key,
+          value.attempts,
+          e);
+      return;
+    }
+    long backoffMillis =
+        Math.min(
+            processingIntervalMillis * (1L << (value.attempts - 1)), MAX_RETRY_BACKOFF.toMillis());
+    value.expiresAt = now + backoffMillis;
+    log.warn(
+        "Deferred action for key \"{}\" failed (attempt {}/{}), will retry in {} ms",
+        key,
+        value.attempts,
+        MAX_ATTEMPTS,
+        backoffMillis,
+        e);
+  }
+
+  /** Makes room for a new pending item by dropping the least recently postponed one. */
   private void evictOldestPendingItem() {
     Iterator<Map.Entry<TKey, DelayedItem<TSubject>>> iter = items.entrySet().iterator();
     if (!iter.hasNext()) {

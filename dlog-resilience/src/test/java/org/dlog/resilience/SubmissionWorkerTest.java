@@ -26,7 +26,7 @@ class SubmissionWorkerTest {
     return config;
   }
 
-  /** Stub that returns a distinct reference per trace without touching the logging pipeline. */
+  /** Returns a distinct reference per trace without touching the logging pipeline. */
   private static class StubGenerator extends TraceGenerator {
     private int traces;
 
@@ -35,12 +35,12 @@ class SubmissionWorkerTest {
     }
 
     @Override
-    public TraceReference generateTrace() {
-      return new TraceReference("trace-" + traces++, 1, 1, 10, "aa");
+    public TraceReferenceDto generateTrace() {
+      return referenceOf("trace-" + traces++);
     }
   }
 
-  /** Stub that requests a graceful stop while its first trace is still in flight. */
+  /** Requests a graceful stop while its first trace is still in flight. */
   private static class StopRequestingGenerator extends TraceGenerator {
     private final GenerationControl control;
 
@@ -50,29 +50,40 @@ class SubmissionWorkerTest {
     }
 
     @Override
-    public TraceReference generateTrace() {
+    public TraceReferenceDto generateTrace() {
       control.requestStop();
-      return new TraceReference("trace-0", 1, 1, 10, "aa");
+      return referenceOf("trace-0");
     }
   }
 
-  /** Stub whose generation always fails. */
+  /** A reference with fixed counters for a trace of the given id. */
+  private static TraceReferenceDto referenceOf(String traceId) {
+    return new TraceReferenceDto.Builder()
+        .traceId(traceId)
+        .eventCount(1)
+        .lineCount(1)
+        .totalMessagesLength(10)
+        .messagesHash("aa")
+        .build();
+  }
+
+  /** Its generation always fails. */
   private static class FailingGenerator extends TraceGenerator {
     FailingGenerator() {
       super(tinyConfig(), new Random(1L));
     }
 
     @Override
-    public TraceReference generateTrace() {
+    public TraceReferenceDto generateTrace() {
       throw new IllegalStateException("pipeline broken");
     }
   }
 
-  private static List<TraceReference> readTraceRecords(Path file) throws IOException {
+  private static List<TraceReferenceDto> readTraceRecords(Path file) throws IOException {
     Gson gson = new Gson();
-    List<TraceReference> references = new ArrayList<>();
+    List<TraceReferenceDto> references = new ArrayList<>();
     for (String line : Files.readAllLines(file)) {
-      references.add(gson.fromJson(line, TraceReference.class));
+      references.add(gson.fromJson(line, TraceReferenceDto.class));
     }
     return references;
   }
@@ -86,12 +97,12 @@ class SubmissionWorkerTest {
       new SubmissionWorker(generator, writer, control, "worker-0").run();
     }
 
-    List<TraceReference> references = readTraceRecords(file);
+    List<TraceReferenceDto> references = readTraceRecords(file);
     assertEquals(3, references.size());
     assertEquals(3L, control.getCompletedTraces());
     assertFalse(control.isFailed());
-    assertEquals(3, references.stream().map(TraceReference::getTraceId).distinct().count());
-    for (TraceReference reference : references) {
+    assertEquals(3, references.stream().map(TraceReferenceDto::getTraceId).distinct().count());
+    for (TraceReferenceDto reference : references) {
       assertEquals("trace", reference.getRecordType());
       assertTrue(reference.getEventCount() >= 1);
       assertEquals(64, reference.getMessagesHash().length());
@@ -106,7 +117,7 @@ class SubmissionWorkerTest {
       new SubmissionWorker(new StopRequestingGenerator(control), writer, control, "worker-0").run();
     }
 
-    List<TraceReference> references = readTraceRecords(file);
+    List<TraceReferenceDto> references = readTraceRecords(file);
     assertEquals(1, references.size(), "the trace in flight when stop was requested finishes");
     assertEquals(1L, control.getCompletedTraces());
     assertTrue(control.isStopRequested());

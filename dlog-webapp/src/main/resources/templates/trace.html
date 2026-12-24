@@ -635,7 +635,7 @@
         function loadEvents() {
             // the events endpoint serves the stored events with the filtered stack trace of each
             // exception attached by the server; the page only renders them
-            const eventsUrl = '/api/trace/' + encodeURIComponent(traceId) + '/events';
+            const eventsUrl = '/api/traces/' + encodeURIComponent(traceId) + '/events';
             return fetch(eventsUrl).then(function (response) {
                 if (response.status === 404) {
                     throw new NoEventsError();
@@ -706,7 +706,7 @@
         }
 
         function loadExceptions() {
-            const url = '/rest/traces/' + encodeURIComponent(traceId)
+            const url = '/api/traces/' + encodeURIComponent(traceId)
                 + '/exceptions?tz=' + encodeURIComponent(tz);
             return fetchJson(url).then(function (items) {
                 (Array.isArray(items) ? items : []).forEach(function (item) {
@@ -1182,7 +1182,7 @@
 
             wireFieldToggles();
 
-            const spansPromise = fetchJson('/rest/traces/' + encodeURIComponent(traceId) + '/spans')
+            const spansPromise = fetchJson('/api/traces/' + encodeURIComponent(traceId) + '/spans')
                 .then(function (rows) {
                     spans = Array.isArray(rows) ? rows : [];
                 });

@@ -9,24 +9,15 @@ package org.dlog.client.appender.api;
  */
 public interface LogEventBufferMetrics {
 
-  /**
-   * @return number of events not yet dispatched or discarded by the appender's local buffer
-   */
+  /** Returns the number of events held in the local buffer for future dispatch. */
   long getLogEventsCountPendingDispatch();
 
-  /**
-   * @return number of events accepted by the configured sender; asynchronous acceptance, not
-   *     persistence
-   */
+  /** Returns the number of events accepted by the sender for asynchronous delivery. */
   long getDispatchedEvents();
 
-  /**
-   * @return number of events discarded after the local memory threshold was exceeded
-   */
+  /** Returns the number of events discarded because the local memory threshold was exceeded. */
   long getDiscardedEvents();
 
-  /**
-   * @return the currently injected sender, or {@code null} when not yet injected
-   */
+  /** Returns the currently injected sender, or {@code null} when it is not yet injected. */
   LogEventSender logEventSender();
 }

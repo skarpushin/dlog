@@ -36,6 +36,7 @@ import org.dlog.client.appender.api.LogEventSenderMetrics;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.io.LogEventDataIo;
 import org.dlog.shared.netty.DLogNettyControl;
+import org.dlog.shared.netty.DLogNettyControl.Action;
 import org.dlog.shared.netty.LogEventDataDecoderHandler;
 import org.dlog.shared.netty.OutboundExceptionHandler;
 import org.springframework.util.StringUtils;
@@ -49,9 +50,9 @@ import org.springframework.util.StringUtils;
  * timeouts. Event writes are deliberately asynchronous so neither the Log4j caller nor a Netty
  * event-loop callback waits for the network.
  *
- * <p>Asynchronous acceptance is not a delivery acknowledgement. Events accepted by Netty can be
- * lost when a connection fails, and the bounded in-flight count and channel watermarks limit memory
- * use rather than provide guaranteed delivery.
+ * <p>Acceptance is local only; see {@link LogEventSender#sendBatch(List)} for the full acceptance
+ * contract. The bounded in-flight count and channel watermarks limit memory use rather than provide
+ * guaranteed delivery.
  */
 public class LogEventSenderNettyImpl
     implements LogEventSender, LogEventSenderConnectionStatus, LogEventSenderMetrics {
@@ -177,19 +178,19 @@ public class LogEventSenderNettyImpl
     this.logEventDataIo = logEventDataIo;
     this.timer = timer;
 
-    setup();
+    initNettyBootstrap();
   }
 
   /**
    * Creates the Netty worker and configures the shared channel pipeline.
    *
-   * <p>The write watermarks and outstanding-write limit provide two complementary bounds: Netty
+   * <p>The write watermarks and outstanding-write limit provide two complementary bounds. Netty
    * stops reporting the channel as writable when its transport buffer is large, while the sender
    * stops accepting events when too many completion callbacks are pending. Timeout handlers and
    * heartbeat control messages allow black-holed connections to recover instead of remaining
    * apparently connected forever.
    */
-  private void setup() {
+  private void initNettyBootstrap() {
     workerGroup = new NioEventLoopGroup(1);
     bootstrap = new Bootstrap();
     bootstrap.group(workerGroup);
@@ -204,7 +205,7 @@ public class LogEventSenderNettyImpl
           /**
            * Installs codecs, timeout handlers, and control handlers for a newly opened channel.
            *
-           * <p>The order is significant: outbound events are encoded and compressed before the
+           * <p>The order is significant. Outbound events are encoded and compressed before the
            * length prefix is written, while inbound frames are bounded, decompressed, decoded, and
            * then offered to the control handler. The exception handler is last so failures not
            * handled by an earlier component close the channel and trigger recovery.
@@ -226,7 +227,7 @@ public class LogEventSenderNettyImpl
               ch.pipeline().addLast(new ClientControlHandler());
               ch.pipeline().addLast(new ClientExceptionHandler());
             } catch (Exception e) {
-              logError("init channel failed", e);
+              // The failed connection is reported by the connection and channel exception handlers
               throw new RuntimeException("initChannel failed", e);
             }
           }
@@ -236,8 +237,8 @@ public class LogEventSenderNettyImpl
   /**
    * Requests that the sender establish and maintain an authenticated connection.
    *
-   * <p>The request is idempotent: an active connection, in-flight attempt, or scheduled retry is
-   * reused rather than duplicated. The authentication packet is replaced so a later attempt uses
+   * <p>The request is idempotent. An active connection, an in-flight attempt, or a scheduled retry
+   * is reused rather than duplicated. The authentication packet is replaced so a later attempt uses
    * the latest credentials.
    *
    * @param authPacket authentication event sent after TCP connection establishment
@@ -282,8 +283,8 @@ public class LogEventSenderNettyImpl
    * Schedules one connection attempt while the connection lock is held.
    *
    * <p>Keeping the timer task reference makes retries cancellable and prevents duplicate delayed
-   * attempts. The task only transfers control to {@link #doConnect()}; it does not perform Netty
-   * work on the timer thread.
+   * attempts. The task only transfers control to {@link #startConnectionAttempt()}; it does not
+   * perform Netty work on the timer thread.
    *
    * @param delayMillis delay before attempting to connect
    */
@@ -310,7 +311,7 @@ public class LogEventSenderNettyImpl
                 scheduledConnect = null;
               }
             }
-            doConnect();
+            startConnectionAttempt();
           }
         };
     scheduledConnect = task;
@@ -324,13 +325,13 @@ public class LogEventSenderNettyImpl
    * and schedules a backoff retry; a successful attempt is accepted only if no newer active channel
    * or shutdown request appeared in the meantime.
    */
-  private void doConnect() {
+  private void startConnectionAttempt() {
     ChannelFuture f = null;
     try {
       synchronized (connectionLock) {
         if (!isWantConnection || isShutdown || connectingFuture != null) {
           logDebug(
-              "doConnect: skipped. isWantConnection = "
+              "startConnectionAttempt: skipped. isWantConnection = "
                   + isWantConnection
                   + ", isShutdown = "
                   + isShutdown
@@ -371,7 +372,7 @@ public class LogEventSenderNettyImpl
               synchronized (connectionLock) {
                 if (!isWantConnection || isShutdown || activeChannel != null) {
                   logDebug(
-                      "doConnect::operationComplete: skipped: isWantConnection = "
+                      "startConnectionAttempt::operationComplete: skipped: isWantConnection = "
                           + isWantConnection
                           + ", isShutdown = "
                           + isShutdown
@@ -417,7 +418,7 @@ public class LogEventSenderNettyImpl
   /**
    * Schedules the next reconnect using capped exponential backoff.
    *
-   * <p>The lock and scheduled-task check make repeated failure notifications harmless: at most one
+   * <p>The lock and scheduled-task check make repeated failure notifications harmless. At most one
    * retry is pending. A successful connection resets the delay in the connect completion path.
    */
   private void scheduleRetry() {
@@ -589,13 +590,13 @@ public class LogEventSenderNettyImpl
      */
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, LogEventData msg) {
-      if (DLogNettyControl.is(msg, DLogNettyControl.AUTH_OK)) {
+      if (DLogNettyControl.is(msg, Action.AUTH_OK)) {
         authenticationConfirmed(ctx.channel());
-      } else if (DLogNettyControl.is(msg, DLogNettyControl.AUTH_FAILED)) {
+      } else if (DLogNettyControl.is(msg, Action.AUTH_FAILED)) {
         authenticationFailed(ctx.channel());
-      } else if (DLogNettyControl.is(msg, DLogNettyControl.PING)) {
-        ctx.writeAndFlush(DLogNettyControl.message(DLogNettyControl.PONG));
-      } else if (DLogNettyControl.is(msg, DLogNettyControl.PONG)) {
+      } else if (DLogNettyControl.is(msg, Action.PING)) {
+        ctx.writeAndFlush(DLogNettyControl.message(Action.PONG));
+      } else if (DLogNettyControl.is(msg, Action.PONG)) {
         lastPongNanos = System.nanoTime();
       }
     }
@@ -635,7 +636,7 @@ public class LogEventSenderNettyImpl
           logError("Heartbeat response timed out", new IllegalStateException("No pong response"));
           ctx.close();
         } else {
-          ctx.writeAndFlush(DLogNettyControl.message(DLogNettyControl.PING));
+          ctx.writeAndFlush(DLogNettyControl.message(Action.PING));
         }
       } else {
         super.userEventTriggered(ctx, evt);
@@ -646,10 +647,10 @@ public class LogEventSenderNettyImpl
   /** Converts uncaught pipeline failures into channel closure and reconnect recovery. */
   private final class ClientExceptionHandler extends ChannelInboundHandlerAdapter {
     /**
-     * Logs an inbound pipeline failure and closes the affected channel.
+     * Logs an inbound pipeline exception and closes the affected channel.
      *
      * @param ctx channel pipeline context
-     * @param cause failure raised by the pipeline
+     * @param cause exception raised by the pipeline
      */
     @Override
     public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
@@ -699,7 +700,7 @@ public class LogEventSenderNettyImpl
    *
    * <p>Writability is included because a channel whose outbound buffer is above its high watermark
    * cannot safely accept more events without allowing unbounded memory growth. The in-flight write
-   * bound is included for the same reason: it keeps this readiness signal consistent with the guard
+   * bound is included for the same reason. It keeps this readiness signal consistent with the guard
    * enforced by {@link #send(LogEventData)} so callers can avoid rejected writes. This is a local
    * health signal, not proof that the remote server has received or persisted an event.
    *
@@ -722,10 +723,11 @@ public class LogEventSenderNettyImpl
    * Reports how many additional events the in-flight write bound can still absorb.
    *
    * <p>The estimate mirrors the guard enforced by {@link #send(LogEventData)} and {@link
-   * #sendBatch(List)}: it is the remaining distance to {@code MAX_OUTSTANDING_WRITES} while the
-   * sender is ready, and zero whenever {@code isCanSend()} is {@code false}. The value is advisory
-   * only - concurrent write completions free slots while it is being read - so callers must still
-   * treat a rejected submission as best effort.
+   * #sendBatch(List)}, so it is the remaining distance to {@code MAX_OUTSTANDING_WRITES} while the
+   * sender is ready and zero whenever {@code isCanSend()} is {@code false}. The value is advisory
+   * only, because concurrent write completions free slots while it is being read. Callers must
+   * therefore treat a rejected submission as best effort, as {@link
+   * LogEventSenderConnectionStatus#getAvailableWriteSlots()} documents.
    *
    * @return remaining in-flight slots, or {@code 0} when the sender cannot accept writes
    */
@@ -782,11 +784,10 @@ public class LogEventSenderNettyImpl
   }
 
   /**
-   * Registers a callback invoked when the sender becomes ready to accept events again.
+   * {@inheritDoc}
    *
    * <p>The callback is signaled from the Netty event loop when the channel becomes writable, when
-   * authentication is confirmed, and when an asynchronous write completes, so a caller that waited
-   * on {@link #isCanSend()} can resume promptly instead of polling on a fixed timer.
+   * authentication is confirmed, and when an asynchronous write completes.
    *
    * @param callback action to run when the sender becomes ready, or {@code null} to clear
    */
@@ -810,16 +811,10 @@ public class LogEventSenderNettyImpl
   /**
    * Submits a batch of events with one connection-lock acquisition and a single flush.
    *
-   * <p>The connection lock reserves an in-flight slot per event together with the channel
-   * generation before any write, which keeps the same in-flight bound guarantee as {@link
-   * #send(LogEventData)} while paying the lock and validation cost once per batch. Events are then
-   * written to the pipeline without flushing and the channel is flushed once, so the whole batch
-   * costs one flush instead of one flush per event. Per-event completion listeners preserve the
-   * existing asynchronous-failure accounting.
-   *
-   * <p>Like {@link #send(LogEventData)}, a normal return is local acceptance only. If the method
-   * throws, some events may already have been written to the pipeline; callers treat the outcome as
-   * best effort and requeue at their own discretion.
+   * <p>The whole batch is validated against the in-flight write bound before any event is written,
+   * so the batch either fits entirely or is rejected; the bound guarantee matches {@link
+   * #send(LogEventData)}. The acceptance contract is documented on {@link
+   * LogEventSender#sendBatch(List)}.
    *
    * @param batch events to encode and write in one submission
    * @throws IllegalStateException if the sender is unauthenticated, disconnected, unwritable, or
@@ -850,6 +845,9 @@ public class LogEventSenderNettyImpl
 
     int written = 0;
     try {
+      // Events are written to the pipeline without flushing and the channel is flushed once, so the
+      // whole batch costs one flush instead of one flush per event. Per-event completion listeners
+      // preserve the asynchronous-failure accounting.
       for (LogEventData logEventData : batch) {
         ChannelFuture writeFuture = channel.write(logEventData);
         writeFuture.addListener(future -> writeCompleted(channel, generation, future));
@@ -903,31 +901,14 @@ public class LogEventSenderNettyImpl
     }
   }
 
-  /**
-   * Returns the number of event writes awaiting Netty completion.
-   *
-   * @return current outstanding asynchronous write count
-   */
   public int getOutstandingWrites() {
     return outstandingWrites.get();
   }
 
-  /**
-   * Returns the cumulative number of event writes accepted for asynchronous writing.
-   *
-   * <p>Acceptance is a local Netty result, not a remote receipt or persistence confirmation.
-   *
-   * @return cumulative accepted-write count
-   */
   public long getAcceptedWrites() {
     return acceptedWrites.get();
   }
 
-  /**
-   * Returns the cumulative number of asynchronously completed event writes that failed.
-   *
-   * @return cumulative asynchronous write-failure count
-   */
   public long getAsynchronousWriteFailures() {
     return asynchronousWriteFailures.get();
   }
@@ -949,10 +930,8 @@ public class LogEventSenderNettyImpl
   }
 
   /**
-   * Reports sender diagnostics directly to standard output.
-   *
-   * <p>Using the application logger here could recursively invoke this sender because it is part of
-   * the logging path.
+   * Reports sender diagnostics directly to standard output; see {@link #logError(String,
+   * Throwable)} for why the logging framework is not used.
    *
    * @param message diagnostic message
    */

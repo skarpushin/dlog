@@ -14,21 +14,18 @@ import org.dlog.shared.netty.DLogCredentialsMapper;
 /**
  * Netty-based {@link LogEventSender} wrapping the standard DLog client sender.
  *
- * <p>Why this class exists: {@code DLogAppender} does not create its own transport and must be
- * given a sender before {@code enable()}. In a real application that wiring is performed by the
- * application bootstrap code (see {@code DLogConfigNettyMethods.buildNettySender}), which creates a
- * {@code LogEventSenderNettyImpl}, publishes it via {@code DLogAppender.INSTANCE.setLogEventSender}
- * and starts the authentication handshake. The resilience tool is a standalone CLI without a config
- * layer, so somebody has to perform that same bootstrap: build the sender from the CLI parameters,
- * own its reconnection {@link Timer}, authenticate, wait for readiness and shut everything down at
- * the end of the run. This class is exactly that bootstrap step packaged as a single {@link
+ * <p>This class performs the sender bootstrap that a real application's configuration layer
+ * otherwise performs, because {@code DLogAppender} needs a sender before {@code enable()}. In a
+ * real application that wiring is performed by the application bootstrap code (see {@code
+ * DLogConfigNettyMethods.buildNettySender}), which creates a {@code LogEventSenderNettyImpl},
+ * publishes it via {@code DLogAppender.INSTANCE.setLogEventSender} and starts the authentication
+ * handshake. The resilience tool is a standalone CLI without a config layer, so somebody has to
+ * perform that same bootstrap, which builds the sender from the CLI parameters, owns its
+ * reconnection {@link Timer}, authenticates, waits for readiness and shuts everything down at the
+ * end of the run. This class is exactly that bootstrap step packaged as a single {@link
  * AutoCloseable} handle; it is convenience wiring, not interception.
  *
- * <p>It does not interfere with the communication between {@code DLogAppender} and the real sender:
- * every method is a pure 1:1 delegation to {@link LogEventSenderNettyImpl} with no buffering,
- * queuing, transformation or extra retry logic. Everything the resilience run exercises (appender
- * queue and discard threshold, sender thread, reconnect with capped backoff, authentication
- * handshake, channel watermarks, asynchronous write accounting) is 100% production code.
+ * <p>Every method delegates 1:1 to {@link LogEventSenderNettyImpl}.
  *
  * <p>One connection owns one sender, its reconnection timer and hence one TCP connection, mirroring
  * how a real application submits log events. It is injected into {@code DLogAppender.INSTANCE},
@@ -57,7 +54,7 @@ public class DLogConnection
   }
 
   /**
-   * Waits until the server accepted authentication and events may be sent.
+   * Waits until the server accepts the authentication and events may be sent.
    *
    * @return {@code true} if ready, {@code false} if the timeout elapsed first
    */

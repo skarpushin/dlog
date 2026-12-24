@@ -191,10 +191,10 @@ class DLogWebUiClientTest {
   private void handleData(HttpExchange exchange) throws IOException {
     lastDataCookieHeader.set(exchange.getRequestHeaders().getFirst("Cookie"));
     String path = exchange.getRequestURI().getPath();
-    // path: /api/trace/{traceId}/logs
+    // path: /api/traces/{traceId}/logs
     String traceId =
         URLDecoder.decode(
-            path.substring("/api/trace/".length(), path.length() - "/logs".length()),
+            path.substring("/api/traces/".length(), path.length() - "/logs".length()),
             StandardCharsets.UTF_8);
     if (dataStatusOverride != 0) {
       respond(exchange, dataStatusOverride, "text/plain", "stub failure");

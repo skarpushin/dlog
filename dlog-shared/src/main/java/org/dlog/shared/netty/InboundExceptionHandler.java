@@ -9,6 +9,11 @@ import org.slf4j.LoggerFactory;
 public class InboundExceptionHandler extends ChannelInboundHandlerAdapter {
   private final Logger log = LoggerFactory.getLogger(getClass());
 
+  /**
+   * Logs the exception with the messages of its whole cause chain on one line. A stack trace is not
+   * printed: the exceptions of a channel mostly come from a peer which sends what cannot be
+   * processed, and one such peer can produce them faster than a log with stack traces can be read.
+   */
   @Override
   public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
     log.warn(

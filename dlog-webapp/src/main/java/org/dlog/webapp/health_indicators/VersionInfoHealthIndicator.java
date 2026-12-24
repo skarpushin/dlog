@@ -21,7 +21,7 @@ public class VersionInfoHealthIndicator implements HealthIndicator {
 
   @Override
   public Health health() {
-    var ret =
+    Health.Builder ret =
         Health.up()
             .withDetail("branch", branch)
             .withDetail("commit", commit)

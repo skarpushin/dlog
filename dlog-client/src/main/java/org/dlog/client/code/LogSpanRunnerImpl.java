@@ -11,11 +11,11 @@ import org.slf4j.LoggerFactory;
 public class LogSpanRunnerImpl implements LogSpanRunner {
   private static final Logger log = LoggerFactory.getLogger(LogSpanRunnerImpl.class);
 
-  /** Context that was active when this impl was created. Might be null! */
+  /** Context that was active when this runner was created; {@code null} when no span was open. */
   private final DLogContext context;
 
   /**
-   * Opens the span for the work in that context: either the very same span again (see {@link
+   * Opens the span for the work in that context. It is either the very same span again (see {@link
    * DLogContextHolder#spanFromContext(DLogContext)}) or a new child of it (see {@link
    * DLogContextHolder#nestedSpan(DLogContext)}).
    */
@@ -41,10 +41,10 @@ public class LogSpanRunnerImpl implements LogSpanRunner {
     try (LogSpan ignored = open(action)) {
       try {
         work.run();
-      } catch (Throwable failure) {
-        // Logged here so that it carries the span; the caller deals with the failure
-        log.warn("Action '{}' failed", action, failure);
-        throw failure;
+      } catch (Throwable exception) {
+        // Logged here so that it carries the span; the caller deals with the exception
+        log.warn("Action '{}' failed", action, exception);
+        throw exception;
       }
     }
   }
@@ -54,10 +54,10 @@ public class LogSpanRunnerImpl implements LogSpanRunner {
     try (LogSpan ignored = open(action)) {
       try {
         work.run();
-      } catch (Throwable failure) {
-        // Logged here so that it carries the span; the caller deals with the failure
-        log.warn("Action '{}' failed", action, failure);
-        throw failure;
+      } catch (Throwable exception) {
+        // Logged here so that it carries the span; the caller deals with the exception
+        log.warn("Action '{}' failed", action, exception);
+        throw exception;
       }
     }
   }
@@ -67,8 +67,8 @@ public class LogSpanRunnerImpl implements LogSpanRunner {
     try (LogSpan ignored = open(action)) {
       try {
         work.run();
-      } catch (Throwable failure) {
-        log.error("Action '{}' failed", action, failure);
+      } catch (Throwable exception) {
+        log.error("Action '{}' failed", action, exception);
       }
     }
   }
@@ -86,12 +86,12 @@ public class LogSpanRunnerImpl implements LogSpanRunner {
   @Override
   public <T> BiConsumer<T, Throwable> runOnCompletion(
       String action, BiConsumer<T, Throwable> continuation) {
-    return (result, failure) -> run(action, () -> continuation.accept(result, failure));
+    return (result, exception) -> run(action, () -> continuation.accept(result, exception));
   }
 
   @Override
   public <T> BiConsumer<T, Throwable> runNoThrowOnCompletion(
       String action, BiConsumer<T, Throwable> continuation) {
-    return (result, failure) -> runNoThrow(action, () -> continuation.accept(result, failure));
+    return (result, exception) -> runNoThrow(action, () -> continuation.accept(result, exception));
   }
 }

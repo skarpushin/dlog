@@ -1,10 +1,9 @@
 package org.dlog.webapp.db.rest;
 
 /**
- * Exception instance recorded within a single trace, as returned by {@link
- * TraceExceptionsRestController}. A trace can contain several instances of different exception
- * hashes, so each item carries the example of the message chain of its parent hash and the id to
- * link to the exception details page. {@code seenAt} is pre-formatted on the server side.
+ * Represents an exception instance recorded within a single trace, as returned by {@link
+ * TraceExceptionsRestController}, which also explains the message chain example carried by each
+ * item. {@code seenAt} is pre-formatted on the server side.
  */
 public class TraceExceptionDto {
   private long exceptionId;

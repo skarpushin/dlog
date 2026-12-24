@@ -40,9 +40,9 @@ class TraceEventsEnricherImplTest {
   private TraceEventsEnricher enricher;
 
   /**
-   * The served event as the UI reads it: an exception of the chain with the filtered stack trace
-   * next to the stored fields. It pins the contract of the events endpoint independently of how the
-   * server produces it.
+   * Represents the served event as the UI reads it, with an exception of the chain carrying the
+   * filtered stack trace next to the stored fields. It pins the contract of the events endpoint
+   * independently of how the server produces it.
    */
   private static final class ServedEvent {
     String traceId;
@@ -60,15 +60,15 @@ class TraceEventsEnricherImplTest {
   @BeforeEach
   void setUp() {
     ownCodePackages =
-        new OwnCodePackages(
+        new OwnCodePackagesImpl(
             rowService, System::currentTimeMillis, OwnCodePackages.REFRESH_INTERVAL);
     enricher =
         new TraceEventsEnricherImpl(new ExceptionHashCalculatorImpl(), ownCodePackages, gson);
-    configured(BASE_PACKAGE);
+    configureOwnCodePackages(BASE_PACKAGE);
   }
 
   /** Makes the cached set of own code packages hold exactly the given ones. */
-  private void configured(String... basePackages) {
+  private void configureOwnCodePackages(String... basePackages) {
     when(rowService.findAll())
         .thenReturn(
             Arrays.stream(basePackages)
@@ -82,7 +82,7 @@ class TraceEventsEnricherImplTest {
     ownCodePackages.refresh();
   }
 
-  private ServedEvent served(String stored) {
+  private ServedEvent parseServedEvent(String stored) {
     return gson.fromJson(enricher.enrich(stored), ServedEvent.class);
   }
 
@@ -110,7 +110,7 @@ class TraceEventsEnricherImplTest {
         exception("java.io.IOException", frame("lib.Io", "read", "Io.java", 40));
     LogEventData event = event(mixed, ownFramesOnly, libraryOnly);
 
-    ServedEvent served = served(gson.toJson(event));
+    ServedEvent served = parseServedEvent(gson.toJson(event));
 
     // the event as stored
     assertEquals(event.getTraceId(), served.traceId);
@@ -131,7 +131,7 @@ class TraceEventsEnricherImplTest {
     assertEquals(
         new ExceptionHashCalculatorImpl()
                 .calculate(event.getExceptionsChain(), List.of(BASE_PACKAGE))
-                .ownCodeFrames()
+                .getOwnCodeFrames()
                 .get(0)
                 .stream()
                 .map(StackTraceRow::toString)
@@ -152,7 +152,7 @@ class TraceEventsEnricherImplTest {
               frame("lib.Boot", "boot", "Boot.java", 7))
         });
 
-    ServedEvent served = served(gson.toJson(event));
+    ServedEvent served = parseServedEvent(gson.toJson(event));
 
     assertNull(served.exceptionsChain.get(0));
     assertEquals(
@@ -179,7 +179,7 @@ class TraceEventsEnricherImplTest {
     assertEquals(gson.toJson(ownFramesOnly), enricher.enrich(gson.toJson(ownFramesOnly)));
 
     // no own code packages configured at all
-    configured();
+    configureOwnCodePackages();
     LogEventData mixed =
         event(
             exception(
@@ -236,18 +236,18 @@ class TraceEventsEnricherImplTest {
     String stored = gson.toJson(mixed);
 
     // none configured: nothing to filter out
-    configured();
+    configureOwnCodePackages();
     assertFalse(enricher.enrich(stored).contains("\"filteredStackTrace\""));
 
-    configured("org.other.");
+    configureOwnCodePackages("org.other.");
     assertEquals(
         List.of("org.other.Thing.thing(Thing.java:1)"),
-        rendered(served(stored).exceptionsChain.get(0).filteredStackTrace));
+        rendered(parseServedEvent(stored).exceptionsChain.get(0).filteredStackTrace));
 
-    configured(BASE_PACKAGE, "org.other.");
+    configureOwnCodePackages(BASE_PACKAGE, "org.other.");
     assertEquals(
         List.of("com.acme.Foo.bar(Foo.java:10)", "org.other.Thing.thing(Thing.java:1)"),
-        rendered(served(stored).exceptionsChain.get(0).filteredStackTrace));
+        rendered(parseServedEvent(stored).exceptionsChain.get(0).filteredStackTrace));
   }
 
   private static LogEventData event(ExceptionDescription... exceptionsChain) {

@@ -38,6 +38,7 @@ import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.dlog.webapp.logs_persister.OwnCodePackages;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
+import org.dlog.webapp.metrics.impl.LogEventsRateCounterImpl;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -112,12 +113,12 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
   /**
    * Documents what actually happens when the same exception hash is created twice, per dialect:
    *
-   * <p>PostgreSQL: SummerB's translator parses the driver error and surfaces the violated
+   * <p>On PostgreSQL, SummerB's translator parses the driver error and surfaces the violated
    * constraint as a {@link ValidationException} carrying a {@link DuplicateRecord} error.
    *
-   * <p>MariaDB: the translator only recognizes indexes following SummerB's {@code *_UNIQUE} naming
-   * convention, while our index is {@code ux_exception_hash} - so it does not translate the
-   * violation and the Spring {@link DuplicateKeyException} stays in the cause chain.
+   * <p>On MariaDB, the translator only recognizes indexes following SummerB's {@code *_UNIQUE}
+   * naming convention; because the index here is {@code ux_exception_hash}, it does not translate
+   * the violation and the Spring {@link DuplicateKeyException} stays in the cause chain.
    *
    * <p>The graceful handling in {@code storeExceptionInfoIfAny} detects duplicates through either
    * signal (see {@code isDuplicateRecordError}).
@@ -365,9 +366,9 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
   }
 
   /**
-   * Minimal production-faithful data-layer context: the real dialect configuration (with its DAO
-   * exception translator, which is what surfaces the duplicate-key error) plus Liquibase schema and
-   * the same scaffolded services as {@code ServicesConfig}.
+   * Provides a minimal production-faithful data-layer context, with the real dialect configuration
+   * (including its DAO exception translator, which surfaces the duplicate-key error), the Liquibase
+   * schema and the same scaffolded services as {@code DataAccessConfig}.
    */
   @Configuration
   @Import({EasyCrudConfigPostgres.class, EasyCrudConfigMariaDB.class})
@@ -425,7 +426,7 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
 
     @Bean
     LogEventsRateCounter logEventsRateCounter() {
-      return new LogEventsRateCounter(System::currentTimeMillis);
+      return new LogEventsRateCounterImpl(System::currentTimeMillis);
     }
 
     @Bean
@@ -447,7 +448,7 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
 
     @Bean
     OwnCodePackages ownCodePackages(OwnCodePackageRowService ownCodePackageRowService) {
-      return new OwnCodePackages(
+      return new OwnCodePackagesImpl(
           ownCodePackageRowService, System::currentTimeMillis, OwnCodePackages.REFRESH_INTERVAL);
     }
 
@@ -591,7 +592,7 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
     return ret;
   }
 
-  /** Fixed frame set of the test exceptions. */
+  /** Provides the fixed frame set that the test exceptions use. */
   private static StackTraceRow[] stackFrames() {
     StackTraceRow frame1 = new StackTraceRow();
     frame1.setClassName("dlogit.Boom");

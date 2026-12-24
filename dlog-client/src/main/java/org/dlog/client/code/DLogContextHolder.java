@@ -16,31 +16,34 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * An EntryPoint and "convenience" class for initializing DLog spans and getting access to current
- * span if needed.
+ * Provides the entry point and convenience methods for initializing DLog spans and for getting
+ * access to the current span when needed.
  *
- * <p>In majority of cases supposed to be used as:
+ * <p>Typical usage wraps a unit of work in try-with-resources around {@link #newSpan(String)}:
  *
  * <pre>
  * try (LogSpan ignored = DLogContextHolder.newSpan("name-of-the-current-action")) {
- *   // ... you code goes here
+ *   // ... your code goes here
  * }
  * </pre>
  *
- * It also has other methods to fine-tune logging behavior as/if needed
+ * Other methods adjust the behavior when needed.
  */
 public class DLogContextHolder {
   private static final Logger log = LoggerFactory.getLogger(DLogContextHolder.class);
 
-  /** An alias for {@link #newSpan()} */
+  /** An alias for {@link #newSpan()}. */
   public static final Supplier<LogSpan> NEW_SPAN = DLogContextHolder::newSpan;
 
-  /** An alias for {@link #rootSpan()} */
+  /** An alias for {@link #rootSpan()}. */
   public static final Supplier<LogSpan> ROOT = DLogContextHolder::rootSpan;
 
   private static final Object syncRoot = new Object();
 
-  /** A strategy that will actually implement all methods. Can be customized via */
+  /**
+   * The strategy that implements the methods of this class; {@link
+   * #setStrategy(DLogContextHolderStrategy)} replaces it.
+   */
   private static volatile DLogContextHolderStrategy strategy;
 
   public static void setStrategy(DLogContextHolderStrategy strategy) {
@@ -63,9 +66,7 @@ public class DLogContextHolder {
     return strategy;
   }
 
-  /**
-   * @return traceId or null if none available
-   */
+  /** Returns the current trace ID, or {@code null} when no span is open. */
   @Nullable
   public static String findTraceId() {
     LogSpan logSpan = getIfPresent();
@@ -75,24 +76,21 @@ public class DLogContextHolder {
     return logSpan.getTraceId();
   }
 
-  /**
-   * @return Current span or new span if no current span available
-   */
+  /** Returns the current span, or a new root span when no span is current. */
   @Nonnull
   public static LogSpan getOrCreate() {
     return getStrategy().getOrCreate();
   }
 
-  /**
-   * @return Current span or null if no current span is available
-   */
+  /** Returns the current span, or {@code null} when no span is current. */
   @Nullable
   public static LogSpan getIfPresent() {
     return getStrategy().getIfPresent();
   }
 
   /**
-   * @return Current span
+   * Returns the current span.
+   *
    * @throws IllegalStateException if no span is currently initialized
    */
   @Nonnull
@@ -101,9 +99,8 @@ public class DLogContextHolder {
   }
 
   /**
-   * Retrieves a helper API for running arbitrary work in the same span as the one currently
-   * available (not required), e.g. to continue it on another thread. It does not require consumer
-   * code to close the span.
+   * Retrieves a helper that runs work in the span that is currently open. No span needs to be open,
+   * and the helper closes no span. The work may run on another thread to continue the span there.
    */
   @Nonnull
   public static LogSpanRunner sameSpanRunner() {
@@ -111,8 +108,8 @@ public class DLogContextHolder {
   }
 
   /**
-   * Retrieves a helper API for running arbitrary work in a new span nested in the one currently
-   * available (not required). It does not require consumer code to close the span.
+   * Retrieves a helper that runs work in a new span nested in the one that is currently open. No
+   * span needs to be open, and the helper closes no span.
    */
   @Nonnull
   public static LogSpanRunner nestedSpanRunner() {
@@ -126,9 +123,11 @@ public class DLogContextHolder {
   }
 
   /**
-   * @return a new span that is child to provided context. You must close this span once you've
-   *     done. Best use it together with try-with-resources
-   * @throws IllegalArgumentException in case argument is invalid
+   * Opens a span nested in the given context. The caller closes the returned span, preferably with
+   * try-with-resources.
+   *
+   * @param parentContext context in which the new span is nested
+   * @throws IllegalArgumentException if the given context is invalid
    */
   @Nonnull
   public static LogSpan nestedSpan(DLogContext parentContext) {
@@ -136,9 +135,12 @@ public class DLogContextHolder {
   }
 
   /**
-   * @return a new span that is child to provided context. You must close this span once you've
-   *     done. Best use it together with try-with-resources
-   * @throws IllegalArgumentException in case argument is invalid
+   * Opens a span nested in the given context and sets the given action name on it; see {@link
+   * #nestedSpan(DLogContext)} for the close rule.
+   *
+   * @param parentContext context in which the new span is nested
+   * @param actionName action name to set on the new span
+   * @throws IllegalArgumentException if the given context is invalid
    */
   @Nonnull
   public static LogSpan nestedSpan(DLogContext parentContext, String actionName) {
@@ -148,9 +150,10 @@ public class DLogContextHolder {
   }
 
   /**
-   * @return a new span that is child to provided context. You must close this span once you've
-   *     done. Best use it together with try-with-resources
-   * @throws IllegalArgumentException in case argument is invalid
+   * Opens a span nested in the given span; see {@link #nestedSpan(DLogContext)} for the close rule.
+   *
+   * @param parentSpan span in which the new span is nested
+   * @throws IllegalArgumentException if the given span is invalid
    */
   @Nonnull
   public static LogSpan nestedSpan(LogSpan parentSpan) {
@@ -161,11 +164,12 @@ public class DLogContextHolder {
    * Opens a nested span based only on traceId and parentSpanId (e.g. received from HTTP headers of
    * an incoming request or from a message/event envelope). The ID of the new span is generated
    * automatically, so the created span becomes a child of the (possibly remote) span with given
-   * parentSpanId, still belonging to the same trace with given traceId.
+   * parentSpanId, still belonging to the same trace with given traceId. The caller closes the
+   * returned span, preferably with try-with-resources.
    *
-   * @return a new span that is child to provided parentSpanId within provided traceId. You must
-   *     close this span once you've done. Best use it together with try-with-resources
-   * @throws IllegalArgumentException in case argument is invalid
+   * @param traceId trace ID of the span to continue
+   * @param parentSpanId parent span ID of the span to continue
+   * @throws IllegalArgumentException if the given arguments are invalid
    */
   @Nonnull
   public static LogSpan nestedSpan(String traceId, String parentSpanId) {
@@ -182,14 +186,13 @@ public class DLogContextHolder {
   }
 
   /**
-   * Opens a nested span based only on traceId and parentSpanId (e.g. received from HTTP headers of
-   * an incoming request or from a message/event envelope). The ID of the new span is generated
-   * automatically, so the created span becomes a child of the (possibly remote) span with given
-   * parentSpanId, still belonging to the same trace with given traceId.
+   * Opens a nested span as {@link #nestedSpan(String, String)} does, and sets the given action name
+   * on it.
    *
-   * @return a new span that is child to provided parentSpanId within provided traceId. You must
-   *     close this span once you've done. Best use it together with try-with-resources
-   * @throws IllegalArgumentException in case argument is invalid
+   * @param traceId trace ID of the span to continue
+   * @param parentSpanId parent span ID of the span to continue
+   * @param actionName action name to set on the new span
+   * @throws IllegalArgumentException if the given arguments are invalid
    */
   @Nonnull
   public static LogSpan nestedSpan(String traceId, String parentSpanId, String actionName) {
@@ -199,9 +202,12 @@ public class DLogContextHolder {
   }
 
   /**
-   * @return a new span that is child to provided context. You must close this span once you've
-   *     done. Best use it together with try-with-resources
-   * @throws IllegalArgumentException in case argument is invalid
+   * Opens a span nested in the given span and sets the given action name on it; see {@link
+   * #nestedSpan(DLogContext)} for the close rule.
+   *
+   * @param parentSpan span in which the new span is nested
+   * @param actionName action name to set on the new span
+   * @throws IllegalArgumentException if the given span is invalid
    */
   @Nonnull
   public static LogSpan nestedSpan(LogSpan parentSpan, String actionName) {
@@ -211,9 +217,8 @@ public class DLogContextHolder {
   }
 
   /**
-   * @return Nested span if current span is available (see {@link #getIfPresent()}). Or root span if
-   *     no current span is available right now. You must close this span once you've done. Best use
-   *     it together with try-with-resources
+   * Returns a span nested in the current span, or a root span when no span is current. The caller
+   * closes it (see {@link #nestedSpan(DLogContext)}).
    */
   @Nonnull
   public static LogSpan newSpan() {
@@ -221,9 +226,9 @@ public class DLogContextHolder {
   }
 
   /**
-   * @return Nested span if current span is available (see {@link #getIfPresent()}). Or root span if
-   *     no current span is available right now. You must close this span once you've done. Best use
-   *     it together with try-with-resources
+   * Returns a span as {@link #newSpan()} does, and sets the given action name on it.
+   *
+   * @param actionName action name to set on the new span
    */
   @Nonnull
   public static LogSpan newSpan(String actionName) {
@@ -233,8 +238,10 @@ public class DLogContextHolder {
   }
 
   /**
-   * @return a new span that is initialized from provided context. You must close this span once
-   *     you've done. Best use it together with try-with-resources
+   * Returns a span that is initialized from the given context. The caller closes it (see {@link
+   * #nestedSpan(DLogContext)}).
+   *
+   * @param context context from which the span is initialized
    */
   @Nonnull
   public static LogSpan spanFromContext(DLogContext context) {
@@ -242,9 +249,8 @@ public class DLogContextHolder {
   }
 
   /**
-   * @return a new root span (even if there is already some span available this will create totally
-   *     new span). You must close this span once you've done. Best use it together with
-   *     try-with-resources
+   * Creates and returns a new root span, even when another span is current. The caller closes it
+   * (see {@link #nestedSpan(DLogContext)}).
    */
   @Nonnull
   public static LogSpan rootSpan() {
@@ -252,9 +258,9 @@ public class DLogContextHolder {
   }
 
   /**
-   * @return a new root span (even if there is already some span available this will create totally
-   *     new span). You must close this span once you've done. Best use it together with
-   *     try-with-resources
+   * Returns a root span as {@link #rootSpan()} does, and sets the given action name on it.
+   *
+   * @param actionName action name to set on the new span
    */
   @Nonnull
   public static LogSpan rootSpan(String actionName) {

@@ -20,13 +20,27 @@ class ReferenceFileReaderTest {
   void readsHeaderTracesAndSummaryOfCompleteFile() throws IOException {
     Path file = tempDir.resolve("reference.jsonl");
     try (ReferenceFileWriter writer = new ReferenceFileWriter(file.toString())) {
-      ReferenceRunHeader header = new ReferenceRunHeader();
+      ReferenceRunHeaderDto header = new ReferenceRunHeaderDto();
       header.setRunId("abc12345");
       header.setSeed(42);
       writer.writeRunHeader(header);
-      writer.writeTrace(new TraceReference("t1", 3, 5, 100, "aa"));
-      writer.writeTrace(new TraceReference("t2", 4, 6, 200, "bb"));
-      ReferenceRunSummary summary = new ReferenceRunSummary();
+      writer.writeTrace(
+          new TraceReferenceDto.Builder()
+              .traceId("t1")
+              .eventCount(3)
+              .lineCount(5)
+              .totalMessagesLength(100)
+              .messagesHash("aa")
+              .build());
+      writer.writeTrace(
+          new TraceReferenceDto.Builder()
+              .traceId("t2")
+              .eventCount(4)
+              .lineCount(6)
+              .totalMessagesLength(200)
+              .messagesHash("bb")
+              .build());
+      ReferenceRunSummaryDto summary = new ReferenceRunSummaryDto();
       summary.setRunId("abc12345");
       summary.setTracesCompleted(2);
       writer.writeSummary(summary);
@@ -47,10 +61,17 @@ class ReferenceFileReaderTest {
     // what an interrupted run leaves behind
     Path file = tempDir.resolve("reference.jsonl");
     try (ReferenceFileWriter writer = new ReferenceFileWriter(file.toString())) {
-      ReferenceRunHeader header = new ReferenceRunHeader();
+      ReferenceRunHeaderDto header = new ReferenceRunHeaderDto();
       header.setRunId("abc12345");
       writer.writeRunHeader(header);
-      writer.writeTrace(new TraceReference("t1", 1, 1, 2, "aa"));
+      writer.writeTrace(
+          new TraceReferenceDto.Builder()
+              .traceId("t1")
+              .eventCount(1)
+              .lineCount(1)
+              .totalMessagesLength(2)
+              .messagesHash("aa")
+              .build());
     }
 
     ReferenceFileReader reader = ReferenceFileReader.read(file.toString());
@@ -64,10 +85,16 @@ class ReferenceFileReaderTest {
   void toleratesFileWithoutHeader() throws IOException {
     Path file = tempDir.resolve("reference.jsonl");
     Gson gson = new Gson();
-    Files.write(
-        file,
-        List.of(gson.toJson(new TraceReference("t1", 1, 1, 2, "aa"))),
-        StandardCharsets.UTF_8);
+    String traceLine =
+        gson.toJson(
+            new TraceReferenceDto.Builder()
+                .traceId("t1")
+                .eventCount(1)
+                .lineCount(1)
+                .totalMessagesLength(2)
+                .messagesHash("aa")
+                .build());
+    Files.write(file, List.of(traceLine), StandardCharsets.UTF_8);
 
     ReferenceFileReader reader = ReferenceFileReader.read(file.toString());
     assertNull(reader.getHeader());
@@ -106,10 +133,10 @@ class ReferenceFileReaderTest {
     // must not crash: the most recent header/summary simply wins
     Path file = tempDir.resolve("reference.jsonl");
     try (ReferenceFileWriter writer = new ReferenceFileWriter(file.toString())) {
-      ReferenceRunHeader first = new ReferenceRunHeader();
+      ReferenceRunHeaderDto first = new ReferenceRunHeaderDto();
       first.setRunId("first");
       writer.writeRunHeader(first);
-      ReferenceRunHeader second = new ReferenceRunHeader();
+      ReferenceRunHeaderDto second = new ReferenceRunHeaderDto();
       second.setRunId("second");
       writer.writeRunHeader(second);
     }

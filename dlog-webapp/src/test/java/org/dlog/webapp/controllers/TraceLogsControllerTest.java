@@ -14,6 +14,7 @@ import com.google.gson.JsonParser;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +28,7 @@ import org.dlog.webapp.db.rows.OwnCodePackageRow;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.OwnCodePackages;
 import org.dlog.webapp.logs_persister.impl.ExceptionHashCalculatorImpl;
+import org.dlog.webapp.logs_persister.impl.OwnCodePackagesImpl;
 import org.dlog.webapp.logs_persister.impl.TraceEventsEnricherImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -46,7 +48,7 @@ class TraceLogsControllerTest {
           spanRowService,
           new TraceEventsEnricherImpl(
               new ExceptionHashCalculatorImpl(),
-              new OwnCodePackages(
+              new OwnCodePackagesImpl(
                   ownCodePackageRowService,
                   System::currentTimeMillis,
                   OwnCodePackages.REFRESH_INTERVAL),
@@ -73,6 +75,11 @@ class TraceLogsControllerTest {
 
     @Override
     public void persistLogEvent(LogEventData dto, long bucketMillis) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void persistLogEvents(Collection<LogEventData> events, long bucketMillis) {
       throw new UnsupportedOperationException();
     }
 
@@ -143,18 +150,20 @@ class TraceLogsControllerTest {
     return ret;
   }
 
+  /** The bucket of the trace in this test: every stored line belongs to {@link #BUCKET_MILLIS}. */
+  private static StubLogLinesIoService.TraceBucket bucket(String traceId) {
+    return new StubLogLinesIoService.TraceBucket(traceId, BUCKET_MILLIS);
+  }
+
   private void stored(String traceId, List<String> lines) {
-    logLinesIoService.traces.put(
-        new StubLogLinesIoService.TraceBucket(traceId, BUCKET_MILLIS), lines);
+    logLinesIoService.traces.put(bucket(traceId), lines);
   }
 
   private static List<String> linesOf(MockHttpServletResponse response) throws Exception {
     return response.getContentAsString(StandardCharsets.UTF_8).lines().toList();
   }
 
-  /**
-   * @return the given exception of the served event line, read as JSON
-   */
+  /** Returns the given exception of the served event line, read as JSON. */
   private static JsonObject servedException(String servedLine, int index) {
     return JsonParser.parseString(servedLine)
         .getAsJsonObject()
@@ -218,9 +227,7 @@ class TraceLogsControllerTest {
     assertEquals(404, response.getStatus());
     assertTrue(response.getContentAsString(StandardCharsets.UTF_8).contains("error"));
     // only the probe pump ran - no streaming pass
-    assertEquals(
-        List.of(new StubLogLinesIoService.TraceBucket("nosuchtrace", BUCKET_MILLIS)),
-        logLinesIoService.pumpRequests);
+    assertEquals(List.of(bucket("nosuchtrace")), logLinesIoService.pumpRequests);
   }
 
   @Test
@@ -233,8 +240,7 @@ class TraceLogsControllerTest {
   @Test
   void streamsEventsAsNdjson() throws Exception {
     List<String> stored = List.of(storedLine("trace1", "first"), storedLine("trace1", "second"));
-    logLinesIoService.traces.put(
-        new StubLogLinesIoService.TraceBucket("trace1", BUCKET_MILLIS), stored);
+    logLinesIoService.traces.put(bucket("trace1"), stored);
     MockHttpServletResponse response = new MockHttpServletResponse();
 
     controller.getTraceLogs("trace1", response);
@@ -255,8 +261,7 @@ class TraceLogsControllerTest {
     // Field order and spacing deliberately differ from what Gson would produce
     String stored =
         "{\"severity\":\"INFO\" ,  \"message\":\"first\",\"traceId\":\"trace9\",\"timeStamp\":42}";
-    logLinesIoService.traces.put(
-        new StubLogLinesIoService.TraceBucket("trace9", BUCKET_MILLIS), List.of(stored));
+    logLinesIoService.traces.put(bucket("trace9"), List.of(stored));
     MockHttpServletResponse response = new MockHttpServletResponse();
 
     controller.getTraceLogs("trace9", response);
@@ -276,15 +281,12 @@ class TraceLogsControllerTest {
     assertTrue(body.contains("nosuchtrace"));
     assertTrue(body.contains("error"));
     // only the probe pump ran - no streaming pass
-    assertEquals(
-        List.of(new StubLogLinesIoService.TraceBucket("nosuchtrace", BUCKET_MILLIS)),
-        logLinesIoService.pumpRequests);
+    assertEquals(List.of(bucket("nosuchtrace")), logLinesIoService.pumpRequests);
   }
 
   @Test
   void traceWithoutEventsYields404() throws Exception {
-    logLinesIoService.traces.put(
-        new StubLogLinesIoService.TraceBucket("empty1", BUCKET_MILLIS), List.of());
+    logLinesIoService.traces.put(bucket("empty1"), List.of());
     MockHttpServletResponse response = new MockHttpServletResponse();
 
     controller.getTraceLogs("empty1", response);
@@ -295,8 +297,7 @@ class TraceLogsControllerTest {
   @Test
   void readsSingleBucketForProbeAndStreaming() throws Exception {
     String stored = storedLine("trace-single", "single bucket");
-    logLinesIoService.traces.put(
-        new StubLogLinesIoService.TraceBucket("trace-single", BUCKET_MILLIS), List.of(stored));
+    logLinesIoService.traces.put(bucket("trace-single"), List.of(stored));
     MockHttpServletResponse response = new MockHttpServletResponse();
 
     controller.getTraceLogs("trace-single", response);
@@ -305,10 +306,7 @@ class TraceLogsControllerTest {
     assertEquals(
         List.of(stored), response.getContentAsString(StandardCharsets.UTF_8).lines().toList());
     assertEquals(
-        List.of(
-            new StubLogLinesIoService.TraceBucket("trace-single", BUCKET_MILLIS),
-            new StubLogLinesIoService.TraceBucket("trace-single", BUCKET_MILLIS)),
-        logLinesIoService.pumpRequests);
+        List.of(bucket("trace-single"), bucket("trace-single")), logLinesIoService.pumpRequests);
   }
 
   @Test

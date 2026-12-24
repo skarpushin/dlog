@@ -1,15 +1,15 @@
 package org.dlog.webapp.controllers;
 
-import org.dlog.webapp.config.DLogRoles;
-import org.dlog.webapp.metrics.MetricsData;
+import org.dlog.webapp.metrics.MetricsDto;
 import org.dlog.webapp.metrics.MetricsService;
+import org.dlog.webapp.security.DLogRoles;
 import org.springframework.security.access.annotation.Secured;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.summerb.security.api.Roles;
 
-/** Displays application metrics: traces, storage sizes and real-time log events rate */
+/** Displays application metrics, namely traces, storage sizes and the real-time log events rate. */
 @Controller
 @Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
 public class MetricsController {
@@ -21,7 +21,7 @@ public class MetricsController {
 
   @GetMapping("/metrics")
   public String metricsPage(Model model) {
-    MetricsData metrics = metricsService.getMetrics();
+    MetricsDto metrics = metricsService.getMetrics();
 
     model.addAttribute("metrics", metrics);
 

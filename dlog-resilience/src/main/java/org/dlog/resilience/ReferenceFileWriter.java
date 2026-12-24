@@ -34,18 +34,18 @@ public class ReferenceFileWriter implements Closeable {
     writer = new PrintWriter(Files.newBufferedWriter(outputPath, StandardCharsets.UTF_8));
   }
 
-  /** Writes the run header. Must be the first record written. */
-  public synchronized void writeRunHeader(ReferenceRunHeader header) throws IOException {
+  /** Writes the run header, which must be the first record written. */
+  public synchronized void writeRunHeader(ReferenceRunHeaderDto header) throws IOException {
     writeLine(gson.toJson(header));
   }
 
   /** Writes reference metrics of one fully generated trace. */
-  public synchronized void writeTrace(TraceReference reference) throws IOException {
+  public synchronized void writeTrace(TraceReferenceDto reference) throws IOException {
     writeLine(gson.toJson(reference));
   }
 
-  /** Writes the final run summary. Must be the last record written. */
-  public synchronized void writeSummary(ReferenceRunSummary summary) throws IOException {
+  /** Writes the final run summary, which must be the last record written. */
+  public synchronized void writeSummary(ReferenceRunSummaryDto summary) throws IOException {
     writeLine(gson.toJson(summary));
   }
 

@@ -1,6 +1,14 @@
 package org.dlog.shared.netty;
 
-public class ExceptionUtils {
+/** Joins the messages of an exception and of every exception below it into one line. */
+public final class ExceptionUtils {
+  private ExceptionUtils() {}
+
+  /**
+   * @param t the exception; {@code null} yields an empty string
+   * @return the class name and message of each exception of the chain, from {@code t} down to its
+   *     root cause, joined by {@code " -> "}
+   */
   public static String getAllMessagesRaw(Throwable t) {
     if (t == null) {
       return "";

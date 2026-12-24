@@ -1,30 +1,30 @@
 package org.dlog.resilience;
 
 /**
- * Pure decision logic of the {@code throughput} mode's rate governor.
+ * Implements the pure decision logic of the {@code throughput} mode's rate governor.
  *
  * <p>The governor adapts a shared target production rate from per-window saturation samples. A
  * clean window means there is headroom, so the rate probes upward by {@link #PROBE_FACTOR}; a
  * saturated window means the pipeline cannot keep up, so the rate backs off by {@link
  * #BACKOFF_FACTOR}, floored at the configured minimum rate.
  *
- * <p>Saturation is signaled by any of: discarded events in the window, a pending appender queue
- * above half its threshold, in-flight writes at the Netty sender filling at least half its bound
- * (while the budget is full the appender holds events back instead of provoking sender rejections,
- * so a rising pending queue is genuine backpressure), or a delta of asynchronous write failures
- * (typically a reconnect blip). Only the first three are rate signals; a write-failure-only window
- * backs off but never confirms a ceiling.
+ * <p>Discarded events in the window, a pending appender queue above half its threshold, in-flight
+ * writes at the Netty sender filling at least half its bound, or a delta of asynchronous write
+ * failures signal saturation. While the write budget is full the appender holds events back instead
+ * of provoking sender rejections, so a rising pending queue is genuine backpressure. A
+ * write-failure delta is typically a reconnect blip. Only the first three signals are rate signals;
+ * a write-failure-only window backs off but never confirms a ceiling.
  *
  * <p>The run ends when a rate ceiling is found. Two independent rules declare it:
  *
  * <ul>
- *   <li><b>reproduced ceiling</b> - a rate-driven saturation recurs after clean windows in between
- *       and the peak sustained dispatch rate did not improve beyond the {@link
+ *   <li><b>reproduced ceiling</b>, where a rate-driven saturation recurs after clean windows in
+ *       between and the peak sustained dispatch rate did not improve beyond the {@link
  *       #PEAK_IMPROVEMENT_TOLERANCE} jitter tolerance compared with the previous saturation cycle,
- *       i.e. probing reached the same ceiling twice;
- *   <li><b>unreachable minimum</b> - the rate is pinned at the minimum for {@link
- *       #MIN_RATE_FLOOR_SATURATED_WINDOWS} consecutive rate-saturated windows, i.e. the pipeline
- *       cannot absorb even the minimum rate.
+ *       which means probing reached the same ceiling twice;
+ *   <li><b>unreachable minimum</b>, where the rate is pinned at the minimum for {@link
+ *       #MIN_RATE_FLOOR_SATURATED_WINDOWS} consecutive rate-saturated windows, which means the
+ *       pipeline cannot absorb even the minimum rate.
  * </ul>
  *
  * <p>Once the ceiling is declared the governor freezes: further samples change nothing, and the
@@ -37,7 +37,7 @@ public class ThroughputGovernor {
   static final double PROBE_FACTOR = 1.25;
 
   /**
-   * In-flight write count at the sender that counts as saturation: half of {@code
+   * The in-flight write count at the sender that counts as saturation, which is half of {@code
    * LogEventSenderNettyImpl.MAX_OUTSTANDING_WRITES} (1024). Past this level the appender throttles
    * dispatch down to the sender's remaining capacity, so observing it means the pipeline is
    * genuinely backpressured rather than merely noisy.
@@ -51,7 +51,10 @@ public class ThroughputGovernor {
    */
   static final double PEAK_IMPROVEMENT_TOLERANCE = 0.05;
 
-  /** Consecutive rate-saturated windows at the minimum rate that declare an unreachable floor. */
+  /**
+   * The number of consecutive rate-saturated windows at the minimum rate after which the governor
+   * declares an unreachable floor.
+   */
   static final int MIN_RATE_FLOOR_SATURATED_WINDOWS = 3;
 
   private final double minRateEps;
@@ -66,6 +69,9 @@ public class ThroughputGovernor {
   private volatile String ceilingReason;
 
   /**
+   * Constructs the governor with the initial rate, the minimum rate and the pending-queue
+   * saturation threshold.
+   *
    * @param startRateEps initial shared production rate
    * @param minRateEps lower bound for the auto-tuned rate
    * @param pendingHalfThreshold pending-queue level that counts as saturation (half of the

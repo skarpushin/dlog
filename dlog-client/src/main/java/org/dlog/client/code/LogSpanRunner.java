@@ -11,36 +11,39 @@ import org.dlog.client.code.utils.ThrowingRunnable;
  * current a fresh root span is used either way.
  */
 public interface LogSpanRunner {
-  /** Runs the work; a failure is logged in the span at WARN and thrown on. */
+  /** Runs the work; an exception is logged in the span at WARN and rethrown. */
   void run(String action, Runnable work);
 
   /** As {@link #run(String, Runnable)}, for work that may throw a checked exception. */
   void runChecked(String action, ThrowingRunnable work) throws Exception;
 
   /**
-   * Runs the work, which may throw a checked exception; a failure is logged in the span at ERROR
-   * and ends there.
+   * Runs the work, which may throw a checked exception; an exception is logged in the span at ERROR
+   * and is not rethrown.
    */
   void runNoThrow(String action, ThrowingRunnable work);
 
-  /** The work as a {@link Runnable} to hand to another thread: it runs as {@link #run}. */
+  /**
+   * Wraps the work into a {@link Runnable} that another thread can run; it executes as {@link
+   * #run(String, Runnable)}.
+   */
   Runnable wrap(String action, Runnable work);
 
   /**
-   * The work, which may throw a checked exception, as a {@link Runnable} to hand to another thread:
-   * it runs as {@link #runNoThrow}.
+   * Wraps work that may throw a checked exception into a {@link Runnable} that another thread can
+   * run; it executes as {@link #runNoThrow(String, ThrowingRunnable)}.
    */
   Runnable wrapNoThrow(String action, ThrowingRunnable work);
 
   /**
-   * The continuation of a future, for {@code whenComplete} or {@code handle}: it runs as {@link
+   * Returns a continuation for {@code whenComplete} or {@code handle} that runs as {@link
    * #run(String, Runnable)}.
    */
   <T> BiConsumer<T, Throwable> runOnCompletion(
       String action, BiConsumer<T, Throwable> continuation);
 
   /**
-   * The continuation of a future, for {@code whenComplete} or {@code handle}: it runs as {@link
+   * Returns a continuation for {@code whenComplete} or {@code handle} that runs as {@link
    * #runNoThrow(String, ThrowingRunnable)}.
    */
   <T> BiConsumer<T, Throwable> runNoThrowOnCompletion(

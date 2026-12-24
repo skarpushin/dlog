@@ -12,12 +12,10 @@ import org.dlog.shared.dto.StackTraceRow;
 import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
 
 /**
- * Default {@link ExceptionHashCalculator}: lowercase SHA-256 hex over the exceptions chain, built
- * from exception classes and stack trace rows only (messages are deliberately excluded). A stack
- * trace row is represented by its class and method in the fallback and by class, method and line
- * number in own code mode, see {@link #buildOwnCodeHashSrc}.
+ * Default {@link ExceptionHashCalculator} which computes lowercase SHA-256 hex over the exceptions
+ * chain, following the hash definition documented on the interface.
  *
- * <p>Extracted from the persistence service so the hash definition has a single dedicated home: it
+ * <p>Extracted from the persistence service so the hash definition has a single dedicated home; it
  * must stay byte-stable across releases, otherwise already registered exceptions would get new hash
  * rows after deploy. JDK reflection accessor frames are excluded because their shape depends on the
  * runtime's reflection strategy; changing this normalization may intentionally change hashes for
@@ -30,11 +28,11 @@ public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
    * applied in order; rules with a group reference keep the stable part of the name, rules with an
    * empty replacement drop the unstable part entirely.
    *
-   * <p>Covered generators: JDK reflection accessor stubs ({@code Generated*Accessor} counters), JDK
-   * dynamic proxies ({@code jdk.proxyN} module counters and {@code $ProxyN} class counters), lambda
-   * and hidden class identity fragments ({@code $$Lambda$N/0x...}, {@code /0x...} addresses, JDK 8
-   * identity hashes), CGLIB/Spring-CGLIB/Mockito-with-CGLIB enhancer and fast classes, Mockito
-   * subclass mocks, Javassist proxies, and ByteBuddy auxiliary types.
+   * <p>The covered generators are JDK reflection accessor stubs ({@code Generated*Accessor}
+   * counters), JDK dynamic proxies ({@code jdk.proxyN} module counters and {@code $ProxyN} class
+   * counters), lambda and hidden class identity fragments ({@code $$Lambda$N/0x...}, {@code /0x...}
+   * addresses, JDK 8 identity hashes), CGLIB/Spring-CGLIB/Mockito-with-CGLIB enhancer and fast
+   * classes, Mockito subclass mocks, Javassist proxies, and ByteBuddy auxiliary types.
    */
   private static final Pattern[] DYNAMIC_NAME_PATTERNS = {
     // JDK reflection accessor stubs (JDK 8: sun.reflect; JDK 9+: jdk.internal.reflect):
@@ -90,9 +88,9 @@ public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
   }
 
   /**
-   * Builds the exception hash source the fallback way: the normalized exception class followed by
-   * one normalized {@code class.method} line per stack trace row (see {@link
-   * #stripDynamicNameFragments(String)}), every element terminated with a line break so that
+   * Builds the exception hash source the fallback way, which is the normalized exception class
+   * followed by one normalized {@code class.method} line per stack trace row (see {@link
+   * #stripDynamicNameFragments(String)}), with every element terminated by a line break so that
    * elements cannot blend into each other.
    *
    * <p>Messages and source locations are excluded. A message carries run-specific data. The source
@@ -111,19 +109,25 @@ public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
         continue;
       }
       appendExceptionClass(ret, ex);
-      if (ex.getStackTrace() != null) {
-        for (StackTraceRow row : ex.getStackTrace()) {
-          if (row != null && !isReflectionPlumbingFrame(row)) {
-            ret.append(frameHashSrc(row)).append('\n');
-          }
-        }
-      }
+      appendFrames(ret, ex.getStackTrace());
     }
     return ret.toString();
   }
 
+  /** Appends the rows of the stack trace which take part in the hash. */
+  private static void appendFrames(StringBuilder ret, StackTraceRow[] stackTrace) {
+    if (stackTrace == null) {
+      return;
+    }
+    for (StackTraceRow row : stackTrace) {
+      if (row != null && !isReflectionPlumbingFrame(row)) {
+        ret.append(frameHashSrc(row)).append('\n');
+      }
+    }
+  }
+
   /**
-   * Own code frames of every exception of the chain, for the own code mode hash.
+   * Builds the own code frames of every exception of the chain, for the own code mode hash.
    *
    * @return for every non-null exception of the chain, in order, the result of {@link
    *     #findOwnCodeFrames(ExceptionDescription, List)}
@@ -160,6 +164,11 @@ public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
     return ret;
   }
 
+  /**
+   * Generated and reflection plumbing frames are not own code even when their class name starts
+   * with an own base package, because a CGLIB proxy of an own class still calls into the own class,
+   * which has its own frame.
+   */
   private static boolean isOwnCodeFrame(StackTraceRow row, List<String> ownCodePackages) {
     String className = row.getClassName();
     return className != null
@@ -169,31 +178,27 @@ public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
   }
 
   /**
-   * Generated and reflection plumbing frames are not own code even when their class name starts
-   * with an own base package: a CGLIB proxy of an own class still calls into the own class, which
-   * has its own frame.
-   *
-   * @return true if the class name carries one of the run-specific fragments that {@link
-   *     #stripDynamicNameFragments(String)} removes
+   * Returns true if the class name carries one of the run-specific fragments that {@link
+   * #stripDynamicNameFragments(String)} removes.
    */
   private static boolean isGeneratedClass(String className) {
     return !stripDynamicNameFragments(className).equals(className);
   }
 
   /**
-   * Builds the exception hash source the own code mode way: the normalized exception class followed
-   * by its own code frames only, each as {@code class.method:line} and terminated with a line break
-   * (a frame without a line number contributes its class and method only).
+   * Builds the exception hash source the own code mode way, which is the normalized exception class
+   * followed by its own code frames only, each as {@code class.method:line} and terminated with a
+   * line break (a frame without a line number contributes its class and method only).
    *
    * <p>Every own code frame keeps its line number, not just the throw site. Line numbers do not
    * change when the same version is redeployed, only with a new version of the application. The
-   * accepted price: in a new version, any edit above such a frame in the same file - even an
-   * unrelated one - shifts its line and re-keys every exception whose stack passes through it, e.g.
+   * accepted price is that in a new version any edit above such a frame in the same file, even an
+   * unrelated one, shifts its line and re-keys every exception whose stack passes through it, e.g.
    * through a security filter. Inside dependencies nothing like that matters, as they are not part
    * of the hash at all.
    *
    * @param ownCodeFrames own code frames per exception of the chain, as in {@link
-   *     ExceptionHashCalculator.Result#ownCodeFrames()}
+   *     ExceptionHashCalculator.Result#getOwnCodeFrames()}
    */
   static String buildOwnCodeHashSrc(
       ExceptionDescription[] exceptionsChain, List<List<StackTraceRow>> ownCodeFrames) {
@@ -221,8 +226,9 @@ public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
   }
 
   /**
-   * Frame's contribution to the hash: class and method without the source location {@link
-   * StackTraceRow#toString()} renders (nulls are rendered as {@code "null"} as well).
+   * Returns the frame's contribution to the hash, which is the class and method without the source
+   * location {@link StackTraceRow#toString()} renders (nulls are rendered as {@code "null"} as
+   * well).
    */
   private static String frameHashSrc(StackTraceRow row) {
     String ret = row.getClassName() + "." + row.getMethodName();
@@ -236,7 +242,7 @@ public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
 
   @Override
   public String calculateExceptionHash(ExceptionDescription[] exceptionsChain) {
-    return calculate(exceptionsChain, List.of()).exceptionHash();
+    return calculate(exceptionsChain, List.of()).getExceptionHash();
   }
 
   @Override
@@ -246,7 +252,10 @@ public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
         ownCodeFrames.stream().anyMatch(frames -> !frames.isEmpty())
             ? buildOwnCodeHashSrc(exceptionsChain, ownCodeFrames)
             : buildHashSrc(exceptionsChain);
-    return new Result(sha256Hex(hashSrc), ownCodeFrames);
+    Result ret = new Result();
+    ret.setExceptionHash(sha256Hex(hashSrc));
+    ret.setOwnCodeFrames(ownCodeFrames);
+    return ret;
   }
 
   private static String sha256Hex(String hashSrc) {

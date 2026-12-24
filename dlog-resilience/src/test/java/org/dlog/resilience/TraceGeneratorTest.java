@@ -64,7 +64,7 @@ class TraceGeneratorTest {
     return config;
   }
 
-  private TraceReference generate(GeneratorConfig config, long seed) {
+  private TraceReferenceDto generate(GeneratorConfig config, long seed) {
     TraceGenerator generator = new TraceGenerator(config, new Random(seed));
     return generator.generateTrace();
   }
@@ -82,10 +82,10 @@ class TraceGeneratorTest {
   @Test
   void sameSeedProducesIdenticalTraces() {
     GeneratorConfig config = smallConfig();
-    TraceReference first = generate(config, 12345L);
+    TraceReferenceDto first = generate(config, 12345L);
     List<LogEvent> firstEvents = capturedEvents();
     capture.events.clear();
-    TraceReference second = generate(config, 12345L);
+    TraceReferenceDto second = generate(config, 12345L);
     List<LogEvent> secondEvents = capturedEvents();
 
     assertEquals(first.getEventCount(), second.getEventCount());
@@ -114,7 +114,7 @@ class TraceGeneratorTest {
   @Test
   void eventsStayWithinConfiguredBounds() {
     GeneratorConfig config = smallConfig();
-    TraceReference reference = generate(config, 7L);
+    TraceReferenceDto reference = generate(config, 7L);
     // The captured events are exactly what the generator passed to slf4j, so comparing the
     // reference metrics against them asserts the slf4j-side semantics of the reference data
     List<LogEvent> events = capturedEvents();
@@ -158,7 +158,7 @@ class TraceGeneratorTest {
   @Test
   void hashMatchesMessages() throws Exception {
     GeneratorConfig config = smallConfig();
-    TraceReference reference = generate(config, 99L);
+    TraceReferenceDto reference = generate(config, 99L);
     List<LogEvent> events = capturedEvents();
 
     MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -172,7 +172,7 @@ class TraceGeneratorTest {
   @Test
   void lineCountCountsMessageLinesAndExceptionBlocks() {
     GeneratorConfig config = smallConfig();
-    TraceReference reference = generate(config, 5L);
+    TraceReferenceDto reference = generate(config, 5L);
     List<LogEvent> events = capturedEvents();
 
     long expected = 0;
@@ -227,7 +227,7 @@ class TraceGeneratorTest {
     TraceGenerator generator = new TraceGenerator(config, new Random(77L));
     Set<String> ids = new HashSet<>();
     for (int i = 0; i < 100; i++) {
-      TraceReference reference = generator.generateTrace();
+      TraceReferenceDto reference = generator.generateTrace();
       assertTrue(reference.getTraceId().matches("[A-Za-z0-9_]{8}"));
       ids.add(reference.getTraceId());
     }
@@ -273,7 +273,7 @@ class TraceGeneratorTest {
     TraceGenerator generator =
         new TraceGenerator(config, new Random(11L), pacedEvents::incrementAndGet);
 
-    TraceReference reference = generator.generateTrace();
+    TraceReferenceDto reference = generator.generateTrace();
 
     assertEquals(reference.getEventCount(), pacedEvents.get());
   }

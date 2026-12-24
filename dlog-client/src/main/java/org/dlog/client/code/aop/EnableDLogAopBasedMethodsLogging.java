@@ -46,8 +46,7 @@ public @interface EnableDLogAopBasedMethodsLogging {
   int order() default DLogTraceBeanPostProcessor.DEFAULT_ORDER;
 
   /**
-   * Specifies where an exception thrown by a traced method is logged. Unlike {@link
-   * DLogTrace#loggingMode()}, this setting applies to all traced methods.
+   * Selects the {@link DLogExceptionLoggingMode} that applies to all traced methods.
    *
    * @see DLogExceptionLoggingMode
    * @see DLogTrace

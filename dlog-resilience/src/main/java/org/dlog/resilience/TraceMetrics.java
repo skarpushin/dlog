@@ -9,9 +9,9 @@ import java.security.NoSuchAlgorithmException;
  * message length in UTF-8 bytes, and a SHA-256 hash over all messages where each message's UTF-8
  * bytes are followed by a {@code \n} separator.
  *
- * <p>Both run modes feed the exact same messages through this class - the generator at the slf4j
- * call sites and the verifier on the messages returned by DLog Web UI - so the hash and length
- * semantics of reference data and verification data are guaranteed to stay in lockstep.
+ * <p>Both run modes feed the exact same messages through this class, the generator at the slf4j
+ * call sites and the verifier on the messages returned by the DLog Web UI, so the hash and length
+ * semantics of the reference and verification data stay in lockstep.
  */
 public class TraceMetrics {
   private final MessageDigest digest = newSha256();
