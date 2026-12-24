@@ -2,6 +2,7 @@ package org.dlog.webapp.config;
 
 import java.util.Collections;
 import java.util.List;
+import org.dlog.client.code.web.DLogUserToLogContextFilter;
 import org.dlog.webapp.security.DLogRoles;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
@@ -13,6 +14,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.security.web.savedrequest.HttpSessionRequestCache;
 import org.springframework.security.web.savedrequest.RequestCache;
 import org.springframework.security.web.util.matcher.AndRequestMatcher;
@@ -31,7 +33,9 @@ public class SecurityConfig {
 
   @Bean
   SecurityFilterChain filterChain(
-      HttpSecurity http, ObjectProvider<LoginSecurityConfigurer> loginSecurityConfigurers)
+      HttpSecurity http,
+      ObjectProvider<LoginSecurityConfigurer> loginSecurityConfigurers,
+      ObjectProvider<DLogUserToLogContextFilter> dLogUserToLogContextFilters)
       throws Exception {
 
     http.authorizeHttpRequests(
@@ -54,6 +58,13 @@ public class SecurityConfig {
     }
     if (!configurers.isEmpty()) {
       configurers.get(0).configure(http);
+    }
+
+    // The user of a request is known only after the authentication filters have run
+    DLogUserToLogContextFilter dLogUserToLogContextFilter =
+        dLogUserToLogContextFilters.getIfAvailable();
+    if (dLogUserToLogContextFilter != null) {
+      http.addFilterAfter(dLogUserToLogContextFilter, AnonymousAuthenticationFilter.class);
     }
 
     return http.build();

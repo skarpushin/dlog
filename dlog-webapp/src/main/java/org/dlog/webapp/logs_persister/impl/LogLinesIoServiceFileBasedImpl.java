@@ -35,6 +35,7 @@ import java.util.zip.GZIPOutputStream;
 import org.apache.commons.io.FileUtils;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
+import org.dlog.webapp.logs_persister.PersistThreads;
 import org.dlog.webapp.logs_persister.PersistedBytesCounter;
 import org.dlog.webapp.utils.IdleTrigger;
 import org.dlog.webapp.utils.KeyedDebouncingCaller;
@@ -129,7 +130,7 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
 
     this.shards = new Shard[shardsCount];
     for (int i = 0; i < shardsCount; i++) {
-      this.shards[i] = new Shard();
+      this.shards[i] = new Shard(i);
     }
   }
 
@@ -361,7 +362,7 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
      * The cache exists to optimize performance; streams are closed by {@link #postponedClose}. A
      * stream that leaves the cache without the deferred close having run (KeyedDebouncingCaller
      * dropped the pending item under cap pressure) is closed by the cache's removal listener
-     * instead (see {@link Shard#Shard()}).
+     * instead (see {@link Shard#Shard(int)}).
      */
     private final Cache<TraceFileKey, TraceStream> outCache;
 
@@ -373,14 +374,16 @@ public class LogLinesIoServiceFileBasedImpl implements LogLinesIoService {
      * This trigger needs no {@code syncRoot} because writes are supposed to be called
      * single-threaded.
      */
-    private final IdleTrigger postponedCloseTrigger =
-        new IdleTrigger(
-            postponedClose::flushExpired,
-            syncRoot,
-            deferredCloseMaxAge,
-            deferredClosePollingPeriod);
+    private final IdleTrigger postponedCloseTrigger;
 
-    private Shard() {
+    private Shard(int index) {
+      postponedCloseTrigger =
+          new IdleTrigger(
+              PersistThreads.NAME_PREFIX + "shard-" + index + "-file",
+              postponedClose::flushExpired,
+              syncRoot,
+              deferredCloseMaxAge,
+              deferredClosePollingPeriod);
       // TBD: Consider pulling out "3 seconds" to settings.
       outCache =
           CacheBuilder.newBuilder()

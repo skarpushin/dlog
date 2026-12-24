@@ -15,6 +15,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.commons.io.FileUtils;
+import org.dlog.client.code.DLogContextHolder;
+import org.dlog.client.code.api.LogSpan;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
@@ -99,6 +101,10 @@ public class LogsCleanUpScheduledTaskImpl implements LogsCleanUpScheduledTask {
       initialDelay = 0,
       timeUnit = TimeUnit.SECONDS)
   public void cleanup() {
+    LogSpan logSpan = DLogContextHolder.getIfPresent();
+    if (logSpan != null) {
+      logSpan.setAction("Logs clean-up");
+    }
     long startNanos = System.nanoTime();
     CleanupStats stats = new CleanupStats();
     try {

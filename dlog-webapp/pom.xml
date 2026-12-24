@@ -25,6 +25,12 @@
             <artifactId>dlog-shared</artifactId>
         </dependency>
 
+        <!-- DLog sends its own log events into itself through the appender of the client -->
+        <dependency>
+            <groupId>com.github.skarpushin</groupId>
+            <artifactId>dlog-client</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>io.lettuce</groupId>
             <artifactId>lettuce-core</artifactId>

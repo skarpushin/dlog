@@ -46,6 +46,9 @@ public class DLogAppender extends AbstractAppender implements LogEventBufferMetr
    */
   public static DLogAppender INSTANCE;
 
+  /** Name of the thread which delivers the buffered events to the sender. */
+  public static final String SENDER_THREAD_NAME = "DLogAppender sender thread";
+
   /** Adapter factory that converts Log4j events into the transport-neutral event representation. */
   public LogEventDataAdapterFactory<LogEvent> logEventDataAdapterFactory;
 
@@ -290,7 +293,7 @@ public class DLogAppender extends AbstractAppender implements LogEventBufferMetr
 
       @Override
       public String senderThreadName() {
-        return "DLogAppender sender thread";
+        return SENDER_THREAD_NAME;
       }
     };
   }

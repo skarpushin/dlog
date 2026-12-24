@@ -370,6 +370,9 @@ mvn -pl dlog-e2e -am test
 The MariaDB scenario authenticates with the DLog database user tables. The PostgreSQL scenario logs
 in through the disposable OIDC realm in Keycloak.
 
+Both scenarios end with the server's own logs: each opens the trace of an index page request which
+the server itself served and checks that the page shows the line the backend logged for it.
+
 The `dlog-e2e-logback` module proves the Logback client appender (`DLogAppenderLogback`, used by
 applications whose slf4j backend is Logback, Spring Boot's default). It binds slf4j to Logback only
 (the `dlog-e2e` classpath must stay Log4j2-only), logs through a real `LoggerContext` over the Netty

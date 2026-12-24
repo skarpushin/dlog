@@ -10,8 +10,10 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Timer;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LoggerContext;
@@ -130,6 +132,7 @@ class DLogWebUiE2ETest {
           driver.findElement(By.linkText(traceId)).click();
           waitUntilPageContains(driver, "e2e-logged-event-marker-" + traceId);
           openExceptionsPageAndVerify(driver, app.port());
+          openOwnTracePageAndVerify(driver, app);
         } finally {
           driver.quit();
         }
@@ -214,6 +217,42 @@ class DLogWebUiE2ETest {
     assertTrue(page.contains("e2e-user"), "The exceptions page should list the affected user");
     assertTrue(
         page.contains("e2e-service"), "The exceptions page should list the affected service");
+  }
+
+  /**
+   * DLog sends its own log events into itself: the request which renders the index page leaves a
+   * trace of the service {@code dlog}, and the page of that trace shows the lines the backend
+   * logged while serving the request.
+   */
+  private void openOwnTracePageAndVerify(WebDriver driver, RunningDLog app) throws Exception {
+    // GIVEN: the backend logs a line for every rendering of the index page
+    long requestedAt = System.currentTimeMillis();
+    driver.get("http://" + UI_HOST + ":" + app.port() + "/");
+
+    // WHEN: the trace of that request is opened
+    JdbcTemplate jdbcTemplate = app.jdbcTemplate();
+    AtomicReference<String> traceId = new AtomicReference<>();
+    waitFor(
+        () -> {
+          List<String> traceIds =
+              jdbcTemplate.queryForList(
+                  """
+                      SELECT trace_id
+                      FROM spans
+                      WHERE service_name = 'dlog' AND action = 'GET /' AND started_at >= ?
+                      ORDER BY started_at DESC
+                      """,
+                  String.class,
+                  requestedAt);
+          traceId.set(traceIds.isEmpty() ? null : traceIds.get(0));
+          return traceId.get() != null;
+        },
+        Duration.ofSeconds(15),
+        "The server did not persist the trace of its own request");
+    driver.get("http://" + UI_HOST + ":" + app.port() + "/trace/" + traceId.get());
+
+    // THEN: the page shows what the backend logged for the request
+    waitUntilPageContains(driver, "Query for index");
   }
 
   private void openUiAndLogin(WebDriver driver, int appPort, String username) {

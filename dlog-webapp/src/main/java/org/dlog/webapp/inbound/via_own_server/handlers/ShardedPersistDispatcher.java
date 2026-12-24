@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.webapp.logs_persister.LogsPersistService;
+import org.dlog.webapp.logs_persister.PersistThreads;
 import org.dlog.webapp.utils.TraceIdShards;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,7 +49,9 @@ public class ShardedPersistDispatcher implements PersistDispatcher {
     this.workers = new Thread[shards];
     for (int i = 0; i < shards; i++) {
       queues[i] = new LinkedBlockingQueue<>();
-      workers[i] = new Thread(workerLoop(queues[i], logsPersistService), "dlog-persist-shard-" + i);
+      workers[i] =
+          new Thread(
+              workerLoop(queues[i], logsPersistService), PersistThreads.NAME_PREFIX + "shard-" + i);
       workers[i].setDaemon(true);
       workers[i].start();
     }

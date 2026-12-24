@@ -25,6 +25,7 @@ import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.dlog.webapp.logs_persister.OwnCodePackages;
+import org.dlog.webapp.logs_persister.PersistThreads;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
 import org.dlog.webapp.utils.IdleTrigger;
 import org.dlog.webapp.utils.KeyedDebouncingCaller;
@@ -157,7 +158,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
 
     this.shards = new Shard[shards];
     for (int i = 0; i < shards; i++) {
-      this.shards[i] = new Shard();
+      this.shards[i] = new Shard(i);
     }
   }
 
@@ -329,8 +330,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
      * events arrive, {@link #flushDeferredUpdatesIfDue()} flushes them and keeps postponing this
      * trigger, so it only fires after {@link #MAX_AGE} of inactivity.
      */
-    private final IdleTrigger postponedPersistTrigger =
-        new IdleTrigger(postponedPersist::flushExpired, syncRoot, MAX_AGE, MAINTENANCE_INTERVAL);
+    private final IdleTrigger postponedPersistTrigger;
 
     /**
      * Defers the exception hash row lastSeenAt refresh so a burst of the same exception costs one
@@ -344,12 +344,28 @@ public class LogsPersistServiceImpl implements LogsPersistService {
      * Behaves like {@link #postponedPersistTrigger}, but flushes expired {@link
      * #postponedExceptionLastSeen} items.
      */
-    private final IdleTrigger postponedExceptionLastSeenTrigger =
-        new IdleTrigger(
-            postponedExceptionLastSeen::flushExpired, syncRoot, MAX_AGE, MAINTENANCE_INTERVAL);
+    private final IdleTrigger postponedExceptionLastSeenTrigger;
 
     private final Cache<String, SpanRow> spansCache =
         CacheBuilder.newBuilder().expireAfterWrite(MAX_AGE).build();
+
+    private Shard(int index) {
+      String threadName = PersistThreads.NAME_PREFIX + "shard-" + index;
+      postponedPersistTrigger =
+          new IdleTrigger(
+              threadName + "-span",
+              postponedPersist::flushExpired,
+              syncRoot,
+              MAX_AGE,
+              MAINTENANCE_INTERVAL);
+      postponedExceptionLastSeenTrigger =
+          new IdleTrigger(
+              threadName + "-exception",
+              postponedExceptionLastSeen::flushExpired,
+              syncRoot,
+              MAX_AGE,
+              MAINTENANCE_INTERVAL);
+    }
 
     /** Runs due deferred maintenance; must be called while holding {@link #syncRoot}. */
     private void flushDeferredUpdatesIfDue() {

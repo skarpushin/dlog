@@ -29,13 +29,19 @@ public class IdleTrigger {
   /**
    * Creates a daemon checker for a task that runs after the quiet period.
    *
+   * @param threadName name of the checker thread
    * @param runnable task to run
    * @param syncRoot lock to hold while running the task
    * @param duration quiet period after the most recent {@link #postpone()} call
    * @param pollingPeriod interval between checks for a due task
    */
   public IdleTrigger(
-      Runnable runnable, Object syncRoot, Duration duration, Duration pollingPeriod) {
+      String threadName,
+      Runnable runnable,
+      Object syncRoot,
+      Duration duration,
+      Duration pollingPeriod) {
+    Preconditions.checkNotNull(threadName, "threadName required");
     Preconditions.checkNotNull(duration, "duration required");
     Preconditions.checkNotNull(runnable, "Runnable required");
     Preconditions.checkNotNull(syncRoot, "syncRoot required");
@@ -45,7 +51,7 @@ public class IdleTrigger {
     this.runnable = runnable;
     this.syncRoot = syncRoot;
     this.pollingPeriodMs = pollingPeriod.toMillis();
-    thread = new Thread(checker);
+    thread = new Thread(checker, threadName);
     thread.setDaemon(true);
     thread.start();
   }

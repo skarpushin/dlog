@@ -55,3 +55,7 @@ The endpoints of a trace are under one prefix now, and `GET /rest/spans` is remo
 ### `maintenance.max-logs-size`
 
 The limit is compared with the sum of the stored file sizes. The README and the comment in `application.properties` promised the allocated disk space, which the server never measured.
+
+### DLog's own logs
+
+The server sends its own log events into itself. The Web UI lists them under the service name `dlog`: one trace per HTTP request to the Web UI and one per invocation of the scheduled clean-up. The log events of the threads which persist logs stay in the local log only. To switch this off, remove the `DLogAppender` from the logging configuration of the server.

@@ -1,5 +1,6 @@
 package org.dlog.webapp.utils;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.time.Duration;
@@ -20,6 +21,7 @@ class IdleTriggerTest {
     AtomicInteger invocations = new AtomicInteger();
     IdleTrigger idleTrigger =
         new IdleTrigger(
+            "idle-trigger-test",
             () -> {
               if (invocations.incrementAndGet() == 1) {
                 throw new RuntimeException("simulated failure of first run");
@@ -37,10 +39,26 @@ class IdleTriggerTest {
   }
 
   @Test
+  void checkerThread_carriesTheGivenName() {
+    // GIVEN
+    String threadName = "dlog-persist-shard-0-span";
+
+    // WHEN
+    new IdleTrigger(threadName, () -> {}, this, Duration.ofMinutes(1), Duration.ofMinutes(1));
+
+    // THEN
+    assertTrue(
+        Thread.getAllStackTraces().keySet().stream()
+            .anyMatch(thread -> thread.getName().equals(threadName)),
+        "The checker thread should be found by its name");
+  }
+
+  @Test
   void failureIsRetriedEvenWithoutNewPostponements() throws Exception {
     AtomicInteger invocations = new AtomicInteger();
     IdleTrigger idleTrigger =
         new IdleTrigger(
+            "idle-trigger-test",
             () -> {
               if (invocations.incrementAndGet() <= 2) {
                 throw new RuntimeException("simulated failure");
