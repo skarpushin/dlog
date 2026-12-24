@@ -2,22 +2,33 @@
 
 ## Basics
 
-* Do not use reflection to get or set properties values, or to invoke methods.
-* Do not use these features of java language:
-    * `var`: Use explicit types instead,
-    * `record`: use regular POJOs instead with getters and setters.
-* Avoid using `default`: methods implementations in interfaces
+* Do not use reflection when there is normal way of achieving the same (i.e. if there is `get` method, just invoke it).
+* Do not use `var`: use explicit types instead. Exception: diamond operator on the right-hand side (`new ArrayList<>()`)
+  is fine.
+* Avoid using `record`: use regular POJOs instead with getters and setters. Exception to this rule: if `record` is used
+  inside one class implementation only, then it is ok to use it. Such a record must be `private` (or `private static`).
+* Avoid using `default` methods implementations in interfaces unless there is a strong reason to maintain
+  backwards-compatibility
+* Use the `jakarta.*` namespace for Java EE APIs, never `javax.*`
 * Packages are created and classes are located per feature area, so i.e. `login` functionality must be clubbed together
   under package `login` (controllers, services, other beans)
 * Do not write code that has too much nesting (define separate methods/classes and call them) instead of just keep
   adding nesting. Avoid nesting levels for both types of brackets exceed 3.
+* Check method and constructor arguments, and object state, with Guava's `com.google.common.base.Preconditions`:
+  `checkNotNull` for nulls, `checkArgument` for argument values, `checkState` for object state. Every check carries a
+  message naming the argument, and a value check also includes the rejected value:
+
+  ```java
+  Preconditions.checkNotNull(start, "start must not be null");
+  Preconditions.checkArgument(start.isBefore(end), "start must be before end: " + start + " .. " + end);
+  ```
+
+  Do not hand-roll these checks: `if (...) throw new IllegalArgumentException/IllegalStateException` guards,
+  `Objects.requireNonNull`, Spring `Assert` and `AssertEx` are all forbidden for argument and state checks. Validation
+  of client input that must reach the caller as an error response is not a precondition check.
 
 ## General
 
-* Whenever Exception (Throwable) is caught, it must be either wrapped and thrown with new exception or be logged with
-  full
-  cause chain. Logging preferred to be performed at the topmost "facade" layer (usually in ControllerAdvice) or topmost
-  code block of the background workers/handlers (i.e. `@Scheduled` methods or queue event handlers)
 * When there is some field that might have one value which belong to a fixed set of values defined in the source code,
   use Enums instead of String constants, unless there is a very strong reason not to do so which must be explained in
   the javadoc
@@ -32,13 +43,13 @@
   code that is hard to read
   and perceive.
 * The same explanation is written in one place only. When several classes take part in the same process or
-  relationship, javadoc goes to the major one (the container or coordinator), ; the javadoc of the other classes only
+  relationship, javadoc goes to the major one (the container or coordinator); the javadoc of the other classes only
   refers to that place using `see` tag.
 * Explanation related to some method must be placed on that method, not on interface/class.
 * Interface/class javadoc might contain only overall description of what this thing is for and workflow-related
   comments.
 * No need to explain why something is NOT done.
-* When writing javadoc, image yourself an English teacher who writes only proper English sentences. Javadoc should be
+* When writing javadoc, imagine yourself an English teacher who writes only proper English sentences. Javadoc should be
   written in the present tense, specifically using the third-person indicative (declarative) mood
   rather than the imperative mood.
 * Write a crisp summary sentence, make it a standalone, third-person description ending with a period (e.g.,
@@ -70,6 +81,21 @@
 * SLAP: the statements of a method stay at one level of abstraction; a step of a lower level becomes a method
   of its own.
 
+## Logging
+
+* All logging should be done in the context of DLog's LogSpan (where root span must depict the action that is being
+  performed), make sure context is carried/restored with all async execution where we log something.
+    * Ideally, create some kind of wrappers so that this can be done in one central place (like already done for HTTP
+      requests, Rabbit Queue handlers, and `@Scheduled` methods) and then reused implicitly rather than having to
+      explicitly wrap and carry DLog span
+* Log through SLF4J only: no `System.out.println`, no `e.printStackTrace()`
+* Log levels: `ERROR` for unexpected failures that need investigation; `WARN` for expected but abnormal conditions
+  (denied authorization, validation failure, triggered retry); `INFO` for significant business events, kept sparse
+  enough that production logs stay readable; `DEBUG` for diagnostic detail (request/response payloads, SQL
+  parameters); `TRACE` for framework-level detail during short-term troubleshooting only
+* Client-caused errors (HTTP 400, 401, 403, 404) are never logged at `ERROR`, use `WARN` instead
+* A failed call to an external API is logged at `WARN` with target URL, HTTP status, response time and correlation id
+
 ## Utility classes
 
 * Do not use interfaces like utility classes. Create final class with private constructor instead
@@ -94,6 +120,17 @@
   needed to be rendered and then map of referenced entities, i.e. for the list of DocumentRow you need to render also
   authors of those documents, in such case `DocumentsListDto` can be defined with the `List<DocumentRow> items` field
   and `Map<Long, UserRow> users`
+
+## Exceptions
+
+* Whenever Exception (Throwable) is caught, it must be either wrapped and thrown with new exception or be logged with
+  full
+  cause chain. Logging preferred to be performed at the topmost "facade" layer (usually in ControllerAdvice) or topmost
+  code block of the background workers/handlers (i.e. `@Scheduled` methods or queue event handlers)
+    * `InterruptedException` should not be logged with a full stack trace. If InterruptedException does not break some
+      logic and merely stops a background process even simple message does not have to be logged
+    * Connection and Reconnection attempts do not have to be logged with full stack trace to, and their output must be
+      deduplicated (no reason to pollute logs with duplicate messages that connection re-attempt failed)
 
 ### REST API conventions
 
@@ -147,15 +184,52 @@
 
 ## Conventions
 
-* findXXX method might return null, neve exception, whilst getXXX method will either return result or throw exception if
+* findXXX method might return null, never exception, whilst getXXX method will either return result or throw exception
+  if
   result cannot be retrieved
 
 ## EasyCrud usage
 
 * When using rowService for looking for data and we want to throw exception if row not found, just use getXXX method
-  instead of findXXX method.
+  instead of findXXX method. A custom finder that must fail when nothing is found throws `EntityNotFoundException`
+  with the service's `TERM`.
+* A row class (`XxxRow`) is a POJO mirroring a database table row (`snake_case` column to `camelCase` field) without
+  business logic. It implements `HasId<Long>` or `HasAutoincrementId` for numeric ids, or `HasUuid` for string ids,
+  and extends the project's `AuditRow` when the table has audit columns. The framework's `HasTimestamps` and
+  `HasAuthor` are not used.
+* Instance fields of a row class are declared bare: no initializers, no pre-populated collections, no defaults
+  substituted in a constructor for a value the caller did not supply. A field's value must always mean "this is what
+  the table says": reads map only the columns present in the result set, and the update flow relies on row equality.
+  `static final` constants are fine; non-final `static` fields are not. The default for a creatable resource lives on
+  the request DTO, or in the service that builds the row and applies it through a setter before `create()`.
+* Define `equals` and `hashCode` over the business columns of a row: the update flow skips the write when the
+  existing row equals the updated one.
+* `version` and the `created*`/`modified*` fields are managed by the DAO and the audit wiretap. Application code never
+  sets or increments them.
+* The service interface `XxxRowService extends EasyCrudService<Long, XxxRow>` declares `String TERM = "term.xxx"`, the
+  message code used in errors, and is registered in a configuration class through
+  `easyCrudScaffold.fromService(XxxRowService.class, XxxRowService.TERM, TableNames.XXX, ...wireTaps)`. Wiretaps run
+  in the order they are passed: authorization, validation, `AuditRowWireTap`, change tracking. The change-tracking
+  wiretap supports only rows with `Long` ids.
+* Queries start with `service.query()` and reference properties through getter method references, never string
+  literals. Reusable queries are `default` methods on the service interface (an accepted exception to the
+  no-`default`-methods rule).
+* Queries the DSL cannot express are `@SqlQuery` native queries with named parameters (`:paramName`) in multi-line
+  text blocks. Data-modifying statements set `modifying = true`; a result that is not the row class needs a custom
+  `rowMapper`.
+* The update flow reads the existing row, clones it with `RowCloner`, applies the requested changes to the clone and
+  skips the write when `existing.equals(updated)`, otherwise calls `update`.
+* Side effects such as messages, emails and calls to other services are triggered only after the transaction has
+  committed, through `AfterCommitExecutor` (`afterCommitExecutor`).
+* Batch processing over large data sets pages by id (`query().greater(Row::getId, lastId).findPage(...)`), not by
+  offset.
+* Non-standard column types are supported by a `SqlTypeOverride` for serialization plus a Spring `Converter` for
+  deserialization. Custom pre/post logic around persistence is an `EasyCrudWireTap` (`EasyCrudWireTapAbstract`), not
+  code scattered over services.
 
 ## Spring beans
+
+IMPORTANT: Rules in this section do not apply to Controllers (MVC and REST) and their advices.
 
 * When creating beans, create separate interface and implementation class for that bean. Bean must be explicitly
   registered in the relevant `@Configuration` class, do not use annotations on classes.
@@ -172,6 +246,10 @@
 * DTOs (including outgoing ones) must be regular POJOs with getters and setters and empty constructor. If an attacker
   will be capable to call setters, it means that system is already compromised. Also, client code (which at some point
   might be java) will need to deserialize those DTOs.
+* If there is strong desire (or reason) to use fluent approach when building an instance of a POJO, create Builder
+  (inner public static class of that POJO) and use that to assemble instance of that POJO. This allowance DOES NOT mean
+  that it is ok to make fields `final` and remove setters. Addition of `Builder` must be a convenience, do not impose
+  limitations.
 
 ## Naming
 
@@ -184,6 +262,7 @@
 * Class that performs translation from Row into Dto must be suffixed as `Translator`
 * Translator methods should be named as `to` and then name of the class they translate to, so if return type is
   `UserDto` then translation method must be called `toUserDto`
+* EasyCrud authorization and validation wiretaps are named `XxxRowAuth` and `XxxRowValidation`.
 * Do not call methods with generic words which are not descriptive, like `handle`, `handleSomePojo`,
   `process`, `processSomePojo`, `check`, etc...:
     * Method name must enable quick understanding of what the method does.
@@ -195,12 +274,26 @@
 
 ## Tests
 
-* When creating integration tests, all calls to MockMvc must be encapsulated in MvcActions class.
+* Every REST controller and every message listener has an integration test.
+* Integration tests live in the `integr_tests` package of the test source root and run against real dependencies via
+  Testcontainers. External HTTP dependencies are mocked with WireMock; tests never call third-party services.
+* Unit test classes are named `{ClassUnderTest}Test`; test methods are named
+  `{methodUnderTest}_{scenario}_{expectedBehavior}` or with a plain descriptive name, never `test1`.
+* When creating integration tests, all calls to MockMvc must be encapsulated in MvcActions class. Each endpoint gets a
+  pair of methods there: a happy-path method that asserts 200 and parses the response into a typed object, and a raw
+  overload taking a `ResultMatcher` and returning `MvcResult` for negative cases. Request bodies are sent as POJOs and
+  responses are parsed into POJOs.
+* Integration tests assert observable behavior through the API and the persisted state (create, then get or list, then
+  assert fields), not which internal methods were called. Each test builds the data it needs on its own and does not
+  depend on other tests or on their order.
 * Create unit tests ONLY when test subject is a small piece of code which can be easily tested without too much (2 mocks
   are fine) mocking, otherwise prefer integration or end-to-end tests with real dependencies being injected.
 * When creating unit tests, treat units under test as black boxes as much as possible - verify method invocation
   results.
-* When creating any tests stick to the GIVEN-WHEN-THEN scheme.
+  Where a side effect on a collaborator is the observable behavior, verify that it was called with the expected
+  arguments, not merely that it was called.
+* When creating any tests stick to the GIVEN-WHEN-THEN scheme, with the three phases visually delimited (`// GIVEN`,
+  `// WHEN`, `// THEN` comments).
 * Run tests and ensure they pass before claiming that task is completed. Fix code or tests as needed.
 * Do NOT run tests if they are marked as `@Disabled` or located in a class that is marked as `@Disabled`. I repeat:
   NEVER run disabled tests.
@@ -209,3 +302,9 @@
 
 * For the consumption of REST API we must use Spring's RestTemplate
 * Tokens/api-keys must be set via interceptors
+* Every external call has explicit connect and read timeouts configured through application properties: 30 seconds to
+  connect and 60 seconds to read. A 5 minute read timeout is allowed only for bulk operations and must be documented
+  in a code comment. Never leave a timeout unset
+* On HTTP 401 the client renews its token and retries the request once. This is the only retry allowed by the
+  no-circuit-braking rule
+* Credentials for external APIs come from environment variables, never hardcoded
