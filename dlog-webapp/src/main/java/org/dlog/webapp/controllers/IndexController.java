@@ -89,7 +89,7 @@ public class IndexController {
       @RequestParam(name = "log-contains", required = false) String filterByLogContains,
       @RequestParam(name = "older-than", required = false) Long olderThan,
       @RequestParam(name = "older-span", required = false) String olderSpan) {
-    log.info("Query for index");
+
     ZoneId tz = TimeZones.resolve(timezoneCookie);
     int pageSize = IndexPreferences.resolvePageSize(pageSizeCookie);
     int scanLimit = IndexPreferences.resolveScanLimit(scanLimitCookie);
@@ -143,7 +143,6 @@ public class IndexController {
 
     model.addAttribute("result", buildSpansListDto(page, tz, pageSize));
 
-    log.info("End of index method");
     return "index";
   }
 
@@ -153,14 +152,12 @@ public class IndexController {
    */
   private SpansPage findSpansPage(
       Query<String, SpanRow> query, String filterByLogContains, int pageSize, int scanLimit) {
-    log.info("Before query");
     SpansPage ret;
     if (logFilterIsTooShort(filterByLogContains)) {
       ret = newestSpansPage(query, pageSize);
     } else {
       ret = spansMatchingLogContents(query, filterByLogContains, pageSize, scanLimit);
     }
-    log.info("After query");
     return ret;
   }
 
