@@ -1,33 +1,34 @@
-## Deploy to Maven Central
+# Deploy to Maven Central
 
-DLog is published to Maven Central (via the Central Portal at https://central.sonatype.com) under the
-namespace `com.github.skarpushin`. Only four artifacts are published:
+DLog is published to Maven Central (via the Central Portal at https://central.sonatype.com) under
+the namespace `com.github.skarpushin`. Only four artifacts are published:
 
 * `com.github.skarpushin:dlog-parent`
 * `com.github.skarpushin:dlog-shared`
 * `com.github.skarpushin:dlog-client`
-* `com.github.skarpushin:dlog-bom` - Bill of Materials that manages versions of `dlog-client` and
-  `dlog-shared` for client applications (see README-client.md, **Client Java Spring Applications**)
+* `com.github.skarpushin:dlog-bom`: the Bill of Materials that manages the versions of `dlog-client`
+  and `dlog-shared` for client applications (see [README-client.md](README-client.md))
 
-`dlog-webapp`, `dlog-e2e`, `dlog-resilience` and the root `dlog` aggregator are excluded from
-publishing (see the `excludeArtifacts` section of the `release` profile in `dlog-parent/pom.xml`).
+The root `dlog` aggregator, `dlog-webapp`, `dlog-e2e`, `dlog-e2e-logback` and `dlog-resilience` are
+excluded from publishing (see the `excludeArtifacts` section of the `release` profile in
+`dlog-parent/pom.xml`).
 
-Guide: https://central.sonatype.org/publish/publish-portal-maven/
+The publishing guide is here: https://central.sonatype.org/publish/publish-portal-maven/
 
 ### One-time prerequisites
 
- 1. This repository is pushed to GitHub at `https://github.com/skarpushin/dlog` - the pom metadata
-    (`url`, `scm`) references it.
- 1. `settings.xml`: server "central" defined (Central Portal -> *Generate User Token*; username =
-    token name, password = token value)
- 1. `settings.xml`: profile "central" defined with "gpg.passphrase" property settings
- 1. gpg key is in local key ring. i.e.: `gpg --import maven-release-singing-key.asc`
- 1. (**!**) Make sure Java 17 is used
+1. This repository is pushed to GitHub at `https://github.com/skarpushin/dlog`, because the pom
+   metadata (`url`, `scm`) references it.
+2. The `settings.xml` file defines the server `central`: in the Central Portal, generate a user
+   token; the username is the token name and the password is the token value.
+3. The `settings.xml` file defines the profile `central` with the `gpg.passphrase` property.
+4. The GPG key is in the local key ring, for example after
+   `gpg --import maven-release-singing-key.asc`.
+5. (**!**) Make sure Java 17 is used.
 
-settings.xml example:
+Example of the `settings.xml` file:
 
 ```xml
-
 <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
           xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0
@@ -55,59 +56,65 @@ settings.xml example:
 
 ### Per-release checklist
 
-1. **Flip versions**: remove `-SNAPSHOT` from `<version>` in all 8 pom files (root `pom.xml`,
+1. **Flip the versions**: remove `-SNAPSHOT` from `<version>` in all 9 pom files (the root `pom.xml`,
    `dlog-parent`, `dlog-shared`, `dlog-client`, `dlog-bom`, `dlog-webapp`, `dlog-e2e`,
-   `dlog-resilience`). In `dlog-bom/pom.xml` also update the managed versions of `dlog-shared` and
-   `dlog-client` (written as literals). Central refuses SNAPSHOT versions. Example:
-   `1.0.0-SNAPSHOT` -> `1.0.0`.
+   `dlog-e2e-logback` and `dlog-resilience`). In `dlog-bom/pom.xml`, also update the managed versions
+   of `dlog-shared` and `dlog-client` (they are written as literals). Central refuses SNAPSHOT
+   versions. Example: `1.0.0-SNAPSHOT` becomes `1.0.0`.
 
-2. **Dry run - javadoc check** (catches javadoc errors early):
-   `mvn clean javadoc:jar -Prelease -pl dlog-parent,dlog-shared,dlog-client`
+2. **Dry run: javadoc check** (it catches javadoc errors early):
 
-   The `-pl` list matters: the full-reactor `javadoc:jar` cannot resolve `dlog-webapp` because that
-   module intentionally skips local-repo installation (`maven-install-plugin` skip). Javadoc of the
-   other modules is validated by the full dry run below anyway.
+   ```bash
+   mvn clean javadoc:jar -Prelease -pl dlog-parent,dlog-shared,dlog-client
+   ```
 
-3. **Full dry run** - performs all steps of the release process without deploying:
-   `mvn clean install -Prelease`
+   The `-pl` list matters: the full-reactor `javadoc:jar` cannot resolve `dlog-webapp`, because that
+   module intentionally skips the installation into the local Maven repository (the `skip` option of
+   the `maven-install-plugin`). The javadoc of the other modules is validated by the full dry run
+   below anyway.
 
-   This will:
-   - Compile all code
-   - Run all tests
-   - Generate and validate javadocs
-   - Create source jars
-   - Sign the artifacts with GPG
-   - Install to your local Maven repository
+3. **Full dry run**: it performs all the steps of the release process without deploying.
 
-   If this command completes successfully, you're ready for the actual release.
+   ```bash
+   mvn clean install -Prelease
+   ```
 
-   (For a local pre-check on a machine without the GPG key you can add `-Dgpg.skip=true`, but
-   signing itself is only validated without it.)
+   This command compiles all the code, runs all the tests, generates and validates the javadoc,
+   creates the source jars, signs the artifacts with GPG and installs them into the local Maven
+   repository. When this command completes successfully, you are ready for the actual release.
 
-4. **Actual release**: `mvn clean deploy -Prelease`
+   (For a local pre-check on a machine without the GPG key, you can add `-Dgpg.skip=true`; the
+   signing itself is not validated then.)
 
-   Deployments can be viewed here: https://central.sonatype.com/publishing/deployments
-   (with `autoPublish=true` + `waitUntil=published` the build itself waits until the Portal
-   finishes validation and publishing).
+4. **Actual release**:
 
-   **!!! IMPORTANT !!!** In case of an error DO NOT resume maven build. Start all over again,
-   otherwise only part of your artifacts will be released.
+   ```bash
+   mvn clean deploy -Prelease
+   ```
 
-5. **Tag and bump**: tag git (`dlog-<version>`, e.g. `dlog-1.0.0`), flip versions to the next
-   `-SNAPSHOT` in all 8 pom files (including the managed versions in `dlog-bom/pom.xml`), push.
+   The deployments can be viewed here: https://central.sonatype.com/publishing/deployments (with
+   `autoPublish=true` and `waitUntil=published`, the build itself waits until the Portal finishes
+   the validation and the publishing).
+
+   **Important:** In case of an error, do not resume the Maven build. Start all over again; otherwise
+   only a part of your artifacts will be released.
+
+   The publishing plugin performs its final step (bundling, upload and status polling) in the last
+   module of the reactor that has the plugin, which is `dlog-resilience`. An error that Maven
+   reports on the project `dlog-resilience` (for example a polling timeout) therefore concerns the
+   publishing and not that module; check the Portal before you start all over again.
+
+5. **Tag and bump**: tag the release in git (`<version>`, for example `1.11.0`), flip the versions to
+   the next `-SNAPSHOT` in all 9 pom files (including the managed versions in `dlog-bom/pom.xml`)
+   and push.
 
 ### Post-release verification
 
-* https://central.sonatype.com/artifact/com.github.skarpushin/dlog-client shows the artifact
-  (search indexes may take ~30 minutes to populate)
-* https://central.sonatype.com/artifact/com.github.skarpushin/dlog-bom shows the BOM
-* From a clean machine: `mvn dependency:get -Dartifact=com.github.skarpushin:dlog-client:<version>`
-  resolves
+* https://central.sonatype.com/artifact/com.github.skarpushin/dlog-client shows the artifact; the
+  search indexes may take about 30 minutes to populate.
+* https://central.sonatype.com/artifact/com.github.skarpushin/dlog-bom shows the BOM.
+* From a clean machine, this command resolves the artifact:
 
-### Web UI docker image
-
-Publishing the DLog WebUI docker image to Docker Hub (`skarpushin/dlog`) is a separate and
-independent release process, documented in `DEVOPS-DOCKERHUB.md` in the repo root (automated
-by `run-dlog-locally/release-to-dockerhub.sh`). It is deliberately not part of the checklist
-above: a Maven Central release may include only client-side changes that do not affect the
-Web UI, and the docker image may be released without publishing any Maven artifact.
+  ```bash
+  mvn dependency:get -Dartifact=com.github.skarpushin:dlog-client:<version>
+  ```

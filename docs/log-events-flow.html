@@ -1,0 +1,1818 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>DLog · How a log event travels from an application to disk and database</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --bg: #f3f5f8;
+  --surface: #ffffff;
+  --surface-2: #f7f9fc;
+  --text: #1b2129;
+  --muted: #5b6675;
+  --border: #d7dde5;
+  --code-bg: #eef2f7;
+  --accent: #d9480f;
+  --accent-soft: #fff0e6;
+  --focus: #1c7ed6;
+  --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .06);
+
+  --c-client: #2b66c9;  --c-client-tx: #173f8a;  --z-client-bg: #e9f1fc; --z-client-bd: #b9d0f2;
+  --c-ctx:    #6741c9;  --c-ctx-tx:    #3a238f;
+  --c-net:    #c26f14;  --c-net-tx:    #7d4708;  --z-net-bg: #fdf2df;    --z-net-bd: #eccf9c;
+  --c-server: #267c4d;  --c-server-tx: #155a35;  --z-server-bg: #e7f4ec; --z-server-bd: #b2d9c2;
+  --c-store:  #0b7285;  --c-store-tx:  #08515f;
+  --c-ext:    #7a8694;  --c-ext-tx:    #46505d;
+  --edge: #96a0af;
+  --sev-info: #2b66c9; --sev-warn: #b8730c; --sev-error: #c92a2a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1116; --surface: #171b22; --surface-2: #1d222a; --text: #e4e8ee; --muted: #9aa5b4; --border: #2b323d;
+    --code-bg: #1d232c; --accent: #ff8a3d; --accent-soft: #3a2210; --focus: #74c0fc; --shadow: none;
+    --c-client: #74a9ff; --c-client-tx: #a9c9ff; --z-client-bg: #121b2c; --z-client-bd: #29406b;
+    --c-ctx: #b197fc; --c-ctx-tx: #d3c2ff;
+    --c-net: #ffa94d; --c-net-tx: #ffc078; --z-net-bg: #2a2010; --z-net-bd: #6b4a1c;
+    --c-server: #63d391; --c-server-tx: #96e9b4; --z-server-bg: #10241a; --z-server-bd: #255c3c;
+    --c-store: #3bc9db; --c-store-tx: #86e5f0;
+    --c-ext: #8b96a5; --c-ext-tx: #b9c2ce;
+    --edge: #5a6473;
+    --sev-info: #74a9ff; --sev-warn: #ffa94d; --sev-error: #ff8787;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+code, kbd, pre { font-family: var(--mono); }
+code { font-size: .9em; background: var(--code-bg); padding: .08em .35em; border-radius: 4px; }
+pre {
+  margin: 0; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--code-bg); overflow: auto; font-size: 12.5px; line-height: 1.5; tab-size: 2;
+}
+pre code { background: none; padding: 0; font-size: inherit; }
+h1, h2, h3 { line-height: 1.25; margin: 0; }
+h2 { font-size: 22px; }
+h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+p { margin: 0; }
+a { color: inherit; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.skip { position: absolute; left: -999px; top: 8px; background: var(--surface); padding: 6px 12px; border-radius: 6px; z-index: 5; }
+.skip:focus { left: 8px; }
+
+.wrap { max-width: 1600px; margin: 0 auto; padding: 0 24px 56px; }
+.page-head { padding: 28px 0 18px; }
+.page-head h1 { font-size: 28px; letter-spacing: -.01em; }
+.page-head .lead { margin-top: 8px; max-width: 980px; color: var(--muted); font-size: 16px; }
+.toc { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.toc a {
+  text-decoration: none; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); font-size: 13.5px;
+}
+.toc a:hover { border-color: var(--focus); color: var(--focus); }
+
+section.card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: var(--shadow); padding: 20px; margin-top: 20px; scroll-margin-top: 16px;
+}
+section.card > .sec-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin-bottom: 14px; }
+section.card > .sec-head p { color: var(--muted); max-width: 820px; }
+
+/* ---------- explore: diagram + panel ---------- */
+.modebar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.modebar button {
+  border: 1px solid var(--border); background: var(--surface-2); padding: 6px 14px; border-radius: 8px;
+  cursor: pointer; font-weight: 600; font-size: 13.5px;
+}
+.modebar button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.modebar .spacer { flex: 1; }
+.modebar .hint { align-self: center; color: var(--muted); font-size: 13px; }
+.explore-grid { display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 20px; align-items: start; }
+/* Grid items must be allowed to shrink below the min width of what they contain, otherwise the
+   page itself gets a horizontal scrollbar on narrow screens instead of the containers scrolling. */
+.explore-grid > *, .scope-grid > *, .two-col > * { min-width: 0; }
+.diagram-scroll { overflow-x: auto; border-radius: 10px; }
+#flow-svg { display: block; width: 100%; min-width: 780px; height: auto; aspect-ratio: 1100 / 796; font-family: var(--sans); }
+.panel {
+  position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px 18px;
+}
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.p-kicker { font-family: var(--mono); font-size: 12px; color: var(--muted); word-break: break-word; }
+.p-title { font-size: 19px; margin-top: 2px; }
+.p-sum { margin-top: 8px; }
+.panel h3 { margin: 16px 0 6px; }
+.panel ul, .panel ol { margin: 0; padding-left: 20px; }
+.panel li { margin: 5px 0; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 5px 12px; margin: 0; font-size: 14px; }
+.facts dt { font-weight: 600; white-space: nowrap; }
+.facts dd { margin: 0; }
+.p-code { margin-top: 8px; }
+.p-see { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); }
+.p-see > span { font-size: 13px; color: var(--muted); }
+.link-btn, .close-btn {
+  border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 3px 11px;
+  cursor: pointer; font-size: 13px;
+}
+.link-btn:hover { border-color: var(--accent); color: var(--accent); }
+.close-btn { padding: 2px 10px; font-size: 14px; line-height: 1.3; }
+.legend { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 14px; }
+.legend li { display: flex; gap: 10px; align-items: flex-start; }
+.sw { flex: none; width: 18px; height: 12px; border-radius: 3px; margin-top: 4px; border: 1.5px solid var(--c); background: var(--surface); }
+.sw.dashed { border-style: dashed; background: transparent; }
+.stages { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.stages button {
+  width: 100%; text-align: left; border: 1px solid var(--border); background: var(--surface); border-radius: 8px;
+  padding: 7px 10px; cursor: pointer; display: flex; gap: 10px; align-items: baseline;
+}
+.stages button:hover { border-color: var(--accent); }
+.stages .n { flex: none; font-weight: 700; color: var(--accent); width: 1.1em; }
+
+/* ---------- walkthrough (inside the panel) ---------- */
+.wt-chapters { display: flex; flex-wrap: wrap; gap: 6px; }
+.wt-chapters button {
+  border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 3px 11px;
+  cursor: pointer; font-size: 12.5px;
+}
+.wt-chapters button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.wt-step { margin-top: 12px; }
+.wt-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.wt-where { font-family: var(--mono); text-align: right; }
+.wt-caption { margin-top: 4px; }
+.wt-state { display: grid; gap: 8px; margin-top: 12px; }
+.st { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.st-h { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.st pre { border: none; background: transparent; padding: 2px 0 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0; font-size: 12.5px; }
+.kv dt { font-family: var(--mono); color: var(--muted); }
+.kv dd { margin: 0; font-family: var(--mono); word-break: break-all; }
+.kv dd.off { color: var(--muted); }
+.kv dd.on { color: var(--c-server); font-weight: 600; }
+.stack { display: flex; flex-direction: column-reverse; gap: 3px; }
+.stack div { font-family: var(--mono); font-size: 12.5px; padding: 2px 8px; border-radius: 5px; border: 1px solid var(--c-ctx); background: var(--surface); }
+.stack div.cur { background: var(--c-ctx); border-color: var(--c-ctx); color: #fff; }
+.wt-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; }
+.wt-nav button {
+  border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 5px 13px; cursor: pointer;
+}
+.wt-nav button:disabled { opacity: .45; cursor: default; }
+.wt-dots { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+.wt-dots button { width: 11px; height: 11px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-2); cursor: pointer; }
+.wt-dots button[aria-current="true"] { background: var(--accent); border-color: var(--accent); }
+.wt-keys { margin-top: 8px; font-size: 12px; color: var(--muted); }
+
+/* ---------- SVG diagram ---------- */
+.band { stroke-width: 1; }
+.band.client { fill: var(--z-client-bg); stroke: var(--z-client-bd); }
+.band.net { fill: var(--z-net-bg); stroke: var(--z-net-bd); }
+.band.server { fill: var(--z-server-bg); stroke: var(--z-server-bd); }
+.band-label { font-size: 12px; font-weight: 700; letter-spacing: .09em; }
+.band.client + .band-label { fill: var(--c-client-tx); }
+.band.server + .band-label { fill: var(--c-server-tx); }
+.caption { font-size: 11.5px; fill: var(--muted); }
+.edge path { fill: none; stroke: var(--edge); stroke-width: 1.6; }
+.edge path.arrows { marker-end: url(#arrow); }
+.node { cursor: pointer; }
+.node .box { fill: var(--surface); stroke: var(--c); stroke-width: 1.5; transition: stroke-width .12s; }
+.node .t { font-size: 15.5px; font-weight: 650; fill: var(--c-tx); }
+.node .s { font-size: 12.2px; fill: var(--muted); }
+.node:hover .box, .node:focus-visible .box { stroke-width: 2.8; }
+.node.n-client { --c: var(--c-client); --c-tx: var(--c-client-tx); }
+.node.n-ctx { --c: var(--c-ctx); --c-tx: var(--c-ctx-tx); }
+.node.n-net { --c: var(--c-net); --c-tx: var(--c-net-tx); }
+.node.n-server { --c: var(--c-server); --c-tx: var(--c-server-tx); }
+.node.n-store { --c: var(--c-store); --c-tx: var(--c-store-tx); }
+.node.n-out { --c: var(--c-ext); --c-tx: var(--c-ext-tx); }
+.node.n-ext .box { stroke-dasharray: 5 4; fill: transparent; }
+.node.n-ext .t { font-size: 13.5px; }
+.node.n-ext .s { font-size: 11.3px; }
+.node.chip .box { stroke-width: 1; }
+.node.chip .t { font-size: 11.6px; }
+.note .box { fill: transparent; }
+.note .t { font-size: 12.5px; font-weight: 650; fill: var(--c-server-tx); }
+.note .s { font-size: 11.6px; fill: var(--muted); }
+#flow-svg.has-sel .node:not(.sel):not(.lit):not(.keep) { opacity: .32; }
+#flow-svg.has-sel .node.sel { opacity: 1; }
+#flow-svg.has-sel .edge:not(.lit) { opacity: .18; }
+#flow-svg.has-sel .caption, #flow-svg.has-sel .note { opacity: .5; }
+.node.sel .box, .node.lit .box { stroke: var(--accent); stroke-width: 3; }
+.node.sel .t, .node.lit .t { fill: var(--accent); }
+.edge.lit path { stroke: var(--accent); stroke-width: 2.6; }
+.edge.lit path.arrows { marker-end: url(#arrow-lit); }
+.node, .edge, .caption, .note { transition: opacity .18s; }
+.wt-on .edge.lit path.arrows { stroke-dasharray: 7 5; animation: flow .55s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -12; } }
+@media (prefers-reduced-motion: reduce) { .wt-on .edge.lit path.arrows { animation: none; } }
+
+/* ---------- scoping ---------- */
+.scope-grid { display: grid; grid-template-columns: minmax(320px, 1.05fr) minmax(300px, 1fr); gap: 20px; }
+.trace-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 12px; margin-bottom: 8px;
+  border: 1px solid var(--c-ctx); border-radius: 10px; background: var(--surface);
+}
+.trace-head .lbl { font-size: 12.5px; color: var(--muted); }
+.tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+.tree ul { margin-left: 13px; padding-left: 18px; border-left: 1px solid var(--border); }
+.t-item { position: relative; padding: 3px 0; }
+.tree ul > .t-item::before { content: ""; position: absolute; left: -18px; top: 23px; width: 12px; height: 1px; background: var(--border); }
+.t-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; width: 100%; text-align: left;
+  background: none; border: 1px solid transparent; border-radius: 8px; padding: 7px 10px; cursor: pointer;
+}
+.t-row:hover { background: var(--surface-2); }
+.t-item.sel > .t-row { border-color: var(--accent); background: var(--accent-soft); }
+.id { font-family: var(--mono); font-size: 12.5px; padding: 0 6px; border-radius: 5px; background: var(--code-bg); border: 1px solid var(--border); }
+.t-row .act { font-weight: 600; }
+.t-row .svc { font-size: 12px; color: var(--muted); }
+.t-row .op { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: 11.5px; color: var(--muted); padding-left: 2px; }
+.span-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: var(--surface-2); align-self: start; }
+.span-card h3 { margin: 12px 0 4px; }
+.span-card h3:first-of-type { margin-top: 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips span { font-size: 12.5px; border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 1px 10px; }
+.chips span i { font-style: normal; color: var(--muted); }
+.chips span.off { opacity: .6; border-style: dashed; }
+.ev { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ev td { padding: 4px 6px 4px 0; vertical-align: top; border-top: 1px solid var(--border); }
+.ev tr:first-child td { border-top: none; }
+.ev .tm { font-family: var(--mono); color: var(--muted); white-space: nowrap; }
+.ev .lg { font-family: var(--mono); color: var(--muted); font-size: 12px; }
+.sev { font-family: var(--mono); font-size: 11.5px; font-weight: 700; padding: 0 6px; border-radius: 4px; color: #fff; background: var(--sev-info); }
+.sev.WARN { background: var(--sev-warn); }
+.sev.ERROR { background: var(--sev-error); }
+.exc { display: block; font-family: var(--mono); font-size: 12px; color: var(--sev-error); margin-top: 2px; }
+.timeline { margin-top: 18px; overflow-x: auto; }
+#tl-svg { display: block; width: 100%; min-width: 640px; height: auto; font-family: var(--sans); }
+.tl-axis { stroke: var(--border); stroke-width: 1; }
+.tl-tick { font-size: 11px; fill: var(--muted); font-family: var(--mono); }
+.tl-lbl { font-size: 12.5px; fill: var(--text); font-weight: 600; }
+.tl-lbl2 { font-size: 11.5px; fill: var(--muted); }
+.tl-track { fill: var(--surface-2); stroke: var(--border); }
+.tl-row { fill: transparent; cursor: pointer; }
+.tl-g:hover .tl-track { stroke: var(--accent); }
+.tl-bar { stroke-width: 1.5; }
+.tl-g { transition: opacity .15s; }
+#tl-svg.has-sel .tl-g:not(.sel) { opacity: .3; }
+
+/* ---------- tables and reference blocks ---------- */
+.tbl-wrap { overflow-x: auto; }
+table.tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 760px; }
+.tbl th, .tbl td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.tbl th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; background: var(--surface-2); }
+.tbl td code { white-space: nowrap; }
+.tbl tr:last-child td { border-bottom: none; }
+.note-p { margin-top: 12px; padding: 9px 12px; border-left: 3px solid var(--c-net); background: var(--surface-2); border-radius: 0 8px 8px 0; font-size: 13.5px; }
+.two-col { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(320px, 1.25fr); gap: 20px; align-items: start; }
+.frame-svg { display: block; width: 100%; height: auto; font-family: var(--sans); }
+.frame-lbl { font-size: 12px; fill: var(--muted); }
+.frame-t { font-size: 13.5px; font-weight: 600; }
+.frame-s { font-size: 11.5px; font-family: var(--mono); fill: var(--muted); }
+.f-len { fill: var(--c-net); fill-opacity: .28; stroke: var(--c-net); stroke-width: 1.5; }
+.f-body { fill: var(--c-net); fill-opacity: .1; stroke: var(--c-net); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.f-brace { fill: none; stroke: var(--muted); stroke-width: 1; }
+.tree-pre { line-height: 1.5; font-size: 12.5px; }
+.tree-pre .dim { color: var(--muted); }
+.tree-pre .hl { color: var(--c-store); font-weight: 600; }
+.tcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+.tcard { border: 1px solid var(--c-store); border-radius: 10px; padding: 10px 12px; background: var(--surface); }
+.tcard h4 { margin: 0 0 2px; font-family: var(--mono); font-size: 13.5px; color: var(--c-store-tx); }
+.tcard p { font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
+.tcard ul { margin: 0; padding: 0; list-style: none; font-family: var(--mono); font-size: 12px; }
+.tcard li { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; border-top: 1px dashed var(--border); }
+.tcard li span { color: var(--muted); font-family: var(--sans); font-size: 11.5px; text-align: right; }
+.h3-gap { margin-top: 22px; }
+footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
+
+@media (max-width: 1250px) {
+  .explore-grid, .scope-grid, .two-col { grid-template-columns: 1fr; }
+  .panel { position: static; max-height: none; }
+}
+@media (max-width: 640px) {
+  .wrap { padding: 0 12px 32px; }
+  .page-head h1 { font-size: 23px; }
+  section.card { padding: 14px; }
+}
+@media print {
+  .modebar, .toc, .skip { display: none; }
+  .panel { position: static; max-height: none; }
+  section.card { break-inside: avoid; box-shadow: none; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#flow">Skip to the diagram</a>
+<div class="wrap">
+
+<header class="page-head">
+  <h1>How a log event travels through DLog</h1>
+  <p class="lead">
+    An interactive map of the path a log event takes: from a log call in a client application, through scoping
+    and context, the client library, the TCP connection and the DLog server, to the trace file on disk and the
+    index in the database. Click any box to read what happens there.
+  </p>
+  <nav class="toc" aria-label="Page sections">
+    <a href="#flow">Diagram</a>
+    <a href="#flow" data-mode="walk">Follow one event</a>
+    <a href="#scoping">Scoping: trace and spans</a>
+    <a href="#fields">Context fields</a>
+    <a href="#wire">Wire format</a>
+    <a href="#storage">Disk and database</a>
+  </nav>
+</header>
+
+<main>
+<section id="flow" class="card" aria-label="The flow of a log event">
+  <div class="modebar">
+    <button type="button" id="mode-explore" aria-pressed="true">Explore</button>
+    <button type="button" id="mode-walk" aria-pressed="false">Follow one event</button>
+    <span class="spacer"></span>
+    <span class="hint" id="mode-hint">Click a box, or one of the smaller steps inside it.</span>
+  </div>
+  <div class="explore-grid">
+    <div class="diagram-col">
+      <div class="diagram-scroll">
+        <svg id="flow-svg" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Diagram of the path of a log event from a client application to the DLog server"></svg>
+      </div>
+    </div>
+    <aside class="panel" id="panel" aria-live="polite"></aside>
+  </div>
+</section>
+
+<section id="scoping" class="card" aria-labelledby="scoping-title">
+  <div class="sec-head">
+    <h2 id="scoping-title">Scoping: one trace, several spans</h2>
+    <p>
+      A trace is one operation, however many services and threads it passes through. A span is one named piece
+      of it. Click a span to see who opened it, which context it carries and what the server derives from its events.
+    </p>
+  </div>
+  <div class="scope-grid">
+    <div>
+      <div class="trace-head" id="trace-head"></div>
+      <ul class="tree" id="span-tree"></ul>
+    </div>
+    <div class="span-card" id="span-card"></div>
+  </div>
+  <div class="timeline">
+    <svg id="tl-svg" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Timeline of the spans of the trace"></svg>
+  </div>
+</section>
+
+<section id="fields" class="card" aria-labelledby="fields-title">
+  <div class="sec-head">
+    <h2 id="fields-title">Context fields: where each value comes from</h2>
+    <p>
+      Every event carries the same set of fields. The client fills them from three places: the logging event
+      itself, the MDC of the thread and the <code>MicroserviceExecutionInfo</code> bean.
+    </p>
+  </div>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead>
+        <tr>
+          <th>Wire field</th>
+          <th>Read from</th>
+          <th>Set by</th>
+          <th>Example</th>
+          <th>Column of <code>spans</code></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><code>traceId</code></td><td>MDC <code>DLOG_TRACE_ID</code></td><td>opening a span</td><td><code>Kd7Q_2mA</code></td><td><code>trace_id</code></td></tr>
+        <tr><td><code>spanId</code></td><td>MDC <code>DLOG_SPAN_ID</code></td><td>opening a span</td><td><code>x8Tb_5Nc</code></td><td><code>id</code></td></tr>
+        <tr><td><code>parentSpanId</code></td><td>MDC <code>DLOG_PARENT_SPAN_ID</code></td><td>opening a span</td><td><code>Kd7Q_2mA</code></td><td><code>parent_span_id</code> (NULL for the root)</td></tr>
+        <tr><td><code>action</code></td><td>MDC <code>DLOG_ACTION</code></td><td>the servlet filter (<code>METHOD URI</code>), the <code>@DLogTrace</code> value, a wrapper, or <code>span.setAction(…)</code></td><td><code>load order</code></td><td><code>action</code></td></tr>
+        <tr><td><code>user</code></td><td>MDC <code>DLOG_USER</code></td><td><code>DLogUserToLogContextFilter</code>, after authentication</td><td><code>jkowalski</code></td><td><code>user_id</code></td></tr>
+        <tr><td><code>ip</code></td><td>MDC <code>DLOG_IP</code></td><td>the servlet filter: <code>X-Real-IP</code> header, else the remote address</td><td><code>203.0.113.7</code></td><td><code>ip</code></td></tr>
+        <tr><td><code>tenantId</code></td><td>MDC <code>DLOG_TENANT_ID</code></td><td>your code: <code>span.setTenantId(…)</code></td><td><code>acme-corp</code></td><td><code>tenant_id</code></td></tr>
+        <tr><td><code>serviceName</code><br><code>serviceVersion</code><br><code>nodeIp</code><br><code>nodeName</code></td><td><code>MicroserviceExecutionInfo</code> bean</td><td>the configuration of the application</td><td><code>orders-service</code><br><code>main-4f2a9c1</code><br><code>10.2.3.14</code><br><code>orders-7f9c</code></td><td><code>service_name</code><br><code>service_version</code><br><code>node_ip</code><br><code>node_name</code></td></tr>
+        <tr><td><code>timeStamp</code></td><td>the logging event</td><td>the log call</td><td><code>1798106400004</code></td><td><code>started_at</code>, <code>finished_at</code>: time of the first and the last event of the span</td></tr>
+        <tr><td><code>severity</code><br><code>thread</code><br><code>loggerName</code><br><code>message</code></td><td>the logging event</td><td>the log call</td><td><code>INFO</code><br><code>http-nio-8080-exec-3</code><br><code>com.acme.orders.OrderService</code><br><code>Order 42 loaded</code></td><td>none: only in the trace file</td></tr>
+        <tr><td><code>exceptionsChain</code></td><td>the logging event</td><td>the log call, with the exception as the last argument</td><td>see <a href="#wire">Wire format</a></td><td><code>has_exception</code>, plus rows in the exception tables</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note-p">
+    Long values are cut to the width of their columns before the insert: service name 39, service version 30,
+    node IP 39, node name 39, action 128, user 50, IP 39 and tenant 36 characters. The message is never cut.
+  </p>
+</section>
+
+<section id="wire" class="card" aria-labelledby="wire-title">
+  <div class="sec-head">
+    <h2 id="wire-title">Wire format</h2>
+    <p>
+      One event is one frame on the TCP connection and, a moment later, one line in the trace file: the same
+      JSON, with long fields cut to the width of their columns.
+    </p>
+  </div>
+  <div class="two-col">
+    <div>
+      <svg class="frame-svg" viewBox="0 0 640 132" role="img" aria-label="One frame: a two-byte length followed by the zlib-compressed JSON of one event">
+        <text class="frame-lbl" x="4" y="16">one frame = one event</text>
+        <rect class="f-len" x="4" y="28" width="96" height="54" rx="6"/>
+        <text class="frame-t" x="52" y="51" text-anchor="middle">2 bytes</text>
+        <text class="frame-s" x="52" y="69" text-anchor="middle">length</text>
+        <rect class="f-body" x="100" y="28" width="536" height="54" rx="6"/>
+        <text class="frame-t" x="116" y="51">zlib-compressed JSON of one LogEventData</text>
+        <text class="frame-s" x="116" y="69">at most 64 KiB compressed, 640 KiB inflated</text>
+        <path class="f-brace" d="M104 86 v8 h264 v-8"/>
+        <text class="frame-s" x="236" y="110" text-anchor="middle">78 9c … (zlib header, then the deflated JSON)</text>
+        <path class="f-brace" d="M8 86 v8 h88 v-8"/>
+        <text class="frame-s" x="52" y="110" text-anchor="middle">01 f3 = 499 bytes</text>
+      </svg>
+      <p class="note-p">
+        The connection is plain TCP, by default to port <code>4223</code>. DLog adds no encryption of its own,
+        so run it inside a trusted network; the server restricts callers by IP whitelist and by credentials.
+      </p>
+    </div>
+    <div>
+      <h3>The JSON of one event</h3>
+<pre class="tree-pre"><code>{
+  <span class="hl">"traceId"</span>: "Kd7Q_2mA",
+  <span class="hl">"spanId"</span>: "x8Tb_5Nc",
+  <span class="hl">"parentSpanId"</span>: "Kd7Q_2mA",
+  "timeStamp": 1798106400004,
+  "ip": "203.0.113.7",
+  "message": "Order 42 loaded",
+  "tenantId": "acme-corp",
+  "severity": "INFO",
+  "thread": "http-nio-8080-exec-3",
+  "loggerName": "com.acme.orders.OrderService",
+  "action": "load order",
+  "user": "jkowalski",
+  "serviceName": "orders-service",
+  "serviceVersion": "main-4f2a9c1",
+  "nodeIp": "10.2.3.14",
+  "nodeName": "orders-7f9c"
+}</code></pre>
+      <p class="note-p" style="border-color: var(--c-ctx)">
+        Fields in the order of the <code>LogEventData</code> class. Null fields are omitted. An event with an
+        exception adds <code>"exceptionsChain"</code>: one entry per cause, each with <code>exceptionClass</code>,
+        <code>message</code> and <code>stackTrace</code> rows (class, method, file, line).
+      </p>
+    </div>
+  </div>
+  <h3 class="h3-gap">Control messages</h3>
+  <p style="margin-top:6px; max-width: 820px; color: var(--muted)">
+    Control messages use the same frame. Only the <code>action</code> field is set.
+  </p>
+  <div class="tbl-wrap" style="margin-top:8px">
+    <table class="tbl">
+      <thead><tr><th><code>action</code> on the wire</th><th>Sent by</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td><code>__dlog_auth_ok</code></td><td>server</td><td>Credentials accepted. Events may follow.</td></tr>
+        <tr><td><code>__dlog_auth_failed</code></td><td>server, then it closes the connection</td><td>IP not whitelisted, the first packet was not the auth packet, the user is not allowed from that IP, or wrong name or password.</td></tr>
+        <tr><td><code>__dlog_ping</code></td><td>client, after 5 s without writes</td><td>Is the connection alive?</td></tr>
+        <tr><td><code>__dlog_pong</code></td><td>server</td><td>Answer to the ping. The client closes the channel after 15 s without one.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note-p">
+    The first frame of a connection is the <strong>auth packet</strong>: an event with
+    <code>traceId = "auth-packet"</code>, <code>user</code> = the name and <code>message</code> = the password.
+  </p>
+</section>
+
+<section id="storage" class="card" aria-labelledby="storage-title">
+  <div class="sec-head">
+    <h2 id="storage-title">On disk and in the database</h2>
+    <p>
+      The text of the logs lives on disk, one compressed file per trace. The database keeps only what the Web UI
+      searches and lists: one row per span and the exception tables.
+    </p>
+  </div>
+  <div class="two-col">
+    <div>
+      <h3>Disk: <code>logdata.storage.base-path</code> (default <code>log-data</code>)</h3>
+<pre class="tree-pre" style="margin-top:8px"><code>log-data/
+└── <span class="hl">2026-12-24</span>/          <span class="dim">UTC date of the trace's bucket</span>
+    ├── Kd/
+    │   ├── <span class="hl">Kd7Q_2mA</span>      <span class="dim">gzip · one JSON line per event</span>
+    │   └── Kd7Q_2mA_1    <span class="dim">only when the name was taken</span>
+    └── hT/
+        └── hT6n_0Bq</code></pre>
+      <p style="margin-top:10px; font-size:13.5px">
+        The folder is the first two characters of the trace id, the file is the trace id. The stream of a trace
+        stays open for 2 to 4 seconds after its last line, then it is flushed and closed.
+      </p>
+    </div>
+    <div>
+      <h3>Database: MariaDB or PostgreSQL, schema by Liquibase</h3>
+      <div class="tcards" style="margin-top:8px">
+        <div class="tcard">
+          <h4>spans</h4>
+          <p>One row per span. This is the logs index.</p>
+          <ul>
+            <li>id <span>span id</span></li>
+            <li>parent_span_id <span>NULL for the root</span></li>
+            <li>trace_id</li>
+            <li>started_at <span>first event</span></li>
+            <li>finished_at <span>last event</span></li>
+            <li>service_name · service_version</li>
+            <li>node_ip · node_name</li>
+            <li>action · user_id · ip</li>
+            <li>tenant_id</li>
+            <li>has_exception · no_trace_id</li>
+            <li>bucket <span>locates the file</span></li>
+          </ul>
+        </div>
+        <div class="tcard">
+          <h4>exception_hashes</h4>
+          <p>One row per distinct exception.</p>
+          <ul>
+            <li>exception_hash <span>unique</span></li>
+            <li>stack_trace_example</li>
+            <li>filtered_stack_trace_example <span>own code frames</span></li>
+            <li>message_chain_example</li>
+            <li>last_seen_at</li>
+          </ul>
+        </div>
+        <div class="tcard">
+          <h4>exception_instances</h4>
+          <p>One row per logged exception.</p>
+          <ul>
+            <li>exception_id <span>→ exception_hashes</span></li>
+            <li>seen_at</li>
+            <li>trace_id · span_id</li>
+            <li>user_id</li>
+            <li>service_name · service_version</li>
+            <li>action</li>
+          </ul>
+        </div>
+        <div class="tcard">
+          <h4>own_code_packages</h4>
+          <p>Base packages of the services' own code.</p>
+          <ul>
+            <li>base_package <span>unique</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+  <h3 class="h3-gap">What one event becomes</h3>
+  <div class="tbl-wrap" style="margin-top:8px">
+    <table class="tbl">
+      <thead><tr><th></th><th>In the database</th><th>On disk</th></tr></thead>
+      <tbody>
+        <tr><td>One event</td><td>Nothing on its own: it creates or adjusts the row of its span, which is written about 2 seconds later</td><td>One JSON line appended to the file of its trace</td></tr>
+        <tr><td>A span, derived from its events</td><td>One row in <code>spans</code></td><td>Its lines are part of the file of the trace</td></tr>
+        <tr><td>An exception</td><td>One row in <code>exception_instances</code>; one row in <code>exception_hashes</code> per distinct stack trace</td><td>The whole chain with stack traces, inside the line of the event</td></tr>
+        <tr><td>A trace</td><td>Nothing of its own: it is the set of spans with the same trace id</td><td>One gzip file</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+</main>
+
+<footer>
+  Describes DLog 1.11.0. Default values are those of the shipped code and configuration; class names refer to
+  <code>dlog-client</code>, <code>dlog-shared</code> and <code>dlog-webapp</code>.
+</footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ================================================================== *
+   * Overview diagram: geometry in SVG user units (1100 x 796)
+   * ================================================================== */
+  const NS = 'http://www.w3.org/2000/svg';
+  const BANDS = [
+    { id: 'client', x: 12, y: 12, w: 1076, h: 366, label: 'CLIENT APPLICATION  ·  embeds dlog-client', lx: 28, ly: 33 },
+    { id: 'net', x: 12, y: 386, w: 1076, h: 76 },
+    { id: 'server', x: 12, y: 470, w: 1076, h: 314, label: 'DLOG SERVER  ·  dlog-webapp', lx: 28, ly: 491 }
+  ];
+  const CAPTIONS = [
+    { x: 40, y: 49, text: '1 · Where a span is opened' },
+    { x: 40, y: 157, text: '2 · The span becomes current on the thread; its ids and context go to the MDC' },
+    { x: 84, y: 279, text: '3 · The event is captured, queued and sent without blocking the application thread' },
+    { x: 28, y: 404, text: '4 · Transmission over TCP' },
+    { x: 1056, y: 507, text: '5 · The server receives, persists and stores', anchor: 'end' }
+  ];
+  const NODES = [
+    { id: 'scope-manual', cls: 'n-client', x: 40, y: 56, w: 196, h: 66, title: 'Your code', lines: ['open a span by hand', 'newSpan("name")'] },
+    { id: 'scope-scheduled', cls: 'n-client', x: 252, y: 56, w: 196, h: 66, title: '@Scheduled method', lines: ['a root span per invocation'] },
+    { id: 'scope-aop', cls: 'n-client', x: 464, y: 56, w: 196, h: 66, title: '@DLogTrace method', lines: ['a nested span per call'] },
+    { id: 'scope-http', cls: 'n-client', x: 676, y: 56, w: 196, h: 66, title: 'HTTP request', lines: ['a root or a nested span'] },
+    { id: 'incoming', cls: 'n-out n-ext', x: 908, y: 56, w: 148, h: 66, title: 'Incoming request', lines: ['X-DLog-TraceID', 'X-DLog-ParentSpanID'] },
+    { id: 'mdc', cls: 'n-ctx', x: 40, y: 164, w: 272, h: 72, title: 'Context · SLF4J MDC', lines: ['DLOG_TRACE_ID · SPAN_ID · PARENT_SPAN_ID', 'DLOG_ACTION · IP · USER · TENANT_ID'] },
+    { id: 'span', cls: 'n-ctx', x: 336, y: 164, w: 336, h: 72, title: 'Current span', lines: ['thread-local stack of open spans', 'root: span id = trace id  ·  nested: new span id'] },
+    { id: 'propagate', cls: 'n-client', x: 712, y: 164, w: 208, h: 72, title: 'Outgoing HTTP call', lines: ['adds X-DLog-TraceID', 'and X-DLog-ParentSpanID'] },
+    { id: 'nextsvc', cls: 'n-out n-ext', x: 944, y: 164, w: 112, h: 72, title: 'Next service', lines: ['opens a nested span', 'in the same trace'] },
+    { id: 'logcall', cls: 'n-client', x: 40, y: 286, w: 184, h: 72, title: 'Log call', lines: ['via SLF4J', 'event + a copy of the MDC'] },
+    { id: 'appender', cls: 'n-client', x: 248, y: 286, w: 184, h: 72, title: 'DLog appender', lines: ['intercepts the event', 'queues it, never blocks'] },
+    { id: 'queue', cls: 'n-client', x: 456, y: 286, w: 184, h: 72, title: 'Queue', lines: ['sender thread, batch 256', 'drops oldest above 20 000'] },
+    { id: 'mapper', cls: 'n-client', x: 664, y: 286, w: 184, h: 72, title: 'Mapper', lines: ['event → LogEventData', 'fallback id if no span'] },
+    { id: 'sender', cls: 'n-client', x: 872, y: 286, w: 184, h: 72, title: 'Netty sender', lines: ['one TCP connection', 'auth, heartbeat, reconnect'] },
+    { id: 'wire', cls: 'n-net', x: 420, y: 396, w: 380, h: 56, title: 'TCP · one frame per event', lines: ['2-byte length + zlib(JSON) · default port 4223'] },
+    { id: 'ingest', cls: 'n-server', x: 40, y: 516, w: 400, h: 72, title: 'Ingestion server · Netty' },
+    { id: 'shards', cls: 'n-server', x: 464, y: 516, w: 176, h: 72, title: 'Shard workers', lines: ['4, one per trace-id shard', 'batches of up to 100'] },
+    { id: 'persist', cls: 'n-server', x: 664, y: 516, w: 392, h: 72, title: 'Persist one event' },
+    { id: 'ownlogs', cls: 'n-server n-ext', x: 40, y: 616, w: 260, h: 72, title: "DLog's own logs", lines: ['the server logs into itself', 'in-process: no TCP, no permit'] },
+    { id: 'disk', cls: 'n-store', x: 664, y: 616, w: 188, h: 72, title: 'Disk', lines: ['one gzip file per trace', 'one JSON line per event'] },
+    { id: 'db', cls: 'n-store', x: 876, y: 616, w: 180, h: 72, title: 'Database', lines: ['spans, exception_hashes,', 'exception_instances'] },
+    { id: 'webui', cls: 'n-server', x: 664, y: 716, w: 188, h: 56, title: 'Web UI', lines: ['lists traces, reads lines'] },
+    { id: 'cleanup', cls: 'n-server', x: 876, y: 716, w: 180, h: 56, title: 'Clean-up', lines: ['size and age limits'] }
+  ];
+  const CHIPS = [
+    { id: 'ingest-decode', parent: 'ingest', x: 52, y: 548, w: 120, h: 28, title: 'decode frame' },
+    { id: 'ingest-auth', parent: 'ingest', x: 180, y: 548, w: 120, h: 28, title: 'authenticate' },
+    { id: 'ingest-permits', parent: 'ingest', x: 308, y: 548, w: 120, h: 28, title: 'take a permit' },
+    { id: 'persist-validate', parent: 'persist', x: 676, y: 548, w: 86, h: 28, title: 'validate' },
+    { id: 'persist-exceptions', parent: 'persist', x: 770, y: 548, w: 86, h: 28, title: 'exceptions' },
+    { id: 'persist-span', parent: 'persist', x: 864, y: 548, w: 86, h: 28, title: 'span row' },
+    { id: 'persist-file', parent: 'persist', x: 958, y: 548, w: 86, h: 28, title: 'file line' }
+  ];
+  const NOTES = [
+    { id: 'note-vis', x: 324, y: 616, w: 316, h: 72, title: 'Visible within about 2 seconds', lines: ['Span-row updates and file closes wait up to', '2 seconds, so that many writes become few.'] },
+    { id: 'note-ret', x: 40, y: 716, w: 600, h: 56, title: 'Retention deletes whole traces', lines: ['when the root span is older than 45 days, or the stored files outgrow the size cap (10 GB by default)'] }
+  ];
+  const SCOPE_IDS = ['scope-manual', 'scope-scheduled', 'scope-aop', 'scope-http'];
+  const EDGES = [
+    { from: ['incoming'], to: ['scope-http'], segs: [[[908, 89], [872, 89]]] },
+    { from: SCOPE_IDS, to: ['span'], segs: [
+      [[138, 122], [138, 138]], [[350, 122], [350, 138]], [[562, 122], [562, 138]], [[774, 122], [774, 138]],
+      [[138, 138], [774, 138]], [[504, 138], [504, 164]]] },
+    { from: ['span'], to: ['mdc'], segs: [[[336, 200], [312, 200]]] },
+    { from: ['span'], to: ['propagate'], segs: [[[672, 200], [712, 200]]] },
+    { from: ['propagate'], to: ['nextsvc'], segs: [[[920, 200], [944, 200]]] },
+    { from: ['mdc'], to: ['logcall'], segs: [[[64, 236], [64, 286]]] },
+    { from: ['logcall'], to: ['appender'], segs: [[[224, 322], [248, 322]]] },
+    { from: ['appender'], to: ['queue'], segs: [[[432, 322], [456, 322]]] },
+    { from: ['queue'], to: ['mapper'], segs: [[[640, 322], [664, 322]]] },
+    { from: ['mapper'], to: ['sender'], segs: [[[848, 322], [872, 322]]] },
+    { from: ['sender'], to: ['wire'], segs: [[[964, 358], [964, 424], [800, 424]]] },
+    { from: ['wire'], to: ['ingest', 'ingest-decode'], segs: [[[420, 424], [300, 424], [300, 516]]] },
+    { from: ['ingest', 'ingest-permits'], to: ['shards'], segs: [[[440, 552], [464, 552]]] },
+    { from: ['shards'], to: ['persist', 'persist-validate'], segs: [[[640, 552], [664, 552]]] },
+    { from: ['ownlogs'], to: ['shards'], segs: [[[170, 616], [170, 602], [552, 602], [552, 588]]] },
+    { from: ['persist', 'persist-span', 'persist-file'], to: ['disk'], segs: [[[758, 588], [758, 616]]] },
+    { from: ['persist', 'persist-exceptions', 'persist-span'], to: ['db'], segs: [[[966, 588], [966, 616]]] },
+    { from: ['disk', 'db'], to: ['webui', 'cleanup'], segs: [
+      [[758, 688], [758, 702]], [[966, 688], [966, 702]], [[758, 702], [966, 702]],
+      [[758, 702], [758, 716]], [[966, 702], [966, 716]]] }
+  ];
+
+  const svg = document.getElementById('flow-svg');
+  const panel = document.getElementById('panel');
+  const byId = {};
+  const parentOf = {};
+  CHIPS.forEach(c => { parentOf[c.id] = c.parent; });
+
+  function svgEl(tag, attrs) {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) { e.setAttribute(k, attrs[k]); }
+    return e;
+  }
+  function addText(parent, x, y, cls, str, anchor) {
+    const t = svgEl('text', { x: x, y: y, class: cls });
+    if (anchor) { t.setAttribute('text-anchor', anchor); }
+    t.textContent = str;
+    parent.appendChild(t);
+    return t;
+  }
+  /* Shrinks the font of a text until it fits into maxWidth user units. */
+  function fitText(t, maxWidth) {
+    let size = parseFloat(getComputedStyle(t).fontSize);
+    let len = t.getComputedTextLength();
+    while (len > maxWidth && size > 9) {
+      size -= 0.5;
+      t.style.fontSize = size + 'px';
+      len = t.getComputedTextLength();
+    }
+  }
+  function labelBox(g, n) {
+    const compact = n.h <= 56;
+    addText(g, n.x + 12, n.y + (compact ? 21 : 22), 't', n.title);
+    const step = compact ? 14 : 15;
+    let y = n.y + (compact ? 41 : (n.lines && n.lines.length > 1 ? 42 : 44));
+    (n.lines || []).forEach(line => {
+      addText(g, n.x + 12, y, 's', line);
+      y += step;
+    });
+  }
+  /* Must run while the box is in the document: a detached text has no measured width. */
+  function fitNode(g, n) {
+    fitText(g.querySelector('.t'), n.w - (n.parent ? 10 : 24));
+    g.querySelectorAll('.s').forEach(t => fitText(t, n.w - 22));
+  }
+
+  function buildDiagram() {
+    svg.setAttribute('viewBox', '0 0 1100 796');
+
+    const defs = svgEl('defs');
+    [['arrow', 'var(--edge)'], ['arrow-lit', 'var(--accent)']].forEach(m => {
+      const marker = svgEl('marker', { id: m[0], viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '8', markerHeight: '8', markerUnits: 'userSpaceOnUse', orient: 'auto' });
+      const p = svgEl('path', { d: 'M0 0 L10 5 L0 10 z' });
+      p.style.fill = m[1];
+      marker.appendChild(p);
+      defs.appendChild(marker);
+    });
+    svg.appendChild(defs);
+
+    const gBands = svgEl('g');
+    BANDS.forEach(b => {
+      gBands.appendChild(svgEl('rect', { class: 'band ' + b.id, x: b.x, y: b.y, width: b.w, height: b.h, rx: 12 }));
+      if (b.label) { addText(gBands, b.lx, b.ly, 'band-label', b.label); }
+    });
+    CAPTIONS.forEach(c => addText(gBands, c.x, c.y, 'caption', c.text, c.anchor));
+    svg.appendChild(gBands);
+
+    const gEdges = svgEl('g');
+    EDGES.forEach(e => {
+      const g = svgEl('g', { class: 'edge', 'data-from': e.from.join(' '), 'data-to': e.to.join(' ') });
+      e.segs.forEach((pts, i) => {
+        const last = i === e.segs.length - 1;
+        g.appendChild(svgEl('path', { class: last ? 'arrows' : '', d: 'M' + pts.map(p => p.join(' ')).join(' L') }));
+      });
+      gEdges.appendChild(g);
+    });
+    svg.appendChild(gEdges);
+
+    NOTES.forEach(n => {
+      const g = svgEl('g', { class: 'note n-server' });
+      g.appendChild(svgEl('rect', { class: 'box', x: n.x, y: n.y, width: n.w, height: n.h, rx: 9 }));
+      labelBox(g, n);
+      svg.appendChild(g);
+      fitNode(g, n);
+    });
+
+    const clsOf = {};
+    NODES.forEach(n => { clsOf[n.id] = n.cls; });
+    CHIPS.forEach(c => { clsOf[c.id] = clsOf[c.parent]; });
+    NODES.concat(CHIPS).forEach(n => {
+      const g = svgEl('g', {
+        class: 'node ' + clsOf[n.id] + (n.parent ? ' chip' : ''), 'data-node': n.id, tabindex: '0', role: 'button',
+        'aria-label': n.title, 'aria-pressed': 'false'
+      });
+      g.appendChild(svgEl('rect', { class: 'box', x: n.x, y: n.y, width: n.w, height: n.h, rx: n.parent ? 6 : 9 }));
+      if (n.parent) {
+        addText(g, n.x + n.w / 2, n.y + 18.5, 't', n.title, 'middle');
+      } else {
+        labelBox(g, n);
+      }
+      svg.appendChild(g);
+      fitNode(g, n);
+      byId[n.id] = g;
+    });
+  }
+
+  /* ================================================================== *
+   * What each box does: the text shown in the panel
+   * ================================================================== */
+  const INFO = {
+    'incoming': {
+      short: 'Incoming request',
+      kicker: 'request headers · read by DLogServletFilter',
+      summary: 'The headers a request arrives with decide whether its span starts a new trace or continues one that another service started.',
+      list: [
+        'No <code>X-DLog-TraceID</code> header: the filter opens a root span with a freshly generated trace id.',
+        '<code>X-DLog-TraceID</code> present: the filter opens a nested span in that trace. Its parent is the span named by <code>X-DLog-ParentSpanID</code>, or the root span of the trace when that header is missing.',
+        'Ids are at most 10 characters long, because the database keeps them in <code>varchar(10)</code> columns.'
+      ],
+      factsTitle: 'The three headers',
+      facts: [
+        ['X-DLog-TraceID', 'In the request: the trace to continue. In the response: the trace of this request.'],
+        ['X-DLog-ParentSpanID', 'In the request: the span that made this call.'],
+        ['X-DLog-SpanID', 'In the response: the span opened for this request.']
+      ],
+      see: ['scope-http', 'propagate', 'nextsvc']
+    },
+
+    'scope-http': {
+      short: 'HTTP request',
+      kicker: 'DLogServletFilter · org.dlog.client.code.web',
+      summary: 'The servlet filter opens a span for every HTTP request and fills in the action and the IP address.',
+      list: [
+        'Register it once. <code>DLogConfigServletMethods.servletFilter()</code> returns a <code>FilterRegistrationBean</code> with the highest precedence, URL pattern <code>/*</code> and dispatcher types REQUEST and ERROR.',
+        'When a span is already current on the thread, the filter only runs the chain.',
+        'Action = HTTP method, a space, the request URI, for example <code>GET /api/orders/42</code>.',
+        'IP = the <code>X-Real-IP</code> header, or the remote address of the connection when the header is absent. A reverse proxy that sets <code>X-Real-IP</code> keeps the address of the user instead of its own.',
+        'The filter writes <code>X-DLog-TraceID</code> and <code>X-DLog-SpanID</code> into the response, so the ids of a failed request can be read in the browser developer tools.',
+        'The span closes when the request leaves the filter.'
+      ],
+      code: '@Bean\npublic FilterRegistrationBean<DLogServletFilter> dLogServletFilter() {\n    return DLogConfigServletMethods.servletFilter();\n}',
+      see: ['incoming', 'span', 'mdc', 'propagate']
+    },
+
+    'scope-aop': {
+      short: '@DLogTrace method',
+      kicker: 'DLogTraceInterceptor · org.dlog.client.code.aop',
+      summary: 'A method marked <code>@DLogTrace</code> runs in a span of its own, nested in the span that is current when it is called.',
+      list: [
+        'Enable it once with <code>@EnableDLogAopBasedMethodsLogging</code> on a configuration class. It registers <code>DLogTraceBeanPostProcessor</code>, which wraps every bean that has a <code>@DLogTrace</code> method in a proxy.',
+        'The action name of the span is the annotation value, or <code>ClassName.methodName</code> when the value is empty.',
+        'The span wraps whatever other proxies of the bean do, the commit of a <code>@Transactional</code> method included, and is itself wrapped by <code>@Async</code>.',
+        'An exception thrown by the method is logged at WARN in the span, under the logger of the class that declares the method, and is thrown on unchanged. The default setting <code>LOG_FIRST_OCCURRENCE</code> writes one record, in the innermost traced method, so that span shows as failed.',
+        'The setting is <code>loggingMode</code> on <code>@DLogTrace</code> and on <code>@EnableDLogAopBasedMethodsLogging</code>. <code>DO_NOT_LOG</code> leaves no record; <code>LOG_EVERY_OCCURRENCE</code> logs the exception in every traced method it passes through.',
+        'Proxy limits: only a call made through the bean is traced; private, static and final methods are not traced, nor is any method of a final or sealed class; a method that returns a <code>CompletableFuture</code>, <code>Mono</code> or <code>Flux</code> is traced only until it returns.'
+      ],
+      code: '@Configuration\n@EnableDLogAopBasedMethodsLogging\npublic class AppConfig { ... }\n\n@DLogTrace("load order")\npublic Order loadOrder(long orderId) { ... }',
+      see: ['span', 'scope-scheduled', 'scope-manual']
+    },
+
+    'scope-scheduled': {
+      short: '@Scheduled method',
+      kicker: 'DLogTaskDecorator · org.dlog.client.code.runnables',
+      summary: 'Decorating the scheduler makes every invocation of a <code>@Scheduled</code> method run in a root span of its own.',
+      list: [
+        'In Spring Boot (Spring Framework 6.2 or newer) add one bean: a <code>ThreadPoolTaskSchedulerCustomizer</code> that calls <code>taskScheduler.setTaskDecorator(new DLogTaskDecorator())</code>. The scheduler of the application stays as it is.',
+        'A periodic task is decorated once and the wrapper runs on every firing, so each invocation gets a fresh root span.',
+        'The generated action name is the class name of the task with a hash code, which says little. Set a better one in the first line of the method: <code>DLogContextHolder.get().setAction("Send pending emails")</code>.',
+        'The DLog server uses the same decorator for its own clean-up task.'
+      ],
+      code: '@Bean\nThreadPoolTaskSchedulerCustomizer dLogTaskDecorator() {\n    return taskScheduler -> taskScheduler.setTaskDecorator(new DLogTaskDecorator());\n}',
+      see: ['scope-manual']
+    },
+
+    'scope-manual': {
+      short: 'Your code',
+      kicker: 'DLogContextHolder · org.dlog.client.code',
+      summary: 'Threads you start, message listeners and any fragment that should be seen on its own get a span that you open and close yourself.',
+      list: [
+        '<code>try (LogSpan s = DLogContextHolder.newSpan("name")) { ... }</code> opens a span nested in the current one, or a root span when none is current. The <code>catch</code> block is outside the span.',
+        '<code>rootSpan("name")</code> starts a new trace even when a span is current.',
+        '<code>nestedSpan(traceId, parentSpanId, "name")</code> continues a trace whose ids arrived from elsewhere, for example in a message envelope.',
+        '<code>DLogContextHolder.nestedSpanRunner()</code> and <code>sameSpanRunner()</code> return a <code>LogSpanRunner</code> with <code>run</code>, <code>wrap</code> and <code>runOnCompletion</code> variants, each with a <code>NoThrow</code> twin, for work that runs on another thread.',
+        '<code>DLogRunnableWrapper</code>, <code>DLogCallableWrapper</code> and <code>WrapperFactoryDLogImpl</code> wrap what is handed to an executor: a root span per run, or whatever span supplier is passed.',
+        'Code that logs without a span is not lost: see the fallback of the Mapper.'
+      ],
+      see: ['mapper', 'span']
+    },
+
+    'span': {
+      short: 'Current span',
+      kicker: 'DLogContextHolder · DLogContextHolderStrategyThreadLocalImpl',
+      summary: 'The current span is the top of a per-thread stack of open spans. It gives every log call on the thread its trace id, span id and parent span id.',
+      list: [
+        'Opening a span pushes it onto the stack and writes its three ids into the MDC. Closing it pops it and restores the MDC of the span below.',
+        'Root span: the trace id is generated, the span id equals the trace id, the parent span id is null.',
+        'Nested span: same trace id, parent span id = the span id of the parent, a new span id.',
+        'Ids are 8 characters long, from an alphabet without the look-alike <code>O</code> and <code>l</code>.',
+        'A span is never sent on its own. The server derives it from the events that carry its span id.',
+        '<code>getIfPresent()</code> returns null when no span is open, <code>get()</code> throws, <code>getOrCreate()</code> opens a root span.'
+      ],
+      see: ['mdc', 'persist-span', 'scope-manual']
+    },
+
+    'mdc': {
+      short: 'Context (MDC)',
+      kicker: 'LoggerContextPropagatorLog4j2Impl · DLogContextKeys',
+      summary: 'DLog keeps the context in the SLF4J MDC, so the logging backend copies it into every event created on that thread. Any SLF4J backend works the same way.',
+      factsTitle: 'The seven keys',
+      facts: [
+        ['DLOG_TRACE_ID', 'Trace id of the current span. Written when a span opens.'],
+        ['DLOG_SPAN_ID', 'Span id of the current span. Written when a span opens.'],
+        ['DLOG_PARENT_SPAN_ID', 'Parent span id of the current span. Written when a span opens.'],
+        ['DLOG_ACTION', 'What the thread is doing. Set by the servlet filter (<code>METHOD URI</code>), the <code>@DLogTrace</code> value, a wrapper, or <code>span.setAction(...)</code>.'],
+        ['DLOG_IP', 'Address of the caller. Set by the servlet filter.'],
+        ['DLOG_USER', 'The authenticated user. Set by <code>DLogUserToLogContextFilter</code>, a Spring Security filter placed after authentication: the user name of the <code>UserDetails</code> principal, not set for anonymous.'],
+        ['DLOG_TENANT_ID', 'The tenant. Set by your code with <code>span.setTenantId(...)</code>. Not propagated to other services.']
+      ],
+      list: [
+        'Action, IP, user and tenant are MDC values of the thread. Nested spans opened on the same thread keep them; a span opened on another thread does not get them unless the application copies them.',
+        'Register <code>DLogUserToLogContextFilter</code> in the Spring Security chain with <code>addFilterAfter(...)</code>, after the filter that fills the security context, and disable its servlet registration so that it does not run twice.',
+        'To resolve the user differently, provide your own filter that calls <code>span.setUser(...)</code>.'
+      ],
+      see: ['scope-http', 'propagate', 'mapper']
+    },
+
+    'propagate': {
+      short: 'Outgoing HTTP call',
+      kicker: 'DLogTraceIdPropagatingInterceptor · org.dlog.client.code.web',
+      summary: 'A call to another microservice carries the current trace id, so the logs of that service join the same trace.',
+      list: [
+        '<code>RestTemplate</code>: add a <code>DLogTraceIdPropagatingInterceptor</code> to the interceptors. It sets <code>X-DLog-TraceID</code> to the current trace id and <code>X-DLog-ParentSpanID</code> to the current span id, unless the request already has them.',
+        'Any other HTTP client: set the two headers by hand from <code>DLogContextHolder.get()</code>.',
+        'The parent header carries the current span id, not the current parent span id.',
+        'With no span on the thread the interceptor logs a warning and sends the request without the headers.'
+      ],
+      code: 'List<ClientHttpRequestInterceptor> interceptors = new ArrayList<>();\ninterceptors.add(new DLogTraceIdPropagatingInterceptor());\nreturn new RestTemplate(\n    new InterceptingClientHttpRequestFactory(yourRequestFactory, interceptors));',
+      see: ['nextsvc', 'incoming']
+    },
+
+    'nextsvc': {
+      short: 'Next service',
+      kicker: 'the same servlet filter, in the called service',
+      summary: 'The called service finds the two headers and opens a nested span of the same trace.',
+      list: [
+        'Same trace id, parent = the calling span, a new span id: the filter builds it with <code>nestedSpan(traceId, parentSpanId)</code>.',
+        'Action, IP and user are those of the called service: its own action (<code>METHOD URI</code>) and its own security context.',
+        'Its IP is the address of the calling service, unless a gateway in between sets <code>X-Real-IP</code>.',
+        'Only the two ids travel. User and tenant are stamped by every service on its own.'
+      ],
+      see: ['scope-http', 'mdc']
+    },
+
+    'logcall': {
+      short: 'Log call',
+      kicker: 'SLF4J → Log4j2 or Logback',
+      summary: 'Application code logs through SLF4J as usual. The logging backend builds the event and attaches the MDC of the thread to it.',
+      list: [
+        '<code>log.info("Order {} loaded", id)</code>. An exception goes as the last argument: <code>log.warn("Stock check timed out", e)</code>.',
+        'The event carries the time in milliseconds, the level, the thread name, the logger name, the formatted message, the thrown exception with its cause chain, and a copy of the MDC.',
+        'Nothing changes for levels, filters or the console appender: DLog is one more appender next to them.',
+        'Logback resolves the MDC lazily, so the DLog appender calls <code>prepareForDeferredProcessing()</code> on the logging thread. The sender thread then sees the MDC of the call site and not its own empty one.'
+      ],
+      see: ['appender']
+    },
+
+    'appender': {
+      short: 'DLog appender',
+      kicker: 'DLogAppender (Log4j2) · DLogAppenderLogback (Logback)',
+      summary: 'The appender is the point where events are intercepted. It puts each event into a queue and returns. Nothing else happens on the application thread.',
+      list: [
+        'Log4j2: add <code>packages="org.dlog.client.appender.log4j2"</code> to the <code>Configuration</code> element and declare <code>&lt;DLogAppender name="dlog"/&gt;</code>. Logback: declare <code>DLogAppenderLogback</code> in <code>logback.xml</code>. Both share one dispatch core.',
+        'The appender exists as soon as the logging configuration is built, before Spring starts, and buffers events from the first moment.',
+        'The application wires it: <code>DLogConfigNettyMethods.buildNettySender(host, port, user, password, microserviceExecutionInfo)</code>, or <code>DLogConfigLogbackMethods.buildNettySender(...)</code>, injects the adapter, the mapper and the sender, then calls <code>enable()</code> to start the sender thread. Events buffered before that are delivered first.',
+        'Without DLog, for example on a developer machine, call <code>DLogAppender.INSTANCE.disable()</code>.',
+        '<code>DLogAppenderHealthIndicator</code> reports the Pending, Dispatched and Discarded counters through the health endpoint.'
+      ],
+      see: ['queue', 'sender']
+    },
+
+    'queue': {
+      short: 'Queue',
+      kicker: 'AsyncBatchingEventDispatcher',
+      summary: 'A daemon thread drains the in-memory queue in batches and hands them to the sender. It is the safety net of the client: the application thread never waits for the network.',
+      facts: [
+        ['Queue', 'In memory, holds the raw logging events in arrival order.'],
+        ['Thread', '<code>DLogAppender sender thread</code> (Log4j2) or <code>DLogAppenderLogback sender thread</code> (Logback), a daemon.'],
+        ['Batch', '<code>sendBatchSize</code>, default 256 events per submission.'],
+        ['Pending limit', '<code>tooManyPendingMessagesThreshold</code>, default 20 000. Above it the oldest events are discarded, with one warning.'],
+        ['Sender not ready', 'Retry every <code>delayWhenSenderNotReadyMillis</code>, default 100 ms. The sender wakes the thread as soon as it is ready.'],
+        ['Submission failed', 'The events go back to the head of the queue, in order. Retry after <code>delayWhenSendFailedMillis</code>, default 5 s.']
+      ],
+      list: [
+        'Once the sender accepts a batch, its events count as dispatched. A network failure afterwards can still lose them: there is no acknowledgement and no replay.',
+        'Stopping is best effort as well: events still in the queue are not drained.'
+      ],
+      see: ['appender', 'mapper', 'sender']
+    },
+
+    'mapper': {
+      short: 'Mapper',
+      kicker: 'LogEventDataMapperImpl · LogEventDataMapperNoTraceIdFixImpl',
+      summary: 'On the sender thread every raw event becomes a <code>LogEventData</code>: the one object that travels to the server and is stored.',
+      factsTitle: 'Three sources, one event',
+      facts: [
+        ['The logging event', '<code>timeStamp</code>, <code>severity</code>, <code>thread</code>, <code>loggerName</code>, <code>message</code>, <code>exceptionsChain</code>.'],
+        ['The MDC', '<code>traceId</code>, <code>spanId</code>, <code>parentSpanId</code>, <code>action</code>, <code>user</code>, <code>ip</code>, <code>tenantId</code>.'],
+        ['MicroserviceExecutionInfo', '<code>serviceName</code>, <code>serviceVersion</code>, <code>nodeIp</code>, <code>nodeName</code>.']
+      ],
+      list: [
+        '<code>MicroserviceExecutionInfo</code> is one bean of the application: the service name, its version (for example git branch and commit) and the node. <code>MicroserviceExecutionInfoStaticImpl</code> holds fixed values.',
+        'An exception becomes a chain: every cause with its class name, its message and its stack trace rows (class, method, file, line).',
+        'Fallback for events without a span: <code>LogEventDataMapperNoTraceIdFixImpl</code> assigns a generated trace id per thread name, remembered for one minute, uses it as the span id and sets the action to <code>no TraceId: &lt;thread&gt;</code>. The line is not lost, and the server marks the span so that the traces list can hide it.'
+      ],
+      see: ['mdc', 'wire', 'persist-span']
+    },
+
+    'sender': {
+      short: 'Netty sender',
+      kicker: 'LogEventSenderNettyImpl · org.dlog.client.appender.sender.netty',
+      summary: 'The sender keeps one TCP connection to the DLog server, authenticates once and writes events as frames. It reconnects by itself.',
+      facts: [
+        ['Connect', 'Timeout 5 s. The reconnect delay starts at 250 ms, doubles after every failure and is capped at 30 s.'],
+        ['Authentication', 'The first frame is the auth packet. The sender waits up to 10 s for the confirmation of the server.'],
+        ['Rejected credentials', 'The sender stops reconnecting until the application calls <code>connectAsync(...)</code> again.'],
+        ['Heartbeat', 'A ping after 5 s without writes. No pong for 15 s closes the channel. One write may take 10 s.'],
+        ['Bounds', 'At most 1024 outstanding writes. Channel write buffer watermarks of 32 KiB and 128 KiB.']
+      ],
+      list: [
+        'A full or disconnected sender reports that it is not ready, and the dispatcher keeps the events queued.',
+        'Outbound pipeline: <code>DtoEncoderHandler</code> (JSON) → <code>JdkZlibEncoder</code> (zlib) → <code>LengthFieldPrepender(2)</code> (2-byte length).',
+        'A write that fails asynchronously closes the channel. The connection is rebuilt; the event is not sent again.',
+        'The sender reports its problems to <code>System.err</code> and not to the logger: a log record about logging would be fed back into DLog.'
+      ],
+      see: ['wire', 'queue', 'ingest-auth']
+    },
+
+    'wire': {
+      short: 'Transmission',
+      kicker: 'TCP · default port 4223 · one frame per event',
+      summary: 'Every event is one frame on a plain TCP connection: a 2-byte length followed by the zlib-compressed JSON of the event.',
+      list: [
+        'JSON: the <code>LogEventData</code> serialized by Gson in UTF-8. Null fields are omitted.',
+        'Limits: a frame is at most 64 KiB compressed and 640 KiB after decompression. A larger frame is rejected by the decoder of the server and is not stored.',
+        'Control messages use the same frame with only the <code>action</code> field: <code>__dlog_auth_ok</code>, <code>__dlog_auth_failed</code>, <code>__dlog_ping</code>, <code>__dlog_pong</code>.',
+        'The auth packet is the first frame of a connection: <code>traceId = "auth-packet"</code>, <code>user</code> = the name, <code>message</code> = the password.',
+        'DLog adds no encryption of its own: run it inside a trusted network.'
+      ],
+      see: ['sender', 'ingest', 'ingest-auth']
+    },
+
+    'ingest': {
+      short: 'Ingestion server',
+      kicker: 'DLogNettyServerImpl · org.dlog.webapp.inbound.via_own_server',
+      summary: 'A Netty server accepts the client connections, decodes the frames and hands every event to persistence.',
+      list: [
+        'The configuration is read once at startup from <code>netty.server.config.file-location</code> (default <code>netty-config.json</code>): the port, the global IP whitelist and the users.',
+        'A missing file means port 4223 with no restrictions and no users, with a warning in the log. A malformed file fails the startup.',
+        'Pipeline of a connection: frame decoder → zlib decompressor → JSON decoder (<code>LogEventDataDecoderHandler</code>) → <code>DLogAuthHandler</code> → <code>LogEventDataHandler</code>.',
+        'A connection that delivers nothing for 60 s is closed, unless its reading is paused because persistence is busy.'
+      ],
+      see: ['ingest-decode', 'ingest-auth', 'ingest-permits']
+    },
+
+    'ingest-decode': {
+      title: 'Decode the frame',
+      short: 'Decode',
+      kicker: 'LengthFieldBasedFrameDecoder · JdkZlibDecoder · LogEventDataDecoderHandler',
+      summary: 'The frame decoder splits the byte stream at the 2-byte length prefix, zlib inflates the frame, and Gson turns the JSON into a <code>LogEventData</code>.',
+      list: [
+        'A frame above either limit (64 KiB compressed, 640 KiB inflated) is refused by the decoder and is not stored; a warning names the cause.',
+        'A corrupted zlib stream closes the connection, and the client reconnects.'
+      ],
+      see: ['wire', 'ingest']
+    },
+
+    'ingest-auth': {
+      title: 'Authenticate the connection',
+      short: 'Authenticate',
+      kicker: 'DLogAuthHandler · netty-config.json',
+      summary: 'A connection must prove who it is with its first frame. Until then every check can close it.',
+      ordered: [
+        'Global IP whitelist (<code>restrictedToIps</code>). Empty means any IP, with a warning in the log at startup.',
+        'The first packet must be the auth packet. After more than ten other packets the connection is rejected.',
+        'Per-user IP whitelist (<code>users[].restrictedToIps</code>). Empty means any IP for that user.',
+        'Name and password against the <code>users</code> of the configuration.'
+      ],
+      list: [
+        'On success the server answers <code>__dlog_auth_ok</code> and answers every later <code>__dlog_ping</code> with <code>__dlog_pong</code>.',
+        'On failure it answers <code>__dlog_auth_failed</code> and closes the connection. Each kind of failure is logged once per IP or user per hour.'
+      ],
+      see: ['sender', 'wire']
+    },
+
+    'ingest-permits': {
+      title: 'Take a permit',
+      short: 'Permits',
+      kicker: 'LogEventDataHandler',
+      summary: 'At most 10 000 events are in flight between the network and persistence. The server slows the connections down instead of dropping events.',
+      list: [
+        'The handler takes one permit per event from a semaphore of 10 000. The permit is returned when the event is persisted, or has failed.',
+        'No permit free: reading on that connection is switched off, so TCP backpressure reaches the client. Reading resumes once at least 1 000 permits are free.',
+        'When the event has no node IP, the handler fills it with the address of the connection.',
+        'An event that cannot be handed to persistence is logged and the connection is closed. The server itself never discards events to shed load.'
+      ],
+      see: ['shards', 'queue']
+    },
+
+    'shards': {
+      short: 'Shard workers',
+      kicker: 'ShardedPersistDispatcher',
+      summary: 'Events are routed to one worker per shard, by trace id. All events of a trace reach the same worker, so they are persisted in order.',
+      list: [
+        'The shard is <code>floorMod(traceId.hashCode(), shards)</code>. <code>logs-persist.shards</code> defaults to 4.',
+        'Each shard has a queue and a worker thread <code>dlog-persist-shard-N</code>. A worker takes one event, adds up to <code>logs-persist.max-batch</code> more (default 100) and hands the batch to <code>LogsPersistService.persistAll</code>.',
+        'Each shard owns its own lock, span cache and file streams, so traces of different shards are persisted concurrently.',
+        'A batch is validated before anything of it is stored. One invalid event drops the whole batch, logged with the number of events affected. An event that fails while it is stored is logged with its cause chain and skipped; the other events of the batch are still persisted.'
+      ],
+      see: ['ingest-permits', 'persist', 'ownlogs']
+    },
+
+    'persist': {
+      short: 'Persist one event',
+      kicker: 'LogsPersistServiceImpl · org.dlog.webapp.logs_persister',
+      summary: 'One event does three things: registers its exception, if any; creates or refreshes the row of its span; appends a line to the file of its trace.',
+      list: [
+        '<code>LogsPersistServiceImpl</code> is not transactional on purpose: the updates of span rows are delayed.',
+        'A worker of a shard hands the events of its batch to <code>persistAll</code>. The batch is validated first: one invalid event drops the whole batch. An event that fails later, while it is stored, is logged and skipped on its own.',
+        'The text of the log message is never stored in the database: it goes to the file, whole.'
+      ],
+      see: ['persist-validate', 'persist-exceptions', 'persist-span', 'persist-file', 'disk', 'db']
+    },
+
+    'persist-validate': {
+      title: 'Validate the event',
+      short: 'Validate',
+      kicker: 'LogsPersistServiceImpl.validateEvent',
+      summary: 'Before anything is stored, the event is checked and its long fields are cut to the width of their columns.',
+      list: [
+        'Required: a trace id, a span id, a service name and a service version.',
+        'A root event, whose span id equals the trace id, must have no parent span id.',
+        'Cut to the column width: service name 39, service version 30, node IP 39, node name 39, action 128, user 50, IP 39, tenant 36 characters.',
+        'An event that fails validation fails its whole batch: the batch is logged with its cause chain and dropped. An event that fails while it is stored is logged and skipped on its own, and the other events of the batch are still persisted.'
+      ],
+      see: ['persist', 'db']
+    },
+
+    'persist-exceptions': {
+      title: 'Register the exception',
+      short: 'Exceptions',
+      kicker: 'ExceptionHashCalculatorImpl · exception_hashes · exception_instances',
+      summary: 'Only for an event that carries an exception: the server groups it with the exceptions that have the same stack trace and records this occurrence.',
+      list: [
+        'The hash is a SHA-256 over the classes of the exception chain and their stack frames. Messages and source files are left out: a message carries data of one particular run.',
+        'With own code packages configured (page <em>Own code packages</em>): only frames of that code are hashed, each with its line number. Without them: every frame, by class and method. Generated class names (proxies, lambdas) are normalized first.',
+        '<code>exception_hashes</code> gets one row per hash, inserted the first time it is seen. <code>last_seen_at</code> is refreshed at most once per 2 seconds.',
+        '<code>exception_instances</code> gets one row per occurrence: trace, span, user, service, version, action and time.'
+      ],
+      see: ['db', 'webui']
+    },
+
+    'persist-span': {
+      title: 'Create or refresh the span row',
+      short: 'Span row',
+      kicker: 'table spans',
+      summary: 'The first event of a span inserts the row of that span. Later events adjust the row: earliest time, latest time, fields that were still empty.',
+      list: [
+        '<code>spans.id</code> is the span id. The row stores the trace id, the parent span id, service name and version, node IP and name, action, user, IP, tenant, and the times of the first and the last event.',
+        '<code>has_exception</code> turns true as soon as an event of the span carries an exception. <code>no_trace_id</code> marks the spans of the fallback trace id.',
+        '<code>bucket</code> is the time anchor of the trace and decides the folder of the trace file: the bucket of the parent span, else of the trace, else the time of this event.',
+        'Updates are debounced: a changed row is written about 2 seconds after its last change, and after one minute at the latest. A busy span then costs one UPDATE per period instead of one per line. An update lost to a crash is accepted.',
+        'Span rows are cached per shard for 2 seconds to save SELECTs.'
+      ],
+      see: ['db', 'disk', 'webui']
+    },
+
+    'persist-file': {
+      title: 'Append the line to the trace file',
+      short: 'File line',
+      kicker: 'LogLinesIoServiceFileBasedImpl.persistLogEvent',
+      summary: 'The whole event is appended as one JSON line to the file of its trace.',
+      list: [
+        'The write happens under the lock of the shard, so the lines of a trace are written in the order the events arrived.',
+        'The stream is not flushed per line. Writes are deferred so that a busy trace costs one flush and one close instead of one per line, and the reader expects a file that is still open to end early. See Disk for the layout and the close.'
+      ],
+      see: ['disk']
+    },
+
+    'ownlogs': {
+      short: "DLog's own logs",
+      kicker: 'OwnLogsConfig · OwnLogEventSenderImpl · NoPersistThreadFilter',
+      summary: 'The DLog server is a DLog client itself: what its backend logs is stored the same way, under the service name <code>dlog</code>.',
+      list: [
+        'The packaged <code>log4j2.xml</code> declares the DLog appender. <code>OwnLogsConfig</code> registers the servlet filter, the user filter and the task decorator, so every request to the Web UI and every run of the clean-up task gets a trace.',
+        '<code>OwnLogEventSenderImpl</code> hands the events of the appender to the same <code>PersistDispatcher</code> by a method call: no TCP, no authentication, no permit.',
+        'Delivery starts when the application is ready. Until then the appender only buffers.',
+        'Loop guard: <code>NoPersistThreadFilter</code> keeps the events of the <code>dlog-persist-*</code> threads and of the sender thread out of DLog. A line logged while an event is persisted would be persisted again, without end.',
+        'Any other thread gets one trace per thread name, through the fallback of the client. The traces list shows them only with <em>Show no traceId</em> checked.',
+        'To switch it off, remove the appender from the logging configuration of the server.'
+      ],
+      see: ['shards', 'mapper']
+    },
+
+    'disk': {
+      short: 'Disk',
+      kicker: 'LogLinesIoServiceFileBasedImpl',
+      summary: 'The text of the logs lives on disk only: one gzip-compressed file per trace with one JSON line per event.',
+      facts: [
+        ['Base path', '<code>logdata.storage.base-path</code>, default <code>log-data</code>.'],
+        ['Path', '<code>&lt;base-path&gt;/&lt;yyyy-MM-dd&gt;/&lt;first two characters of the trace id&gt;/&lt;trace id&gt;</code>.'],
+        ['Date', 'The UTC date of the bucket of the trace.'],
+        ['Content', 'A gzip stream. Each line is one <code>LogEventData</code> as JSON.'],
+        ['Name taken', 'The next free <code>&lt;trace id&gt;_1</code>, <code>_2</code>, ... is used.']
+      ],
+      list: [
+        'The stream of a trace stays open for 2 to 4 seconds after its last line and is then flushed and closed, so a busy trace costs one open and one close instead of one per line.',
+        'A file that is still being written ends without the gzip trailer. Readers expect that and serve the lines they can read.',
+        'Nothing is indexed here. The <em>Log contains</em> search reads files, so narrow the filters first.'
+      ],
+      see: ['db', 'webui', 'cleanup']
+    },
+
+    'db': {
+      short: 'Database',
+      kicker: 'MariaDB or PostgreSQL · schema created by Liquibase',
+      summary: 'The database keeps what the Web UI searches and lists: one row per span, and the exception tables.',
+      factsTitle: 'Tables',
+      facts: [
+        ['spans', 'One row per span. This is the logs index.'],
+        ['exception_hashes', 'One row per distinct exception: the hash, the examples, <code>last_seen_at</code>.'],
+        ['exception_instances', 'One row per logged exception: <code>exception_id</code>, <code>seen_at</code>, trace, span, user, service, version, action.'],
+        ['own_code_packages', 'The base packages of the own code of the services.'],
+        ['users · authorities', 'Login to the Web UI with the <code>login-database</code> profile.']
+      ],
+      list: [
+        'The log message text is never stored here. It is only in the trace file.',
+        'A span row is about 700 bytes. <code>README-server.md</code> has the formulas to size a deployment.'
+      ],
+      see: ['disk', 'webui', 'persist-span']
+    },
+
+    'webui': {
+      short: 'Web UI',
+      kicker: 'IndexController · TraceController · TraceLogsController · ExceptionsController',
+      summary: 'The Web UI combines both stores: the list and the filters come from the database, the lines come from the files.',
+      list: [
+        'Traces list: <code>spans</code>, by default the root spans only, filtered by time, service, action, tenant and user. The user filter matches the user name or the IP address. <em>Only exceptions</em> keeps the traces with exceptions.',
+        'Trace page: the span rows of the trace as a tree by parent span id, plus the events read line by line from the trace file.',
+        'Exceptions pages: <code>exception_hashes</code> together with <code>exception_instances</code>. Own-code frames are computed in the backend from <code>own_code_packages</code>.',
+        'Fresh events appear within about 2 seconds: span updates and file closes are deferred.'
+      ],
+      see: ['db', 'disk', 'persist-span']
+    },
+
+    'cleanup': {
+      short: 'Clean-up',
+      kicker: 'LogsCleanUpScheduledTaskImpl',
+      summary: 'A scheduled task keeps the storage within two limits. It deletes whole traces.',
+      facts: [
+        ['Runs', 'Every <code>maintenance.cleanup.interval-seconds</code>, default 60.'],
+        ['Size pass', 'While the stored files exceed <code>maintenance.max-logs-size</code> (10 GB shipped), the oldest traces go.'],
+        ['Age pass', 'Traces whose root span finished more than <code>maintenance.cleanup.maxage-days</code> (45) ago go.']
+      ],
+      list: [
+        'A deleted trace loses its span rows, its exception instance rows and its files. Exception hashes are shared and stay.',
+        'Traces are deleted in pages of 500, with one DELETE per table per page.',
+        'A failed clean-up is logged as a warning and never stops the application.'
+      ],
+      see: ['disk', 'db']
+    }
+  };
+  /* Panel titles of the boxes that are described by their short label only. */
+  const TITLES = {
+    'scope-manual': 'Your code: open a span by hand',
+    'scope-scheduled': '@Scheduled method: a span per invocation',
+    'scope-aop': '@DLogTrace method: a span per call',
+    'scope-http': 'HTTP request: a span per request',
+    'mdc': 'Context in the SLF4J MDC',
+    'queue': 'Queue and sender thread',
+    'mapper': 'Mapper: the wire event',
+    'disk': 'Disk: one file per trace',
+    'db': 'Database: the index'
+  };
+  /* ================================================================== *
+   * Follow one event: chapters of steps. Every step lights boxes of the
+   * diagram and shows the state of the event at that moment.
+   * ================================================================== */
+  const OFF = 'absent';
+  const T1 = 'http-nio-8080-exec-3';
+  const st = {
+    kv: (title, rows) => '<div class="st"><div class="st-h">' + title + '</div><dl class="kv">' +
+      rows.map(r => '<dt>' + r[0] + '</dt><dd class="' + (r[2] || '') + '">' + r[1] + '</dd>').join('') + '</dl></div>',
+    stack: (title, items) => '<div class="st"><div class="st-h">' + title + '</div><div class="stack">' +
+      items.map(i => '<div class="' + (i.cur ? 'cur' : '') + '">' + i.label + '</div>').join('') + '</div></div>',
+    code: (title, text) => '<div class="st"><div class="st-h">' + title + '</div><pre>' + text + '</pre></div>',
+    mdc: (span, parent, extra) => '<div class="st"><div class="st-h">MDC of the thread</div><dl class="kv">' +
+      '<dt>DLOG_TRACE_ID</dt><dd>Kd7Q_2mA</dd>' +
+      '<dt>DLOG_SPAN_ID</dt><dd>' + span + '</dd>' +
+      '<dt>DLOG_PARENT_SPAN_ID</dt><dd class="' + (parent ? '' : 'off') + '">' + (parent || OFF) + '</dd>' +
+      extra.map(r => '<dt>' + r[0] + '</dt><dd class="' + (r[2] || '') + '">' + r[1] + '</dd>').join('') + '</dl></div>'
+  };
+  const ROOT = { label: 'Kd7Q_2mA · GET /api/orders/42' };
+  const NESTED = { label: 'x8Tb_5Nc · load order', cur: true };
+  const IP = ['DLOG_IP', '203.0.113.7'];
+  const ACTION_HTTP = ['DLOG_ACTION', 'GET /api/orders/42'];
+  const USER = ['DLOG_USER', 'jkowalski'];
+  const TENANT = ['DLOG_TENANT_ID', 'acme-corp'];
+
+  const WALK = [
+    {
+      id: 'happy',
+      title: 'One request, several spans',
+      intro: 'A user opens order 42 in orders-service. Follow the line “Order 42 loaded” from the log call to the disk.',
+      steps: [
+        {
+          where: 'Client · scope', lit: ['incoming', 'scope-http'],
+          caption: '<strong>The request arrives.</strong> <code>GET /api/orders/42</code> reaches orders-service from the address of the user. It carries no DLog headers, so it starts a new trace.',
+          state: st.code('HTTP request → orders-service', 'GET /api/orders/42 HTTP/1.1\nHost: orders.internal\nX-Real-IP: 203.0.113.7\nAuthorization: Bearer eyJhbGci…\n\nX-DLog-TraceID: (absent)')
+        },
+        {
+          where: 'Client · span and MDC', lit: ['scope-http', 'span', 'mdc'], via: [['scope-http', 'span'], ['span', 'mdc']],
+          caption: '<strong>The servlet filter opens a root span.</strong> A trace id is generated and becomes the span id. The filter sets the action and the IP, writes the ids into the MDC and into the response.',
+          state: st.stack('Thread ' + T1 + ' · stack of spans', [Object.assign({ cur: true }, ROOT)]) +
+            st.mdc('Kd7Q_2mA', null, [ACTION_HTTP, IP])
+        },
+        {
+          where: 'Client · MDC', lit: ['mdc'],
+          caption: '<strong>Security and tenant are resolved.</strong> <code>DLogUserToLogContextFilter</code> runs after authentication and puts the user name into the context. The application stamps the tenant on the span in the same manner.',
+          state: st.mdc('Kd7Q_2mA', null, [ACTION_HTTP, IP, USER, TENANT])
+        },
+        {
+          where: 'Client · span and MDC', lit: ['scope-aop', 'span', 'mdc'], via: [['scope-aop', 'span'], ['span', 'mdc']],
+          caption: '<strong>The controller calls <code>loadOrder(42)</code>, a <code>@DLogTrace</code> method.</strong> The proxy opens a nested span: same trace, parent = the root span, a new span id. The MDC now carries the ids of the nested span and its action name. User, IP and tenant stay.',
+          state: st.stack('Thread ' + T1 + ' · stack of spans', [ROOT, NESTED]) +
+            st.mdc('x8Tb_5Nc', 'Kd7Q_2mA', [['DLOG_ACTION', 'load order'], IP, USER, TENANT])
+        },
+        {
+          where: 'Client · log call', lit: ['logcall'], via: [['mdc', 'logcall']],
+          caption: '<strong><code>log.info("Order 42 loaded")</code>.</strong> The logging backend creates the event and copies the MDC of the thread into it. The work of the application thread with DLog ends here.',
+          state: st.kv('Logging event', [
+            ['timeStamp', '1798106400004'], ['severity', 'INFO'], ['thread', T1],
+            ['loggerName', 'com.acme.orders.OrderService'], ['message', 'Order 42 loaded'],
+            ['MDC', '6 values, copied']
+          ])
+        },
+        {
+          where: 'Client · appender', lit: ['logcall', 'appender', 'queue'], via: [['logcall', 'appender'], ['appender', 'queue']],
+          caption: '<strong>The appender queues the event and returns.</strong> <code>append()</code> adds the event to the in-memory queue and wakes the sender thread. No conversion, no network, no waiting.',
+          state: st.kv('Queue of the appender', [['pending', '1 · this event'], ['application thread', 'back to the application'], ['sender thread', 'woken up']])
+        },
+        {
+          where: 'Client · sender thread', lit: ['queue', 'mapper'], via: [['queue', 'mapper']],
+          caption: '<strong>The sender thread maps the event.</strong> Up to 256 queued events form one batch. Each becomes a <code>LogEventData</code>: the data of the event, the values of the MDC and the service information.',
+          state: st.code('LogEventData as JSON', '{\n  "traceId": "Kd7Q_2mA",\n  "spanId": "x8Tb_5Nc",\n  "parentSpanId": "Kd7Q_2mA",\n  "timeStamp": 1798106400004,\n  "ip": "203.0.113.7",\n  "message": "Order 42 loaded",\n  "tenantId": "acme-corp",\n  "severity": "INFO",\n  "thread": "http-nio-8080-exec-3",\n  "loggerName": "com.acme.orders.OrderService",\n  "action": "load order",\n  "user": "jkowalski",\n  "serviceName": "orders-service",\n  "serviceVersion": "main-4f2a9c1",\n  "nodeIp": "10.2.3.14",\n  "nodeName": "orders-7f9c"\n}')
+        },
+        {
+          where: 'Transmission', lit: ['sender', 'wire'], via: [['sender', 'wire']],
+          caption: '<strong>The sender writes the frame.</strong> JSON, then zlib, then the 2-byte length prefix. The frame goes to the authenticated TCP connection, which is flushed once per batch.',
+          state: st.code('Frame on the wire', '01 f3 | 78 9c … \n2 bytes  zlib of the JSON: 499 bytes in total') +
+            st.kv('Connection', [['orders-service → dlog:4223', 'authenticated'], ['outstanding writes', '37 of 1024']])
+        },
+        {
+          where: 'Server · ingestion', lit: ['wire', 'ingest', 'ingest-decode', 'ingest-permits'], via: [['wire', 'ingest']],
+          caption: '<strong>The server decodes the frame and takes a permit.</strong> Length prefix, zlib and JSON give back the <code>LogEventData</code>. One of 10 000 permits is held until the event is persisted.',
+          state: st.kv('Connection handler · Netty event loop', [
+            ['permits taken', '2 314 → 2 315 of 10 000'],
+            ['nodeIp', '10.2.3.14', 'on'],
+            ['authentication', 'done when the connection opened']
+          ])
+        },
+        {
+          where: 'Server · shards', lit: ['ingest-permits', 'shards'], via: [['ingest-permits', 'shards']],
+          caption: '<strong>The trace id decides the shard.</strong> <code>floorMod("Kd7Q_2mA".hashCode(), 4)</code> is 2, so the event joins the queue of <code>dlog-persist-shard-2</code>, together with every other event of this trace.',
+          state: st.code('Shard of the event', 'floorMod("Kd7Q_2mA".hashCode(), 4)\n= floorMod(2070101274, 4)\n= 2') +
+            st.kv('Queue of dlog-persist-shard-2', [['head', 'e1 · span Kd7Q_2mA · .000'], ['tail', 'e2 · span x8Tb_5Nc · .004 ← this event'], ['batch', 'e1 + e2']])
+        },
+        {
+          where: 'Server · persist', lit: ['shards', 'persist', 'persist-validate', 'persist-span', 'persist-file', 'disk', 'db'], via: [['shards', 'persist'], ['persist-span', 'db'], ['persist-file', 'disk']],
+          caption: '<strong>The worker persists the event.</strong> Validation passes. There is no exception, so the exception tables are skipped. This is the first event of span <code>x8Tb_5Nc</code>, so its row is inserted. The whole event is appended to the trace file. The permit goes back.',
+          state: st.code('Database · spans', "INSERT INTO spans (id, parent_span_id, trace_id,\n  started_at, finished_at, service_name, …)\nVALUES ('x8Tb_5Nc', 'Kd7Q_2mA', 'Kd7Q_2mA',\n  1798106400004, 1798106400004, 'orders-service', …)") +
+            st.code('Disk · append', 'log-data/2026-12-24/Kd/Kd7Q_2mA\n{"traceId":"Kd7Q_2mA","spanId":"x8Tb_5Nc",…,"message":"Order 42 loaded"}') +
+            st.kv('Permit', [['returned', '2 314 of 10 000 taken']])
+        },
+        {
+          where: 'Server · 2 seconds later', lit: ['persist-span', 'persist-file', 'disk', 'db'],
+          caption: '<strong>About two seconds later.</strong> The WARN event of the same span, logged 5 ms later, moved <code>finished_at</code> and raised <code>has_exception</code>. That row update was held back and is written now. The trace file, silent for 2 seconds, is flushed and closed.',
+          state: st.code('Database · spans', "UPDATE spans\nSET finished_at = 1798106400009, has_exception = true\nWHERE id = 'x8Tb_5Nc'") +
+            st.code('Disk', 'log-data/2026-12-24/Kd/Kd7Q_2mA\n5 lines · gzip trailer written · stream closed')
+        },
+        {
+          where: 'Server · Web UI', lit: ['webui', 'db', 'disk'], via: [['db', 'webui'], ['disk', 'webui']],
+          caption: '<strong>A developer opens the trace.</strong> The page lists the spans from the database as a tree and reads the lines from the file.',
+          state: st.code('Trace Kd7Q_2mA', 'Kd7Q_2mA  GET /api/orders/42        .000 → .040\n├─ x8Tb_5Nc  load order             .004 → .009  ⚠\n│  ├─ m3Zp_9Qr  GET /api/payments/…  .006  payments-service\n│  └─ q1Wc_7Ld  send receipt email   .062  thread mail-1\n└─ p9Rt_2Ks  audit order view        .011')
+        },
+        {
+          where: 'Server · clean-up', lit: ['cleanup', 'db', 'disk'], via: [['db', 'cleanup'], ['disk', 'cleanup']],
+          caption: '<strong>45 days later.</strong> The root span finished more than <code>maxage-days</code> ago. The clean-up task deletes the span rows, the exception rows and the file of the trace.',
+          state: st.kv('Clean-up task', [
+            ['spans', '5 rows deleted'], ['exception_instances', '1 row deleted'], ['file', 'Kd/Kd7Q_2mA deleted'], ['exception_hashes', 'stays: shared']
+          ])
+        }
+      ]
+    },
+    {
+      id: 'exception',
+      title: 'With an exception',
+      intro: 'The same request, a few milliseconds later: the stock service does not answer inside loadOrder. One exception leaves a record in three places.',
+      steps: [
+        {
+          where: 'Client · log call', lit: ['logcall'],
+          caption: '<strong><code>log.warn("Stock check timed out", e)</code></strong> runs inside the <code>load order</code> span. The exception goes into the event as the last argument.',
+          state: st.code('Exception chain', 'com.acme.orders.StockCheckException\n    Stock service did not answer in 2 s\n  caused by\njava.util.concurrent.TimeoutException\n    at java.net.http.HttpHttpClient.send(…)\n    at com.acme.orders.StockClient.check(StockClient.java:71)\n    at com.acme.orders.OrderService.loadOrder(OrderService.java:88)')
+        },
+        {
+          where: 'Client · sender thread', lit: ['mapper'],
+          caption: '<strong>The mapper walks the cause chain.</strong> Every cause becomes an <code>ExceptionDescription</code>: class, message and stack trace rows. The chain is attached to the event as <code>exceptionsChain</code>.',
+          state: st.code('Added to the LogEventData', '"exceptionsChain": [\n  { "exceptionClass": "com.acme.orders.StockCheckException",\n    "message": "Stock service did not answer in 2 s",\n    "stackTrace": [ { "className": "com.acme.orders.OrderService",\n                      "methodName": "loadOrder",\n                      "fileName": "OrderService.java",\n                      "lineNumber": 88 }, … ] },\n  { "exceptionClass": "java.util.concurrent.TimeoutException", … }\n]')
+        },
+        {
+          where: 'Server · exceptions', lit: ['persist', 'persist-exceptions', 'db'], via: [['persist-exceptions', 'db']],
+          caption: '<strong>The server registers the exception.</strong> The chain gets a hash over its classes and stack frames. A hash seen for the first time inserts a row into <code>exception_hashes</code>. Every occurrence inserts a row into <code>exception_instances</code>.',
+          state: st.code('exception_hashes', 'id  exception_hash                            last_seen_at\n41  3f9c…a7  (new: stack trace and message examples)  …0009') +
+            st.code('exception_instances', 'exception_id  seen_at        trace_id   span_id    user_id\n41            …0009        Kd7Q_2mA  x8Tb_5Nc  jkowalski')
+        },
+        {
+          where: 'Server · span row', lit: ['persist-span', 'db'],
+          caption: '<strong>The span shows as failed.</strong> The event adjusts the row of its span: the later time and <code>has_exception = true</code>. The traces list offers a view with only such traces.',
+          state: st.code('spans', "id          finished_at      has_exception\nx8Tb_5Nc    1798106400009   true")
+        },
+        {
+          where: 'Server · file', lit: ['persist-file', 'disk'], via: [['persist-file', 'disk']],
+          caption: '<strong>The full chain goes to the file.</strong> The line of the event carries every cause with every stack trace row. The database keeps only the hash and the examples.',
+          state: st.code('Disk · line 5 of Kd/Kd7Q_2mA', '{"traceId":"Kd7Q_2mA","spanId":"x8Tb_5Nc",…,\n "severity":"WARN","message":"Stock check timed out",\n "exceptionsChain":[{"exceptionClass":"com.acme.orders.StockCheckException",…}]}')
+        },
+        {
+          where: 'Server · Web UI', lit: ['webui', 'db', 'disk'], via: [['db', 'webui'], ['disk', 'webui']],
+          caption: '<strong>Two ways to find it.</strong> The Exceptions page groups the occurrences by hash and shows which users and services met it. The trace page shows the exception inside the span where it happened; with own code packages configured, it also marks the frames of the own code.',
+          state: st.kv('Exceptions page', [
+            ['StockCheckException', '1 occurrence'], ['first seen', '10:00:00.009'], ['users', 'jkowalski'], ['service', 'orders-service']
+          ])
+        }
+      ]
+    },
+    {
+      id: 'down',
+      title: 'DLog server unreachable',
+      intro: 'The DLog server is down for a minute while the application keeps working. What happens to the log events?',
+      steps: [
+        {
+          where: 'Client · Netty sender', lit: ['sender'],
+          caption: '<strong>The connection is lost.</strong> The sender closes the channel and schedules a reconnect: after 250 ms, then 500 ms, 1 s, and so on up to 30 s. Until then it reports that it is not ready.',
+          state: st.kv('Sender', [['channel', 'closed'], ['can send', 'no', 'off'], ['next attempt', 'in 250 ms']])
+        },
+        {
+          where: 'Client · appender', lit: ['appender', 'queue'], via: [['appender', 'queue']],
+          caption: '<strong>Logging goes on.</strong> Every event is queued; the application threads never wait. The dispatcher retries the sender every 100 ms. At 20 000 pending events a warning is printed.',
+          state: st.kv('Queue', [['pending', '17 800 and growing'], ['retry', 'every 100 ms'], ['application', 'unaffected']])
+        },
+        {
+          where: 'Client · queue', lit: ['queue'],
+          caption: '<strong>Above 20 000 the oldest events are discarded.</strong> The newest are kept. The application is safe from running out of memory; the gap in its logs is the price.',
+          state: st.kv('Queue', [['pending', '20 000 · at the limit'], ['discarded', '1 240 and growing'], ['warning', 'printed once']])
+        },
+        {
+          where: 'Client · sender', lit: ['sender', 'wire', 'ingest', 'ingest-auth'], via: [['sender', 'wire'], ['wire', 'ingest']],
+          caption: '<strong>The server is back.</strong> TCP connects, the auth packet is sent and <code>__dlog_auth_ok</code> arrives. The sender reports that it is ready and wakes the sender thread.',
+          state: st.kv('Sender', [['channel', 'connected', 'on'], ['authenticated', 'yes', 'on'], ['reconnect delay', 'reset to 250 ms']])
+        },
+        {
+          where: 'Client · catch-up', lit: ['queue', 'mapper', 'sender', 'wire'], via: [['queue', 'mapper'], ['mapper', 'sender'], ['sender', 'wire']],
+          caption: '<strong>The queue drains.</strong> Batches of 256 are sent until 1024 writes are in flight, then as fast as the server accepts them. The events arrive late, with their original timestamps.',
+          state: st.kv('Queue', [['pending', '20 000 → 0'], ['in flight', '≤ 1024 writes'], ['order', 'kept: oldest first']])
+        }
+      ]
+    },
+    {
+      id: 'busy',
+      title: 'DLog server busy',
+      intro: 'The database is slow and persistence falls behind. The server has one answer: backpressure.',
+      steps: [
+        {
+          where: 'Server · permits', lit: ['ingest-permits', 'shards'],
+          caption: '<strong>All 10 000 permits are taken.</strong> Every event between the network and persistence holds one, and the shard workers cannot return them fast enough.',
+          state: st.kv('Permits', [['taken', '10 000 of 10 000'], ['shard queues', 'growing']])
+        },
+        {
+          where: 'Server · backpressure', lit: ['ingest-permits', 'wire'],
+          caption: '<strong>The server stops reading.</strong> On every connection that delivers an event, reading is switched off. The bytes stay in the TCP buffers; nothing is dropped.',
+          state: st.kv('Connection', [['autoRead', 'off', 'off'], ['events discarded', 'none', 'on'], ['warning', 'once per pause']])
+        },
+        {
+          where: 'Client · queue', lit: ['sender', 'queue'], via: [['queue', 'sender']],
+          caption: '<strong>The client feels it.</strong> Its channel is no longer writable, or 1024 writes are outstanding. The sender reports that it is not ready, and the dispatcher retries every 100 ms with the events still queued.',
+          state: st.kv('Sender', [['writable', 'no', 'off'], ['outstanding writes', '1024 of 1024']])
+        },
+        {
+          where: 'Server · permits', lit: ['ingest-permits', 'shards'],
+          caption: '<strong>1 000 permits are free again.</strong> Reading resumes on the connections, and the clients catch up. No event was dropped by the server.',
+          state: st.kv('Permits', [['free', '1 000 → more', 'on'], ['autoRead', 'on', 'on']])
+        }
+      ]
+    }
+  ];
+  /* ================================================================== *
+   * Selection, panel and modes
+   * ================================================================== */
+  let mode = 'explore';
+  let selected = null;
+  const walk = { chapter: 0, step: 0 };
+  const isNarrow = () => window.matchMedia('(max-width: 1250px)').matches;
+  const eff = id => parentOf[id] || id;
+
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  }
+  function revealPanel() {
+    if (isNarrow()) { panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+  }
+
+  /* single: one selected box (Explore). Otherwise: every id in ids is lit (walkthrough). */
+  function applyHighlight(ids, via, single) {
+    const set = new Set(ids);
+    const effSet = new Set(ids.map(eff));
+    svg.classList.add('has-sel');
+    NODES.concat(CHIPS).forEach(n => {
+      const g = byId[n.id];
+      const on = set.has(n.id);
+      const childOn = CHIPS.some(c => c.parent === n.id && set.has(c.id));
+      const parentOn = n.parent !== undefined && set.has(n.parent);
+      g.classList.remove('sel', 'lit', 'keep');
+      if (on) {
+        g.classList.add(single ? 'sel' : 'lit');
+      } else if (childOn || parentOn) {
+        g.classList.add('keep');
+      }
+      g.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    svg.querySelectorAll('.edge').forEach(g => {
+      const from = g.getAttribute('data-from').split(' ');
+      const to = g.getAttribute('data-to').split(' ');
+      const lit = via
+        ? via.some(v => from.indexOf(eff(v[0])) >= 0 && to.indexOf(eff(v[1])) >= 0)
+        : from.some(f => effSet.has(f)) || to.some(t => effSet.has(t));
+      g.classList.toggle('lit', lit);
+    });
+  }
+  function clearHighlight() {
+    svg.classList.remove('has-sel');
+    svg.querySelectorAll('.sel, .lit, .keep').forEach(g => {
+      g.classList.remove('sel', 'lit', 'keep');
+      if (g.hasAttribute('aria-pressed')) { g.setAttribute('aria-pressed', 'false'); }
+    });
+  }
+
+  function panelNode(id) {
+    const d = INFO[id];
+    const title = d.title || TITLES[id] || d.short;
+    panel.innerHTML =
+      '<div class="panel-head"><div class="p-kicker">' + d.kicker + '</div>' +
+      '<button type="button" class="close-btn" data-close aria-label="Close the explanation">×</button></div>' +
+      '<h2 class="p-title">' + title + '</h2>' +
+      '<p class="p-sum">' + d.summary + '</p>' +
+      (d.facts ? '<h3>' + (d.factsTitle || 'Key facts') + '</h3><dl class="facts">' +
+        d.facts.map(f => '<dt>' + f[0] + '</dt><dd>' + f[1] + '</dd>').join('') + '</dl>' : '') +
+      (d.ordered ? '<h3>' + (d.list ? 'The checks, in order' : 'What happens') + '</h3><ol class="p-list">' +
+        d.ordered.map(li => '<li>' + li + '</li>').join('') + '</ol>' : '') +
+      (d.list ? '<h3>' + (d.ordered ? 'Outcome' : 'What happens') + '</h3><ul class="p-list">' +
+        d.list.map(li => '<li>' + li + '</li>').join('') + '</ul>' : '') +
+      (d.code ? '<h3>In the application</h3><pre class="p-code"><code>' + d.code + '</code></pre>' : '') +
+      (d.see ? '<nav class="p-see" aria-label="Related boxes"><span>Related</span>' +
+        d.see.map(s => '<button type="button" class="link-btn" data-goto="' + s + '">' + esc(INFO[s].short) + '</button>').join('') + '</nav>' : '');
+  }
+  function panelDefault() {
+    const stages = [
+      ['1', 'scope-http', 'Where a span is opened'],
+      ['2', 'span', 'Span ids and context values'],
+      ['3', 'appender', 'Capture, queue and send'],
+      ['4', 'wire', 'Transmission'],
+      ['5', 'ingest', 'Receive and persist'],
+      ['6', 'disk', 'Disk and database']
+    ];
+    const legend = [
+      ['', 'A step done by the client library or by your code', 'var(--c-client)'],
+      ['', 'The context: the current span and the MDC', 'var(--c-ctx)'],
+      ['', 'The network', 'var(--c-net)'],
+      ['', 'The DLog server', 'var(--c-server)'],
+      ['', 'Storage: the trace files and the database', 'var(--c-store)'],
+      ['dashed', 'Outside DLog: the request, another service, or an entry that skips the network', 'var(--c-ext)']
+    ];
+    panel.innerHTML =
+      '<div class="p-kicker">How to read this diagram</div>' +
+      '<h2 class="p-title">From a log call to disk and database</h2>' +
+      '<p class="p-sum">The upper band is the application with its embedded <code>dlog-client</code>. The lower band is the DLog server. One TCP connection joins them.</p>' +
+      '<h3>Start with a stage</h3><ul class="stages">' +
+      stages.map(s => '<li><button type="button" data-goto="' + s[1] + '"><span class="n">' + s[0] + '</span><span>' + s[2] + '</span></button></li>').join('') +
+      '</ul><h3>Legend</h3><ul class="legend">' +
+      legend.map(l => '<li><i class="sw ' + l[0] + '" style="--c:' + l[2] + '"></i><span>' + l[1] + '</span></li>').join('') +
+      '</ul>';
+  }
+  function select(id) {
+    selected = id;
+    applyHighlight([id], null, true);
+    panelNode(id);
+    revealPanel();
+  }
+  function clearSelection() {
+    selected = null;
+    clearHighlight();
+    panelDefault();
+  }
+
+  function renderWalk() {
+    const ch = WALK[walk.chapter];
+    const step = ch.steps[walk.step];
+    applyHighlight(step.lit, step.via, false);
+    panel.innerHTML =
+      '<div class="panel-head"><div class="p-kicker">Follow one event</div>' +
+      '<button type="button" class="close-btn" data-close aria-label="Leave the walkthrough">×</button></div>' +
+      '<div class="wt-chapters" role="group" aria-label="Chapters">' +
+      WALK.map((c, i) => '<button type="button" data-chapter="' + i + '" aria-pressed="' + (i === walk.chapter) + '">' + c.title + '</button>').join('') +
+      '</div>' +
+      '<p class="p-sum" style="margin-top:10px">' + ch.intro + '</p>' +
+      '<div class="wt-step"><div class="wt-meta"><span>Step ' + (walk.step + 1) + ' of ' + ch.steps.length + '</span>' +
+      '<span class="wt-where">' + esc(step.where) + '</span></div>' +
+      '<p class="wt-caption">' + step.caption + '</p>' +
+      '<div class="wt-state">' + step.state + '</div>' +
+      '<div class="wt-nav"><button type="button" data-step="-1"' + (walk.step === 0 ? ' disabled' : '') + '>← Previous</button>' +
+      '<div class="wt-dots">' + ch.steps.map((s, i) => '<button type="button" data-dot="' + i + '" aria-label="Step ' + (i + 1) + '"' +
+        (i === walk.step ? ' aria-current="true"' : '') + '></button>').join('') + '</div>' +
+      '<button type="button" data-step="1"' + (walk.step === ch.steps.length - 1 ? ' disabled' : '') + '>Next →</button></div>' +
+      '<p class="wt-keys">Tip: the left and right arrow keys move between steps.</p></div>';
+  }
+  function setMode(m) {
+    mode = m;
+    document.getElementById('mode-explore').setAttribute('aria-pressed', m === 'explore');
+    document.getElementById('mode-walk').setAttribute('aria-pressed', m === 'walk');
+    document.getElementById('mode-hint').textContent = m === 'walk'
+      ? 'Each step lights the boxes it concerns. The panel shows the event at that moment.'
+      : 'Click a box, or one of the smaller steps inside it.';
+    svg.classList.toggle('wt-on', m === 'walk');
+    if (m === 'walk') {
+      selected = null;
+      renderWalk();
+    } else if (selected) {
+      select(selected);
+    } else {
+      clearHighlight();
+      panelDefault();
+    }
+  }
+
+  /* ================================================================== *
+   * Scoping: the example trace as a tree, a card and a timeline
+   * ================================================================== */
+  const ORDERS = { service: 'orders-service', node: 'orders-7f9c', nodeIp: '10.2.3.14' };
+  const REQUEST_CTX = { thread: T1, user: 'jkowalski', ip: '203.0.113.7', tenant: 'acme-corp' };
+  const TRACE = {
+    id: 'Kd7Q_2mA',
+    started: '2026-12-24 10:00:00.000 UTC',
+    spans: [
+      Object.assign({ id: 'Kd7Q_2mA', parent: null, action: 'GET /api/orders/42',
+        opener: '<code>DLogServletFilter</code>: a root span, because the request had no <code>X-DLog-TraceID</code>',
+        events: [
+          { t: 0, sev: 'INFO', logger: 'OrderController', msg: 'Loading order 42' },
+          { t: 40, sev: 'INFO', logger: 'OrderController', msg: 'Order 42 returned in 40 ms' }
+        ] }, ORDERS, REQUEST_CTX),
+      Object.assign({ id: 'x8Tb_5Nc', parent: 'Kd7Q_2mA', action: 'load order',
+        opener: '<code>@DLogTrace("load order")</code>: nested in the span that is current',
+        events: [
+          { t: 4, sev: 'INFO', logger: 'OrderService', msg: 'Order 42 loaded' },
+          { t: 9, sev: 'WARN', logger: 'OrderService', msg: 'Stock check timed out', exc: 'StockCheckException, caused by TimeoutException' }
+        ] }, ORDERS, REQUEST_CTX),
+      Object.assign({ id: 'm3Zp_9Qr', parent: 'x8Tb_5Nc', action: 'GET /api/payments/42',
+        opener: '<code>DLogServletFilter</code> in payments-service: nested, because the call carried <code>X-DLog-TraceID</code> and <code>X-DLog-ParentSpanID</code>',
+        service: 'payments-service', node: 'payments-5d2k', nodeIp: '10.2.4.31',
+        thread: 'http-nio-8080-exec-1', user: 'jkowalski', ip: '10.2.3.14', tenant: 'acme-corp',
+        note: 'The IP is the address of orders-service, the caller. The user and the tenant were resolved by payments-service itself.',
+        events: [{ t: 6, sev: 'INFO', logger: 'PaymentController', msg: 'Payment for order 42 found' }] }),
+      Object.assign({ id: 'q1Wc_7Ld', parent: 'x8Tb_5Nc', action: 'send receipt email',
+        opener: '<code>DLogContextHolder.nestedSpanRunner().wrap(…)</code>, obtained inside <code>load order</code> and run on an executor',
+        thread: 'mail-1', user: null, ip: null, tenant: null,
+        note: 'A span opened on another thread inherits only the ids. User, IP and tenant are MDC values of the request thread: copy them onto the new span if they are needed there.',
+        events: [{ t: 62, sev: 'INFO', logger: 'ReceiptMailer', msg: 'Receipt email queued for order 42' }] }, ORDERS),
+      Object.assign({ id: 'p9Rt_2Ks', parent: 'Kd7Q_2mA', action: 'audit order view',
+        opener: '<code>try (LogSpan s = DLogContextHolder.newSpan("audit order view"))</code>: nested in the span that is current',
+        events: [{ t: 11, sev: 'INFO', logger: 'OrderAuditService', msg: 'Audit record written for order 42' }] }, ORDERS, REQUEST_CTX)
+    ]
+  };
+  const spanById = {};
+  TRACE.spans.forEach(s => { spanById[s.id] = s; });
+  const ms3 = n => ('00' + n).slice(-3);
+
+  function renderSpan(id) {
+    const s = spanById[id];
+    const t0 = s.events[0].t;
+    const t1 = s.events[s.events.length - 1].t;
+    const hasExc = s.events.some(e => e.exc);
+    const chip = (label, v) => v
+      ? '<span>' + label + ' <i>' + esc(v) + '</i></span>'
+      : '<span class="off">' + label + ' <i>absent</i></span>';
+    document.getElementById('span-card').innerHTML =
+      '<div class="p-kicker">span ' + s.id + ' · parent ' + (s.parent || 'none, this is the root') + '</div>' +
+      '<h2 class="p-title" style="font-size:18px">' + esc(s.action) + '</h2>' +
+      '<h3>Opened by</h3><p style="font-size:13.5px">' + s.opener + '</p>' +
+      '<h3>Runs in</h3><p style="font-size:13.5px"><code>' + esc(s.service) + '</code> on <code>' + esc(s.node) + '</code> (' + esc(s.nodeIp) + ')' +
+      ', thread <code>' + esc(s.thread) + '</code></p>' +
+      '<h3>Context carried by every event of the span</h3><div class="chips">' +
+      chip('action', s.action) + chip('user', s.user) + chip('IP', s.ip) + chip('tenant', s.tenant) + '</div>' +
+      (s.note ? '<p class="note-p" style="border-color:var(--c-ctx);margin-top:8px">' + s.note + '</p>' : '') +
+      '<h3>Events of the span, each one line in the trace file</h3><table class="ev">' +
+      s.events.map(e => '<tr><td class="tm">+' + e.t + ' ms</td><td><span class="sev ' + e.sev + '">' + e.sev + '</span></td>' +
+        '<td>' + esc(e.msg) + '<span class="lg"> · ' + esc(e.logger) + '</span>' +
+        (e.exc ? '<span class="exc">⚠ ' + esc(e.exc) + '</span>' : '') + '</td></tr>').join('') +
+      '</table>' +
+      '<h3>Row in <code>spans</code>, derived by the server from these events</h3>' +
+      '<dl class="facts" style="font-size:13px"><dt>started_at</dt><dd>10:00:00.' + ms3(t0) + '</dd>' +
+      '<dt>finished_at</dt><dd>10:00:00.' + ms3(t1) + '</dd><dt>has_exception</dt><dd>' + hasExc + '</dd></dl>';
+  }
+  function selectSpan(id) {
+    document.querySelectorAll('#span-tree .t-item').forEach(li => li.classList.toggle('sel', li.dataset.span === id));
+    document.querySelectorAll('#tl-svg .tl-g').forEach(g => g.classList.toggle('sel', g.dataset.span === id));
+    document.getElementById('tl-svg').classList.add('has-sel');
+    renderSpan(id);
+  }
+
+  function buildScoping() {
+    document.getElementById('trace-head').innerHTML =
+      '<span class="lbl">Trace</span><span class="id">' + TRACE.id + '</span><strong>GET /api/orders/42</strong>' +
+      '<span class="lbl">started ' + TRACE.started + '</span>';
+    const children = {};
+    TRACE.spans.forEach(s => { (children[s.parent] = children[s.parent] || []).push(s); });
+    const tree = document.getElementById('span-tree');
+    (function level(parentId, container) {
+      (children[parentId] || []).forEach(s => {
+        const li = document.createElement('li');
+        li.className = 't-item';
+        li.dataset.span = s.id;
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 't-row';
+        row.innerHTML = '<span class="id">' + s.id + '</span><span class="act">' + esc(s.action) + '</span>' +
+          '<span class="svc">' + esc(s.service) + '</span><span class="op">' + s.opener + '</span>';
+        li.appendChild(row);
+        if (children[s.id]) {
+          const ul = document.createElement('ul');
+          level(s.id, ul);
+          li.appendChild(ul);
+        }
+        container.appendChild(li);
+      });
+    })(null, tree);
+    tree.addEventListener('click', e => {
+      const li = e.target.closest('.t-item');
+      if (li) { selectSpan(li.dataset.span); }
+    });
+
+    /* Timeline: one row per span, a bar from its first to its last event. */
+    const tl = document.getElementById('tl-svg');
+    const rowH = 30, top = 24, x0 = 340, x1 = 985, tMax = 66;
+    const x = t => x0 + (x1 - x0) * t / tMax;
+    tl.setAttribute('viewBox', '0 0 1000 ' + (top + TRACE.spans.length * rowH + 8));
+    for (let t = 0; t <= 60; t += 10) {
+      tl.appendChild(svgEl('line', { class: 'tl-axis', x1: x(t), x2: x(t), y1: top - 6, y2: top + TRACE.spans.length * rowH - 8 }));
+      addText(tl, x(t), top - 11, 'tl-tick', t + ' ms', 'middle');
+    }
+    TRACE.spans.forEach((s, i) => {
+      const y = top + i * rowH;
+      const g = svgEl('g', { class: 'tl-g', 'data-span': s.id, tabindex: '0', role: 'button', 'aria-label': 'Span ' + s.action });
+      addText(g, 0, y + 14, 'tl-lbl', s.action);
+      addText(g, x0 - 12, y + 14, 'tl-tick', s.id, 'end');
+      g.appendChild(svgEl('rect', { class: 'tl-track', x: x0, y: y + 1, width: x1 - x0, height: 18, rx: 4 }));
+      const a = x(s.events[0].t), b = x(s.events[s.events.length - 1].t);
+      const bar = svgEl('rect', { class: 'tl-bar', x: a, y: y + 4, width: Math.max(b - a, 5), height: 12, rx: 3 });
+      bar.style.fill = s.service === 'orders-service' ? 'var(--c-client)' : 'var(--c-net)';
+      g.appendChild(bar);
+      g.appendChild(svgEl('rect', { class: 'tl-row', x: 0, y: y - 3, width: 1000, height: rowH - 4 }));
+      tl.appendChild(g);
+    });
+    tl.addEventListener('click', e => {
+      const g = e.target.closest('.tl-g');
+      if (g) { selectSpan(g.dataset.span); }
+    });
+    tl.addEventListener('keydown', e => {
+      const g = e.target.closest('.tl-g');
+      if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); selectSpan(g.dataset.span); }
+    });
+    selectSpan('x8Tb_5Nc');
+  }
+
+  /* ================================================================== *
+   * Wiring
+   * ================================================================== */
+  function onNodeActivate(e) {
+    const g = e.target.closest('[data-node]');
+    if (!g) { return; }
+    e.preventDefault();
+    if (mode !== 'explore') { setMode('explore'); }
+    select(g.getAttribute('data-node'));
+  }
+  svg.addEventListener('click', onNodeActivate);
+  svg.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') { onNodeActivate(e); }
+  });
+
+  panel.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) { return; }
+    if (b.hasAttribute('data-close')) { clearSelection(); return; }
+    if (b.hasAttribute('data-goto')) { select(b.getAttribute('data-goto')); return; }
+    if (b.hasAttribute('data-chapter')) {
+      walk.chapter = Number(b.getAttribute('data-chapter'));
+      walk.step = 0;
+      renderWalk();
+      return;
+    }
+    if (b.hasAttribute('data-dot')) {
+      walk.step = Number(b.getAttribute('data-dot'));
+      renderWalk();
+      return;
+    }
+    if (b.hasAttribute('data-step')) {
+      const max = WALK[walk.chapter].steps.length - 1;
+      walk.step = Math.min(max, Math.max(0, walk.step + Number(b.getAttribute('data-step'))));
+      renderWalk();
+      panel.scrollTop = 0;
+    }
+  });
+
+  document.getElementById('mode-explore').addEventListener('click', () => setMode('explore'));
+  document.getElementById('mode-walk').addEventListener('click', () => setMode('walk'));
+  document.querySelector('.toc a[data-mode="walk"]').addEventListener('click', () => setMode('walk'));
+
+  document.addEventListener('keydown', e => {
+    if (mode !== 'walk' || e.altKey || e.ctrlKey || e.metaKey) { return; }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const max = WALK[walk.chapter].steps.length - 1;
+      walk.step = e.key === 'ArrowRight' ? Math.min(max, walk.step + 1) : Math.max(0, walk.step - 1);
+      renderWalk();
+      panel.scrollTop = 0;
+    }
+  });
+
+  buildDiagram();
+  buildScoping();
+  setMode('explore');
+})();
+</script>
+</body>
+</html>
