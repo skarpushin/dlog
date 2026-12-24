@@ -1,6 +1,6 @@
-# DLog 1.11.0
+# DLog 2.0.0
 
-Release notes for changes since [1.10.0](https://github.com/skarpushin/dlog/compare/1.10.0...1.11.0) — in `dlog-client`, `dlog-shared` and the DLog server.
+Release notes for changes since [1.10.0](https://github.com/skarpushin/dlog/compare/1.10.0...2.0.0) — in `dlog-client`, `dlog-shared` and the DLog server.
 
 ## New features
 
@@ -32,7 +32,7 @@ Being proxy-based, it has the same limits as `@Transactional`: only methods of S
 
 ## Deprecations
 
-- `DLogNettyControl` (since 1.11.0): the `String` constants `AUTH_OK`, `AUTH_FAILED`, `PING` and `PONG`, and the methods `message(String)` and `is(LogEventData, String)` are deprecated. Use the enum `DLogNettyControl.Action` with `message(Action)` and `is(LogEventData, Action)` instead. The values on the wire are the same.
+- `DLogNettyControl` (since 2.0.0): the `String` constants `AUTH_OK`, `AUTH_FAILED`, `PING` and `PONG`, and the methods `message(String)` and `is(LogEventData, String)` are deprecated. Use the enum `DLogNettyControl.Action` with `message(Action)` and `is(LogEventData, Action)` instead. The values on the wire are the same.
 
 ## Behaviour changes
 
@@ -44,7 +44,7 @@ Being proxy-based, it has the same limits as `@Transactional`: only methods of S
 
 The endpoints of a trace are under one prefix now, and `GET /rest/spans` is removed.
 
-| 1.10.0 | 1.11.0 |
+| 1.10.0 | 2.0.0 |
 | --- | --- |
 | `GET /api/trace/{traceId}/logs` | `GET /api/traces/{traceId}/logs` |
 | `GET /api/trace/{traceId}/events` | `GET /api/traces/{traceId}/events` |

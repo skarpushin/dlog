@@ -16,7 +16,7 @@ overview is in [README.md](README.md).
     <dependency>
         <groupId>com.github.skarpushin</groupId>
         <artifactId>dlog-client</artifactId>
-        <version>1.11.0-SNAPSHOT</version>
+        <version>2.0.0-SNAPSHOT</version>
     </dependency>
 </dependencies>
 ```
@@ -36,7 +36,7 @@ single version.
         <dependency>
             <groupId>com.github.skarpushin</groupId>
             <artifactId>dlog-bom</artifactId>
-            <version>1.11.0-SNAPSHOT</version>
+            <version>2.0.0-SNAPSHOT</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>
@@ -68,7 +68,7 @@ case, add the Netty artifacts to the `dependencyManagement` section yourself.
 
 Required versions:
 
-* `netty.version` = `4.1.108.Final` (it could be a bit lower, but not significantly). DLog 1.11.0
+* `netty.version` = `4.1.108.Final` (it could be a bit lower, but not significantly). DLog 2.0.0
   itself is built with Netty `4.1.118.Final`, the version managed by Spring Boot `3.4.3`.
 
 ```xml

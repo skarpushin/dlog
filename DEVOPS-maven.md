@@ -104,7 +104,7 @@ Example of the `settings.xml` file:
    reports on the project `dlog-resilience` (for example a polling timeout) therefore concerns the
    publishing and not that module; check the Portal before you start all over again.
 
-5. **Tag and bump**: tag the release in git (`<version>`, for example `1.11.0`), flip the versions to
+5. **Tag and bump**: tag the release in git (`<version>`, for example `2.0.0`), flip the versions to
    the next `-SNAPSHOT` in all 9 pom files (including the managed versions in `dlog-bom/pom.xml`)
    and push.
 
