@@ -16,7 +16,12 @@ import liquibase.resource.ResourceAccessor;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-/** Deletes legacy flat-layout log files while leaving sharded subdirectories untouched. */
+/**
+ * Deletes legacy flat-layout log files while leaving sharded subdirectories untouched.
+ *
+ * <p>The changeset {@code 007-add-bucket} names the class by its fully qualified name, so the class
+ * stays in this package.
+ */
 public class DeleteFlatLayoutLogFilesChange implements CustomTaskChange, CustomChangeChecksum {
   private static final Logger log = LogManager.getLogger(DeleteFlatLayoutLogFilesChange.class);
 

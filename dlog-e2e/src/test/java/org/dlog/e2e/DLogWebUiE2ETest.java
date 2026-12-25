@@ -65,6 +65,12 @@ class DLogWebUiE2ETest {
   private static final String OIDC_AUTHORITY = "http://host.testcontainers.internal:";
   private static final String UI_HOST = "host.testcontainers.internal";
 
+  /**
+   * Value of the {@code from-datetime} filter which makes the index page request fail, see {@link
+   * #openOwnTracePageAndVerify}.
+   */
+  private static final String MALFORMED_DATE_TIME_FILTER = "e2e-malformed-date-time";
+
   @Container
   private static final MariaDBContainer<?> MARIADB =
       new MariaDBContainer<>(DockerImageName.parse("mariadb:11.4.5"))
@@ -281,14 +287,16 @@ class DLogWebUiE2ETest {
   }
 
   /**
-   * DLog sends its own log events into itself: the request which renders the index page leaves a
-   * trace of the service {@code dlog}, and the page of that trace shows the lines the backend
-   * logged while serving the request.
+   * DLog sends its own log events into itself: a request which fails inside a controller of the
+   * WebUI leaves a trace of the service {@code dlog}, and the page of that trace shows the error
+   * the backend logged while serving the request.
    */
   private void openOwnTracePageAndVerify(WebDriver driver, RunningDLog app) throws Exception {
-    // GIVEN: the backend logs a line for every rendering of the index page
+    // GIVEN: the index page is requested with a malformed date-time filter, so the controller
+    // throws and the backend logs the exception of the request
     long requestedAt = System.currentTimeMillis();
-    driver.get("http://" + UI_HOST + ":" + app.port() + "/");
+    driver.get(
+        "http://" + UI_HOST + ":" + app.port() + "/?from-datetime=" + MALFORMED_DATE_TIME_FILTER);
 
     // WHEN: the trace of that request is opened
     JdbcTemplate jdbcTemplate = app.jdbcTemplate();
@@ -312,8 +320,9 @@ class DLogWebUiE2ETest {
         "The server did not persist the trace of its own request");
     driver.get("http://" + UI_HOST + ":" + app.port() + "/trace/" + traceId.get());
 
-    // THEN: the page shows what the backend logged for the request
-    waitUntilPageContains(driver, "Query for index");
+    // THEN: the page shows what the backend logged for the request, and its exception message
+    // quotes the malformed filter value
+    waitUntilPageContains(driver, MALFORMED_DATE_TIME_FILTER);
   }
 
   private void openUiAndLogin(WebDriver driver, int appPort, String username) {
