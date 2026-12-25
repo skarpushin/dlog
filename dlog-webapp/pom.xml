@@ -29,6 +29,15 @@
         <dependency>
             <groupId>com.github.skarpushin</groupId>
             <artifactId>dlog-client</artifactId>
+            <exclusions>
+                <!-- The servlet API comes from the embedded Tomcat. The copy the client brings
+                     would duplicate the jakarta.servlet packages, which the javadoc of the
+                     release profile rejects -->
+                <exclusion>
+                    <groupId>jakarta.servlet</groupId>
+                    <artifactId>jakarta.servlet-api</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
 
         <dependency>
