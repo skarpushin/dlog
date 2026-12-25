@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>DLog · How a log event travels from an application to disk and database</title>
+<title>DLog · How a log event travels from an application to disk and to the database</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -319,9 +319,9 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
 <header class="page-head">
   <h1>How a log event travels through DLog</h1>
   <p class="lead">
-    An interactive map of the path a log event takes: from a log call in a client application, through scoping
-    and context, the client library, the TCP connection and the DLog server, to the trace file on disk and the
-    index in the database. Click any box to read what happens there.
+    This page is an interactive map of the path that a log event takes: from a log call in a client application,
+    through the open span and its context, the client library, the TCP connection and the DLog server, to the
+    trace file on disk and to the index in the database. Click any box to read what happens there.
   </p>
   <nav class="toc" aria-label="Page sections">
     <a href="#flow">Diagram</a>
@@ -356,7 +356,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     <h2 id="scoping-title">Scoping: one trace, several spans</h2>
     <p>
       A trace is one operation, however many services and threads it passes through. A span is one named piece
-      of it. Click a span to see who opened it, which context it carries and what the server derives from its events.
+      of it. Click a span to see what opened it, which context values it carries and what the server derives from its events.
     </p>
   </div>
   <div class="scope-grid">
@@ -393,21 +393,22 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       <tbody>
         <tr><td><code>traceId</code></td><td>MDC <code>DLOG_TRACE_ID</code></td><td>opening a span</td><td><code>Kd7Q_2mA</code></td><td><code>trace_id</code></td></tr>
         <tr><td><code>spanId</code></td><td>MDC <code>DLOG_SPAN_ID</code></td><td>opening a span</td><td><code>x8Tb_5Nc</code></td><td><code>id</code></td></tr>
-        <tr><td><code>parentSpanId</code></td><td>MDC <code>DLOG_PARENT_SPAN_ID</code></td><td>opening a span</td><td><code>Kd7Q_2mA</code></td><td><code>parent_span_id</code> (NULL for the root)</td></tr>
-        <tr><td><code>action</code></td><td>MDC <code>DLOG_ACTION</code></td><td>the servlet filter (<code>METHOD URI</code>), the <code>@DLogTrace</code> value, a wrapper, or <code>span.setAction(…)</code></td><td><code>load order</code></td><td><code>action</code></td></tr>
+        <tr><td><code>parentSpanId</code></td><td>MDC <code>DLOG_PARENT_SPAN_ID</code></td><td>opening a span</td><td><code>Kd7Q_2mA</code></td><td><code>parent_span_id</code> (NULL for the root span)</td></tr>
+        <tr><td><code>action</code></td><td>MDC <code>DLOG_ACTION</code></td><td>the servlet filter (<code>METHOD URI</code>), the proxy of a <code>@DLogTrace</code> method, a wrapper, or <code>span.setAction(…)</code></td><td><code>load order</code></td><td><code>action</code></td></tr>
         <tr><td><code>user</code></td><td>MDC <code>DLOG_USER</code></td><td><code>DLogUserToLogContextFilter</code>, after authentication</td><td><code>jkowalski</code></td><td><code>user_id</code></td></tr>
-        <tr><td><code>ip</code></td><td>MDC <code>DLOG_IP</code></td><td>the servlet filter: <code>X-Real-IP</code> header, else the remote address</td><td><code>203.0.113.7</code></td><td><code>ip</code></td></tr>
-        <tr><td><code>tenantId</code></td><td>MDC <code>DLOG_TENANT_ID</code></td><td>your code: <code>span.setTenantId(…)</code></td><td><code>acme-corp</code></td><td><code>tenant_id</code></td></tr>
+        <tr><td><code>ip</code></td><td>MDC <code>DLOG_IP</code></td><td>the servlet filter, from the <code>X-Real-IP</code> header or else from the remote address</td><td><code>203.0.113.7</code></td><td><code>ip</code></td></tr>
+        <tr><td><code>tenantId</code></td><td>MDC <code>DLOG_TENANT_ID</code></td><td>your code, with <code>span.setTenantId(…)</code></td><td><code>acme-corp</code></td><td><code>tenant_id</code></td></tr>
         <tr><td><code>serviceName</code><br><code>serviceVersion</code><br><code>nodeIp</code><br><code>nodeName</code></td><td><code>MicroserviceExecutionInfo</code> bean</td><td>the configuration of the application</td><td><code>orders-service</code><br><code>main-4f2a9c1</code><br><code>10.2.3.14</code><br><code>orders-7f9c</code></td><td><code>service_name</code><br><code>service_version</code><br><code>node_ip</code><br><code>node_name</code></td></tr>
-        <tr><td><code>timeStamp</code></td><td>the logging event</td><td>the log call</td><td><code>1798106400004</code></td><td><code>started_at</code>, <code>finished_at</code>: time of the first and the last event of the span</td></tr>
-        <tr><td><code>severity</code><br><code>thread</code><br><code>loggerName</code><br><code>message</code></td><td>the logging event</td><td>the log call</td><td><code>INFO</code><br><code>http-nio-8080-exec-3</code><br><code>com.acme.orders.OrderService</code><br><code>Order 42 loaded</code></td><td>none: only in the trace file</td></tr>
+        <tr><td><code>timeStamp</code></td><td>the logging event</td><td>the log call</td><td><code>1798106400004</code></td><td><code>started_at</code> and <code>finished_at</code>, the times of the first and the last event of the span</td></tr>
+        <tr><td><code>severity</code><br><code>thread</code><br><code>loggerName</code><br><code>message</code></td><td>the logging event</td><td>the log call</td><td><code>INFO</code><br><code>http-nio-8080-exec-3</code><br><code>com.acme.orders.OrderService</code><br><code>Order 42 loaded</code></td><td>none. They are stored only in the trace file</td></tr>
         <tr><td><code>exceptionsChain</code></td><td>the logging event</td><td>the log call, with the exception as the last argument</td><td>see <a href="#wire">Wire format</a></td><td><code>has_exception</code>, plus rows in the exception tables</td></tr>
       </tbody>
     </table>
   </div>
   <p class="note-p">
-    Long values are cut to the width of their columns before the insert: service name 39, service version 30,
-    node IP 39, node name 39, action 128, user 50, IP 39 and tenant 36 characters. The message is never cut.
+    Before the insert, long values are cut to the width of their columns: the service name to 39 characters, the
+    service version to 30, the node IP to 39, the node name to 39, the action to 128, the user to 50, the IP to
+    39 and the tenant to 36. The message is never cut.
   </p>
 </section>
 
@@ -415,20 +416,20 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
   <div class="sec-head">
     <h2 id="wire-title">Wire format</h2>
     <p>
-      One event is one frame on the TCP connection and, a moment later, one line in the trace file: the same
-      JSON, with long fields cut to the width of their columns.
+      One event is one frame on the TCP connection and, a moment later, one line in the trace file. Both carry
+      the same JSON, with long fields cut to the width of their columns.
     </p>
   </div>
   <div class="two-col">
     <div>
       <svg class="frame-svg" viewBox="0 0 640 132" role="img" aria-label="One frame: a two-byte length followed by the zlib-compressed JSON of one event">
-        <text class="frame-lbl" x="4" y="16">one frame = one event</text>
+        <text class="frame-lbl" x="4" y="16">One frame carries one event</text>
         <rect class="f-len" x="4" y="28" width="96" height="54" rx="6"/>
         <text class="frame-t" x="52" y="51" text-anchor="middle">2 bytes</text>
         <text class="frame-s" x="52" y="69" text-anchor="middle">length</text>
         <rect class="f-body" x="100" y="28" width="536" height="54" rx="6"/>
         <text class="frame-t" x="116" y="51">zlib-compressed JSON of one LogEventData</text>
-        <text class="frame-s" x="116" y="69">at most 64 KiB compressed, 640 KiB inflated</text>
+        <text class="frame-s" x="116" y="69">at most 64 KiB compressed and 640 KiB inflated</text>
         <path class="f-brace" d="M104 86 v8 h264 v-8"/>
         <text class="frame-s" x="236" y="110" text-anchor="middle">78 9c … (zlib header, then the deflated JSON)</text>
         <path class="f-brace" d="M8 86 v8 h88 v-8"/>
@@ -436,7 +437,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       </svg>
       <p class="note-p">
         The connection is plain TCP, by default to port <code>4223</code>. DLog adds no encryption of its own,
-        so run it inside a trusted network; the server restricts callers by IP whitelist and by credentials.
+        so run it inside a trusted network. The server restricts callers with an IP whitelist and with credentials.
       </p>
     </div>
     <div>
@@ -460,30 +461,31 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
   "nodeName": "orders-7f9c"
 }</code></pre>
       <p class="note-p" style="border-color: var(--c-ctx)">
-        Fields in the order of the <code>LogEventData</code> class. Null fields are omitted. An event with an
-        exception adds <code>"exceptionsChain"</code>: one entry per cause, each with <code>exceptionClass</code>,
-        <code>message</code> and <code>stackTrace</code> rows (class, method, file, line).
+        The fields appear in the order of the <code>LogEventData</code> class, and null fields are omitted. An
+        event with an exception adds an <code>"exceptionsChain"</code> field with one entry per cause. Each entry has
+        <code>exceptionClass</code>, <code>message</code> and <code>stackTrace</code> rows (class, method, file and line).
       </p>
     </div>
   </div>
   <h3 class="h3-gap">Control messages</h3>
   <p style="margin-top:6px; max-width: 820px; color: var(--muted)">
-    Control messages use the same frame. Only the <code>action</code> field is set.
+    Control messages use the same frame, and only their <code>action</code> field is set.
   </p>
   <div class="tbl-wrap" style="margin-top:8px">
     <table class="tbl">
       <thead><tr><th><code>action</code> on the wire</th><th>Sent by</th><th>Meaning</th></tr></thead>
       <tbody>
-        <tr><td><code>__dlog_auth_ok</code></td><td>server</td><td>Credentials accepted. Events may follow.</td></tr>
-        <tr><td><code>__dlog_auth_failed</code></td><td>server, then it closes the connection</td><td>IP not whitelisted, the first packet was not the auth packet, the user is not allowed from that IP, or wrong name or password.</td></tr>
-        <tr><td><code>__dlog_ping</code></td><td>client, after 5 s without writes</td><td>Is the connection alive?</td></tr>
-        <tr><td><code>__dlog_pong</code></td><td>server</td><td>Answer to the ping. The client closes the channel after 15 s without one.</td></tr>
+        <tr><td><code>__dlog_auth_ok</code></td><td>the server</td><td>The server accepts the credentials, and events may follow.</td></tr>
+        <tr><td><code>__dlog_auth_failed</code></td><td>the server, which then closes the connection</td><td>The IP is not whitelisted, the first packet was not the auth packet, the user is not allowed from that IP, or the name or the password is wrong.</td></tr>
+        <tr><td><code>__dlog_ping</code></td><td>the client, after 5 s without writes</td><td>Is the connection alive?</td></tr>
+        <tr><td><code>__dlog_pong</code></td><td>the server</td><td>It is the answer to the ping. The client closes the channel when no pong arrives for 15 s.</td></tr>
       </tbody>
     </table>
   </div>
   <p class="note-p">
-    The first frame of a connection is the <strong>auth packet</strong>: an event with
-    <code>traceId = "auth-packet"</code>, <code>user</code> = the name and <code>message</code> = the password.
+    The first frame of a connection is the <strong>auth packet</strong>. It is an event whose
+    <code>traceId</code> is <code>"auth-packet"</code>, whose <code>user</code> is the name and whose
+    <code>message</code> is the password.
   </p>
 </section>
 
@@ -491,8 +493,8 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
   <div class="sec-head">
     <h2 id="storage-title">On disk and in the database</h2>
     <p>
-      The text of the logs lives on disk, one compressed file per trace. The database keeps only what the Web UI
-      searches and lists: one row per span and the exception tables.
+      The text of the logs lives on disk, in one compressed file per trace. The database keeps only what the Web
+      UI searches and lists: one row per span and the exception tables.
     </p>
   </div>
   <div class="two-col">
@@ -502,23 +504,23 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
 └── <span class="hl">2026-12-24</span>/          <span class="dim">UTC date of the trace's bucket</span>
     ├── Kd/
     │   ├── <span class="hl">Kd7Q_2mA</span>      <span class="dim">gzip · one JSON line per event</span>
-    │   └── Kd7Q_2mA_1    <span class="dim">only when the name was taken</span>
+    │   └── Kd7Q_2mA_1    <span class="dim">used only if that name is taken</span>
     └── hT/
         └── hT6n_0Bq</code></pre>
       <p style="margin-top:10px; font-size:13.5px">
-        The folder is the first two characters of the trace id, the file is the trace id. The stream of a trace
-        stays open for 2 to 4 seconds after its last line, then it is flushed and closed.
+        The name of the folder is the first two characters of the trace id, and the name of the file is the trace
+        id. The stream of a trace stays open for 2 to 4 seconds after its last line. Then it is flushed and closed.
       </p>
     </div>
     <div>
-      <h3>Database: MariaDB or PostgreSQL, schema by Liquibase</h3>
+      <h3>Database: MariaDB or PostgreSQL, with a schema created by Liquibase</h3>
       <div class="tcards" style="margin-top:8px">
         <div class="tcard">
           <h4>spans</h4>
-          <p>One row per span. This is the logs index.</p>
+          <p>Each span has one row. This table is the logs index.</p>
           <ul>
             <li>id <span>span id</span></li>
-            <li>parent_span_id <span>NULL for the root</span></li>
+            <li>parent_span_id <span>NULL for the root span</span></li>
             <li>trace_id</li>
             <li>started_at <span>first event</span></li>
             <li>finished_at <span>last event</span></li>
@@ -532,18 +534,18 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         </div>
         <div class="tcard">
           <h4>exception_hashes</h4>
-          <p>One row per distinct exception.</p>
+          <p>Each distinct exception has one row.</p>
           <ul>
             <li>exception_hash <span>unique</span></li>
             <li>stack_trace_example</li>
-            <li>filtered_stack_trace_example <span>own code frames</span></li>
+            <li>filtered_stack_trace_example <span>frames of the own code</span></li>
             <li>message_chain_example</li>
             <li>last_seen_at</li>
           </ul>
         </div>
         <div class="tcard">
           <h4>exception_instances</h4>
-          <p>One row per logged exception.</p>
+          <p>Each logged exception has one row.</p>
           <ul>
             <li>exception_id <span>→ exception_hashes</span></li>
             <li>seen_at</li>
@@ -555,7 +557,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         </div>
         <div class="tcard">
           <h4>own_code_packages</h4>
-          <p>Base packages of the services' own code.</p>
+          <p>The base packages of the own code of the services.</p>
           <ul>
             <li>base_package <span>unique</span></li>
           </ul>
@@ -568,10 +570,10 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     <table class="tbl">
       <thead><tr><th></th><th>In the database</th><th>On disk</th></tr></thead>
       <tbody>
-        <tr><td>One event</td><td>Nothing on its own: it creates or adjusts the row of its span, which is written about 2 seconds later</td><td>One JSON line appended to the file of its trace</td></tr>
-        <tr><td>A span, derived from its events</td><td>One row in <code>spans</code></td><td>Its lines are part of the file of the trace</td></tr>
-        <tr><td>An exception</td><td>One row in <code>exception_instances</code>; one row in <code>exception_hashes</code> per distinct stack trace</td><td>The whole chain with stack traces, inside the line of the event</td></tr>
-        <tr><td>A trace</td><td>Nothing of its own: it is the set of spans with the same trace id</td><td>One gzip file</td></tr>
+        <tr><td>One event</td><td>It has no row of its own. It creates or adjusts the row of its span, which is written about 2 seconds later.</td><td>One JSON line is appended to the file of its trace.</td></tr>
+        <tr><td>A span, which the server derives from its events</td><td>It has one row in <code>spans</code>.</td><td>Its lines are part of the file of the trace.</td></tr>
+        <tr><td>An exception</td><td>It has one row in <code>exception_instances</code>. Each distinct stack trace has one row in <code>exception_hashes</code>.</td><td>The whole chain, with its stack traces, is inside the line of the event.</td></tr>
+        <tr><td>A trace</td><td>It has no row of its own. A trace is the set of spans that share a trace id.</td><td>It has one gzip file.</td></tr>
       </tbody>
     </table>
   </div>
@@ -579,8 +581,8 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
 </main>
 
 <footer>
-  Describes DLog 2.0.0. Default values are those of the shipped code and configuration; class names refer to
-  <code>dlog-client</code>, <code>dlog-shared</code> and <code>dlog-webapp</code>.
+  This page describes DLog 2.0.0. The default values are those of the shipped code and configuration, and the
+  class names refer to <code>dlog-client</code>, <code>dlog-shared</code> and <code>dlog-webapp</code>.
 </footer>
 </div>
 
@@ -599,38 +601,38 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
   ];
   const CAPTIONS = [
     { x: 40, y: 49, text: '1 · Where a span is opened' },
-    { x: 40, y: 157, text: '2 · The span becomes current on the thread; its ids and context go to the MDC' },
+    { x: 40, y: 157, text: '2 · The span becomes current on the thread. Its ids and context values go to the MDC.' },
     { x: 84, y: 279, text: '3 · The event is captured, queued and sent without blocking the application thread' },
     { x: 28, y: 404, text: '4 · Transmission over TCP' },
-    { x: 1056, y: 507, text: '5 · The server receives, persists and stores', anchor: 'end' }
+    { x: 1056, y: 507, text: '5 · The server receives the event and stores it on disk and in the database', anchor: 'end' }
   ];
   const NODES = [
-    { id: 'scope-manual', cls: 'n-client', x: 40, y: 56, w: 196, h: 66, title: 'Your code', lines: ['open a span by hand', 'newSpan("name")'] },
-    { id: 'scope-scheduled', cls: 'n-client', x: 252, y: 56, w: 196, h: 66, title: '@Scheduled method', lines: ['a root span per invocation'] },
-    { id: 'scope-aop', cls: 'n-client', x: 464, y: 56, w: 196, h: 66, title: '@DLogTrace method', lines: ['a nested span per call'] },
-    { id: 'scope-http', cls: 'n-client', x: 676, y: 56, w: 196, h: 66, title: 'HTTP request', lines: ['a root or a nested span'] },
+    { id: 'scope-manual', cls: 'n-client', x: 40, y: 56, w: 196, h: 66, title: 'Your code', lines: ['opens a span by hand', 'newSpan("name")'] },
+    { id: 'scope-scheduled', cls: 'n-client', x: 252, y: 56, w: 196, h: 66, title: '@Scheduled method', lines: ['runs in a fresh root span'] },
+    { id: 'scope-aop', cls: 'n-client', x: 464, y: 56, w: 196, h: 66, title: '@DLogTrace method', lines: ['runs in its own nested span'] },
+    { id: 'scope-http', cls: 'n-client', x: 676, y: 56, w: 196, h: 66, title: 'HTTP request', lines: ['gets a root or a nested span'] },
     { id: 'incoming', cls: 'n-out n-ext', x: 908, y: 56, w: 148, h: 66, title: 'Incoming request', lines: ['X-DLog-TraceID', 'X-DLog-ParentSpanID'] },
     { id: 'mdc', cls: 'n-ctx', x: 40, y: 164, w: 272, h: 72, title: 'Context · SLF4J MDC', lines: ['DLOG_TRACE_ID · SPAN_ID · PARENT_SPAN_ID', 'DLOG_ACTION · IP · USER · TENANT_ID'] },
-    { id: 'span', cls: 'n-ctx', x: 336, y: 164, w: 336, h: 72, title: 'Current span', lines: ['thread-local stack of open spans', 'root: span id = trace id  ·  nested: new span id'] },
+    { id: 'span', cls: 'n-ctx', x: 336, y: 164, w: 336, h: 72, title: 'Current span', lines: ['the top of a stack of open spans on the thread', 'a root span has the trace id as its span id'] },
     { id: 'propagate', cls: 'n-client', x: 712, y: 164, w: 208, h: 72, title: 'Outgoing HTTP call', lines: ['adds X-DLog-TraceID', 'and X-DLog-ParentSpanID'] },
     { id: 'nextsvc', cls: 'n-out n-ext', x: 944, y: 164, w: 112, h: 72, title: 'Next service', lines: ['opens a nested span', 'in the same trace'] },
-    { id: 'logcall', cls: 'n-client', x: 40, y: 286, w: 184, h: 72, title: 'Log call', lines: ['via SLF4J', 'event + a copy of the MDC'] },
-    { id: 'appender', cls: 'n-client', x: 248, y: 286, w: 184, h: 72, title: 'DLog appender', lines: ['intercepts the event', 'queues it, never blocks'] },
-    { id: 'queue', cls: 'n-client', x: 456, y: 286, w: 184, h: 72, title: 'Queue', lines: ['sender thread, batch 256', 'drops oldest above 20 000'] },
-    { id: 'mapper', cls: 'n-client', x: 664, y: 286, w: 184, h: 72, title: 'Mapper', lines: ['event → LogEventData', 'fallback id if no span'] },
-    { id: 'sender', cls: 'n-client', x: 872, y: 286, w: 184, h: 72, title: 'Netty sender', lines: ['one TCP connection', 'auth, heartbeat, reconnect'] },
+    { id: 'logcall', cls: 'n-client', x: 40, y: 286, w: 184, h: 72, title: 'Log call', lines: ['via SLF4J', 'with a copy of the MDC'] },
+    { id: 'appender', cls: 'n-client', x: 248, y: 286, w: 184, h: 72, title: 'DLog appender', lines: ['queues the event', 'and never blocks the thread'] },
+    { id: 'queue', cls: 'n-client', x: 456, y: 286, w: 184, h: 72, title: 'Queue', lines: ['drained in batches of 256', 'keeps the newest 20 000'] },
+    { id: 'mapper', cls: 'n-client', x: 664, y: 286, w: 184, h: 72, title: 'Mapper', lines: ['event → LogEventData', 'a fallback id without a span'] },
+    { id: 'sender', cls: 'n-client', x: 872, y: 286, w: 184, h: 72, title: 'Netty sender', lines: ['keeps one TCP connection', 'writes events in batches'] },
     { id: 'wire', cls: 'n-net', x: 420, y: 396, w: 380, h: 56, title: 'TCP · one frame per event', lines: ['2-byte length + zlib(JSON) · default port 4223'] },
     { id: 'ingest', cls: 'n-server', x: 40, y: 516, w: 400, h: 72, title: 'Ingestion server · Netty' },
-    { id: 'shards', cls: 'n-server', x: 464, y: 516, w: 176, h: 72, title: 'Shard workers', lines: ['4, one per trace-id shard', 'batches of up to 100'] },
+    { id: 'shards', cls: 'n-server', x: 464, y: 516, w: 176, h: 72, title: 'Shard workers', lines: ['four, one per trace shard', 'in batches of up to 100'] },
     { id: 'persist', cls: 'n-server', x: 664, y: 516, w: 392, h: 72, title: 'Persist one event' },
-    { id: 'ownlogs', cls: 'n-server n-ext', x: 40, y: 616, w: 260, h: 72, title: "DLog's own logs", lines: ['the server logs into itself', 'in-process: no TCP, no permit'] },
+    { id: 'ownlogs', cls: 'n-server n-ext', x: 40, y: 616, w: 260, h: 72, title: "DLog's own logs", lines: ['the server sends its own logs to itself', 'by a method call, without TCP or permits'] },
     { id: 'disk', cls: 'n-store', x: 664, y: 616, w: 188, h: 72, title: 'Disk', lines: ['one gzip file per trace', 'one JSON line per event'] },
     { id: 'db', cls: 'n-store', x: 876, y: 616, w: 180, h: 72, title: 'Database', lines: ['spans, exception_hashes,', 'exception_instances'] },
-    { id: 'webui', cls: 'n-server', x: 664, y: 716, w: 188, h: 56, title: 'Web UI', lines: ['lists traces, reads lines'] },
-    { id: 'cleanup', cls: 'n-server', x: 876, y: 716, w: 180, h: 56, title: 'Clean-up', lines: ['size and age limits'] }
+    { id: 'webui', cls: 'n-server', x: 664, y: 716, w: 188, h: 56, title: 'Web UI', lines: ['lists traces and reads lines'] },
+    { id: 'cleanup', cls: 'n-server', x: 876, y: 716, w: 180, h: 56, title: 'Clean-up', lines: ['applies age and size limits'] }
   ];
   const CHIPS = [
-    { id: 'ingest-decode', parent: 'ingest', x: 52, y: 548, w: 120, h: 28, title: 'decode frame' },
+    { id: 'ingest-decode', parent: 'ingest', x: 52, y: 548, w: 120, h: 28, title: 'decode the frame' },
     { id: 'ingest-auth', parent: 'ingest', x: 180, y: 548, w: 120, h: 28, title: 'authenticate' },
     { id: 'ingest-permits', parent: 'ingest', x: 308, y: 548, w: 120, h: 28, title: 'take a permit' },
     { id: 'persist-validate', parent: 'persist', x: 676, y: 548, w: 86, h: 28, title: 'validate' },
@@ -639,7 +641,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     { id: 'persist-file', parent: 'persist', x: 958, y: 548, w: 86, h: 28, title: 'file line' }
   ];
   const NOTES = [
-    { id: 'note-vis', x: 324, y: 616, w: 316, h: 72, title: 'Visible within about 2 seconds', lines: ['Span-row updates and file closes wait up to', '2 seconds, so that many writes become few.'] },
+    { id: 'note-vis', x: 324, y: 616, w: 316, h: 72, title: 'Events appear within about 2 seconds', lines: ['Span-row updates and file closes wait up to', '2 seconds, so that many writes become few.'] },
     { id: 'note-ret', x: 40, y: 716, w: 600, h: 56, title: 'Retention deletes whole traces', lines: ['when the root span is older than 45 days, or the stored files outgrow the size cap (10 GB by default)'] }
   ];
   const SCOPE_IDS = ['scope-manual', 'scope-scheduled', 'scope-aop', 'scope-http'];
@@ -781,15 +783,15 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       kicker: 'request headers · read by DLogServletFilter',
       summary: 'The headers a request arrives with decide whether its span starts a new trace or continues one that another service started.',
       list: [
-        'No <code>X-DLog-TraceID</code> header: the filter opens a root span with a freshly generated trace id.',
-        '<code>X-DLog-TraceID</code> present: the filter opens a nested span in that trace. Its parent is the span named by <code>X-DLog-ParentSpanID</code>, or the root span of the trace when that header is missing.',
+        'When the request has no <code>X-DLog-TraceID</code> header, the filter opens a root span with a freshly generated trace id.',
+        'When the request has an <code>X-DLog-TraceID</code> header, the filter opens a nested span in that trace. The parent of the new span is the span that <code>X-DLog-ParentSpanID</code> names. If that header is missing, the parent is the root span of the trace.',
         'Ids are at most 10 characters long, because the database keeps them in <code>varchar(10)</code> columns.'
       ],
       factsTitle: 'The three headers',
       facts: [
-        ['X-DLog-TraceID', 'In the request: the trace to continue. In the response: the trace of this request.'],
-        ['X-DLog-ParentSpanID', 'In the request: the span that made this call.'],
-        ['X-DLog-SpanID', 'In the response: the span opened for this request.']
+        ['X-DLog-TraceID', 'In a request, it names the trace to continue. In the response, it names the trace of this request.'],
+        ['X-DLog-ParentSpanID', 'In a request, it names the span that made this call.'],
+        ['X-DLog-SpanID', 'In the response, it names the span that was opened for this request.']
       ],
       see: ['scope-http', 'propagate', 'nextsvc']
     },
@@ -801,8 +803,8 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       list: [
         'Register it once. <code>DLogConfigServletMethods.servletFilter()</code> returns a <code>FilterRegistrationBean</code> with the highest precedence, URL pattern <code>/*</code> and dispatcher types REQUEST and ERROR.',
         'When a span is already current on the thread, the filter only runs the chain.',
-        'Action = HTTP method, a space, the request URI, for example <code>GET /api/orders/42</code>.',
-        'IP = the <code>X-Real-IP</code> header, or the remote address of the connection when the header is absent. A reverse proxy that sets <code>X-Real-IP</code> keeps the address of the user instead of its own.',
+        'The action is the HTTP method, a space and the request URI, for example <code>GET /api/orders/42</code>.',
+        'The IP address comes from the <code>X-Real-IP</code> header, or from the remote address of the connection when that header is absent. A reverse proxy that sets <code>X-Real-IP</code> keeps the address of the user instead of its own.',
         'The filter writes <code>X-DLog-TraceID</code> and <code>X-DLog-SpanID</code> into the response, so the ids of a failed request can be read in the browser developer tools.',
         'The span closes when the request leaves the filter.'
       ],
@@ -817,10 +819,10 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       list: [
         'Enable it once with <code>@EnableDLogAopBasedMethodsLogging</code> on a configuration class. It registers <code>DLogTraceBeanPostProcessor</code>, which wraps every bean that has a <code>@DLogTrace</code> method in a proxy.',
         'The action name of the span is the annotation value, or <code>ClassName.methodName</code> when the value is empty.',
-        'The span wraps whatever other proxies of the bean do, the commit of a <code>@Transactional</code> method included, and is itself wrapped by <code>@Async</code>.',
-        'An exception thrown by the method is logged at WARN in the span, under the logger of the class that declares the method, and is thrown on unchanged. The default setting <code>LOG_FIRST_OCCURRENCE</code> writes one record, in the innermost traced method, so that span shows as failed.',
+        'The span wraps whatever the other proxies of the bean do, the commit of a <code>@Transactional</code> method included. The <code>@Async</code> proxy wraps the span itself.',
+        'If the method throws an exception, the exception is logged at WARN in the span, under the logger of the class that declares the method, and it is rethrown unchanged. The default setting <code>LOG_FIRST_OCCURRENCE</code> writes one record in the innermost traced method, so that span shows as failed.',
         'The setting is <code>loggingMode</code> on <code>@DLogTrace</code> and on <code>@EnableDLogAopBasedMethodsLogging</code>. <code>DO_NOT_LOG</code> leaves no record; <code>LOG_EVERY_OCCURRENCE</code> logs the exception in every traced method it passes through.',
-        'Proxy limits: only a call made through the bean is traced; private, static and final methods are not traced, nor is any method of a final or sealed class; a method that returns a <code>CompletableFuture</code>, <code>Mono</code> or <code>Flux</code> is traced only until it returns.'
+        'Tracing has the limits of a proxy. Only a call that is made through the bean is traced. Private, static and final methods are not traced, and no method of a final or sealed class is traced either. A method that returns a <code>CompletableFuture</code>, <code>Mono</code> or <code>Flux</code> is traced only until it returns.'
       ],
       code: '@Configuration\n@EnableDLogAopBasedMethodsLogging\npublic class AppConfig { ... }\n\n@DLogTrace("load order")\npublic Order loadOrder(long orderId) { ... }',
       see: ['span', 'scope-scheduled', 'scope-manual']
@@ -845,12 +847,12 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       kicker: 'DLogContextHolder · org.dlog.client.code',
       summary: 'Threads you start, message listeners and any fragment that should be seen on its own get a span that you open and close yourself.',
       list: [
-        '<code>try (LogSpan s = DLogContextHolder.newSpan("name")) { ... }</code> opens a span nested in the current one, or a root span when none is current. The <code>catch</code> block is outside the span.',
+        '<code>try (LogSpan s = DLogContextHolder.newSpan("name")) { ... }</code> opens a span that is nested in the current span. If no span is current, it opens a root span instead. The <code>catch</code> block of that statement runs after the span has closed.',
         '<code>rootSpan("name")</code> starts a new trace even when a span is current.',
         '<code>nestedSpan(traceId, parentSpanId, "name")</code> continues a trace whose ids arrived from elsewhere, for example in a message envelope.',
-        '<code>DLogContextHolder.nestedSpanRunner()</code> and <code>sameSpanRunner()</code> return a <code>LogSpanRunner</code> with <code>run</code>, <code>wrap</code> and <code>runOnCompletion</code> variants, each with a <code>NoThrow</code> twin, for work that runs on another thread.',
-        '<code>DLogRunnableWrapper</code>, <code>DLogCallableWrapper</code> and <code>WrapperFactoryDLogImpl</code> wrap what is handed to an executor: a root span per run, or whatever span supplier is passed.',
-        'Code that logs without a span is not lost: see the fallback of the Mapper.'
+        '<code>DLogContextHolder.nestedSpanRunner()</code> and <code>sameSpanRunner()</code> return a <code>LogSpanRunner</code> for work that runs on another thread. It has <code>run</code>, <code>wrap</code> and <code>runOnCompletion</code> variants, and each of them has a <code>NoThrow</code> twin.',
+        '<code>DLogRunnableWrapper</code>, <code>DLogCallableWrapper</code> and <code>WrapperFactoryDLogImpl</code> wrap the code that is handed to an executor. Each run gets a root span, or the span that the passed supplier provides.',
+        'Code that logs without a span is not lost. The <em>Mapper</em> box describes the fallback.'
       ],
       see: ['mapper', 'span']
     },
@@ -861,11 +863,11 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       summary: 'The current span is the top of a per-thread stack of open spans. It gives every log call on the thread its trace id, span id and parent span id.',
       list: [
         'Opening a span pushes it onto the stack and writes its three ids into the MDC. Closing it pops it and restores the MDC of the span below.',
-        'Root span: the trace id is generated, the span id equals the trace id, the parent span id is null.',
-        'Nested span: same trace id, parent span id = the span id of the parent, a new span id.',
+        'A root span gets a generated trace id. Its span id equals the trace id, and its parent span id is null.',
+        'A nested span keeps the trace id of its parent. Its parent span id is the span id of the parent, and its span id is new.',
         'Ids are 8 characters long, from an alphabet without the look-alike <code>O</code> and <code>l</code>.',
         'A span is never sent on its own. The server derives it from the events that carry its span id.',
-        '<code>getIfPresent()</code> returns null when no span is open, <code>get()</code> throws, <code>getOrCreate()</code> opens a root span.'
+        '<code>getIfPresent()</code> returns null when no span is open. In that case <code>get()</code> throws an exception, and <code>getOrCreate()</code> opens a root span.'
       ],
       see: ['mdc', 'persist-span', 'scope-manual']
     },
@@ -876,16 +878,16 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       summary: 'DLog keeps the context in the SLF4J MDC, so the logging backend copies it into every event created on that thread. Any SLF4J backend works the same way.',
       factsTitle: 'The seven keys',
       facts: [
-        ['DLOG_TRACE_ID', 'Trace id of the current span. Written when a span opens.'],
-        ['DLOG_SPAN_ID', 'Span id of the current span. Written when a span opens.'],
-        ['DLOG_PARENT_SPAN_ID', 'Parent span id of the current span. Written when a span opens.'],
-        ['DLOG_ACTION', 'What the thread is doing. Set by the servlet filter (<code>METHOD URI</code>), the <code>@DLogTrace</code> value, a wrapper, or <code>span.setAction(...)</code>.'],
-        ['DLOG_IP', 'Address of the caller. Set by the servlet filter.'],
-        ['DLOG_USER', 'The authenticated user. Set by <code>DLogUserToLogContextFilter</code>, a Spring Security filter placed after authentication: the user name of the <code>UserDetails</code> principal, not set for anonymous.'],
-        ['DLOG_TENANT_ID', 'The tenant. Set by your code with <code>span.setTenantId(...)</code>. Not propagated to other services.']
+        ['DLOG_TRACE_ID', 'The trace id of the current span. DLog writes it when a span opens.'],
+        ['DLOG_SPAN_ID', 'The span id of the current span. DLog writes it when a span opens.'],
+        ['DLOG_PARENT_SPAN_ID', 'The parent span id of the current span. DLog writes it when a span opens.'],
+        ['DLOG_ACTION', 'The action says what the thread is doing. The servlet filter sets it to <code>METHOD URI</code>, a wrapper or <code>span.setAction(...)</code> sets it, and for a <code>@DLogTrace</code> method the proxy sets it to the annotation value.'],
+        ['DLOG_IP', 'The address of the caller. The servlet filter sets it.'],
+        ['DLOG_USER', 'The authenticated user. <code>DLogUserToLogContextFilter</code> sets it. That Spring Security filter runs after authentication and takes the user name of the <code>UserDetails</code> principal. It sets nothing for an anonymous user.'],
+        ['DLOG_TENANT_ID', 'The tenant. Your code sets it with <code>span.setTenantId(...)</code>. It is not propagated to other services.']
       ],
       list: [
-        'Action, IP, user and tenant are MDC values of the thread. Nested spans opened on the same thread keep them; a span opened on another thread does not get them unless the application copies them.',
+        'Action, IP, user and tenant are MDC values of the thread. Nested spans that are opened on the same thread keep them. A span that is opened on another thread does not get them unless the application copies them.',
         'Register <code>DLogUserToLogContextFilter</code> in the Spring Security chain with <code>addFilterAfter(...)</code>, after the filter that fills the security context, and disable its servlet registration so that it does not run twice.',
         'To resolve the user differently, provide your own filter that calls <code>span.setUser(...)</code>.'
       ],
@@ -897,10 +899,10 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       kicker: 'DLogTraceIdPropagatingInterceptor · org.dlog.client.code.web',
       summary: 'A call to another microservice carries the current trace id, so the logs of that service join the same trace.',
       list: [
-        '<code>RestTemplate</code>: add a <code>DLogTraceIdPropagatingInterceptor</code> to the interceptors. It sets <code>X-DLog-TraceID</code> to the current trace id and <code>X-DLog-ParentSpanID</code> to the current span id, unless the request already has them.',
-        'Any other HTTP client: set the two headers by hand from <code>DLogContextHolder.get()</code>.',
+        'With a <code>RestTemplate</code>, add a <code>DLogTraceIdPropagatingInterceptor</code> to its interceptors. It sets <code>X-DLog-TraceID</code> to the current trace id and <code>X-DLog-ParentSpanID</code> to the current span id, unless the request already has them.',
+        'With any other HTTP client, set the two headers by hand from the values of <code>DLogContextHolder.get()</code>.',
         'The parent header carries the current span id, not the current parent span id.',
-        'With no span on the thread the interceptor logs a warning and sends the request without the headers.'
+        'When the thread has no current span, the interceptor logs a warning and sends the request without the headers.'
       ],
       code: 'List<ClientHttpRequestInterceptor> interceptors = new ArrayList<>();\ninterceptors.add(new DLogTraceIdPropagatingInterceptor());\nreturn new RestTemplate(\n    new InterceptingClientHttpRequestFactory(yourRequestFactory, interceptors));',
       see: ['nextsvc', 'incoming']
@@ -909,12 +911,12 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     'nextsvc': {
       short: 'Next service',
       kicker: 'the same servlet filter, in the called service',
-      summary: 'The called service finds the two headers and opens a nested span of the same trace.',
+      summary: 'The called service reads the two headers and opens a nested span of the same trace.',
       list: [
-        'Same trace id, parent = the calling span, a new span id: the filter builds it with <code>nestedSpan(traceId, parentSpanId)</code>.',
-        'Action, IP and user are those of the called service: its own action (<code>METHOD URI</code>) and its own security context.',
+        'The new span has the trace id of the call, the calling span as its parent and a new span id of its own. The filter builds it with <code>nestedSpan(traceId, parentSpanId)</code>.',
+        'The action, the IP address and the user come from the called service. The action is its own <code>METHOD URI</code>, and the user comes from its own security context.',
         'Its IP is the address of the calling service, unless a gateway in between sets <code>X-Real-IP</code>.',
-        'Only the two ids travel. User and tenant are stamped by every service on its own.'
+        'Only the two ids travel from one service to the other. Every service sets the user and the tenant by itself.'
       ],
       see: ['scope-http', 'mdc']
     },
@@ -924,9 +926,9 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       kicker: 'SLF4J → Log4j2 or Logback',
       summary: 'Application code logs through SLF4J as usual. The logging backend builds the event and attaches the MDC of the thread to it.',
       list: [
-        '<code>log.info("Order {} loaded", id)</code>. An exception goes as the last argument: <code>log.warn("Stock check timed out", e)</code>.',
+        'The application logs as usual, for example <code>log.info("Order {} loaded", id)</code>. An exception goes into the call as the last argument, as in <code>log.warn("Stock check timed out", e)</code>.',
         'The event carries the time in milliseconds, the level, the thread name, the logger name, the formatted message, the thrown exception with its cause chain, and a copy of the MDC.',
-        'Nothing changes for levels, filters or the console appender: DLog is one more appender next to them.',
+        'Levels, filters and the console appender keep working as before. DLog is one more appender next to them.',
         'Logback resolves the MDC lazily, so the DLog appender calls <code>prepareForDeferredProcessing()</code> on the logging thread. The sender thread then sees the MDC of the call site and not its own empty one.'
       ],
       see: ['appender']
@@ -937,9 +939,9 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       kicker: 'DLogAppender (Log4j2) · DLogAppenderLogback (Logback)',
       summary: 'The appender is the point where events are intercepted. It puts each event into a queue and returns. Nothing else happens on the application thread.',
       list: [
-        'Log4j2: add <code>packages="org.dlog.client.appender.log4j2"</code> to the <code>Configuration</code> element and declare <code>&lt;DLogAppender name="dlog"/&gt;</code>. Logback: declare <code>DLogAppenderLogback</code> in <code>logback.xml</code>. Both share one dispatch core.',
+        'With Log4j2, add <code>packages="org.dlog.client.appender.log4j2"</code> to the <code>Configuration</code> element and declare <code>&lt;DLogAppender name="dlog"/&gt;</code>. With Logback, declare <code>DLogAppenderLogback</code> in <code>logback.xml</code>. Both appenders share one dispatch core.',
         'The appender exists as soon as the logging configuration is built, before Spring starts, and buffers events from the first moment.',
-        'The application wires it: <code>DLogConfigNettyMethods.buildNettySender(host, port, user, password, microserviceExecutionInfo)</code>, or <code>DLogConfigLogbackMethods.buildNettySender(...)</code>, injects the adapter, the mapper and the sender, then calls <code>enable()</code> to start the sender thread. Events buffered before that are delivered first.',
+        'The application wires the appender. <code>DLogConfigNettyMethods.buildNettySender(host, port, user, password, microserviceExecutionInfo)</code>, or <code>DLogConfigLogbackMethods.buildNettySender(...)</code>, injects the adapter, the mapper and the sender, and then it calls <code>enable()</code> to start the sender thread. Events buffered before that are delivered first.',
         'Without DLog, for example on a developer machine, call <code>DLogAppender.INSTANCE.disable()</code>.',
         '<code>DLogAppenderHealthIndicator</code> reports the Pending, Dispatched and Discarded counters through the health endpoint.'
       ],
@@ -949,18 +951,18 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     'queue': {
       short: 'Queue',
       kicker: 'AsyncBatchingEventDispatcher',
-      summary: 'A daemon thread drains the in-memory queue in batches and hands them to the sender. It is the safety net of the client: the application thread never waits for the network.',
+      summary: 'A daemon thread drains the in-memory queue in batches and hands each batch to the sender. The queue is the safety net of the client: the application thread never waits for the network.',
       facts: [
-        ['Queue', 'In memory, holds the raw logging events in arrival order.'],
-        ['Thread', '<code>DLogAppender sender thread</code> (Log4j2) or <code>DLogAppenderLogback sender thread</code> (Logback), a daemon.'],
-        ['Batch', '<code>sendBatchSize</code>, default 256 events per submission.'],
-        ['Pending limit', '<code>tooManyPendingMessagesThreshold</code>, default 20 000. Above it the oldest events are discarded, with one warning.'],
-        ['Sender not ready', 'Retry every <code>delayWhenSenderNotReadyMillis</code>, default 100 ms. The sender wakes the thread as soon as it is ready.'],
-        ['Submission failed', 'The events go back to the head of the queue, in order. Retry after <code>delayWhenSendFailedMillis</code>, default 5 s.']
+        ['Queue', 'The queue is in memory and holds the raw logging events in their order of arrival.'],
+        ['Thread', 'The thread is a daemon named <code>DLogAppender sender thread</code> (Log4j2) or <code>DLogAppenderLogback sender thread</code> (Logback).'],
+        ['Batch', 'The batch size is <code>sendBatchSize</code>, 256 events per submission by default.'],
+        ['Pending limit', 'The limit is <code>tooManyPendingMessagesThreshold</code>, 20 000 by default. Above it the oldest events are discarded, with one warning.'],
+        ['Sender not ready', 'The dispatcher retries every <code>delayWhenSenderNotReadyMillis</code>, 100 ms by default. The sender wakes the thread as soon as it is ready.'],
+        ['Submission failed', 'The events go back to the head of the queue, in order. The dispatcher retries after <code>delayWhenSendFailedMillis</code>, 5 s by default.']
       ],
       list: [
-        'Once the sender accepts a batch, its events count as dispatched. A network failure afterwards can still lose them: there is no acknowledgement and no replay.',
-        'Stopping is best effort as well: events still in the queue are not drained.'
+        'Once the sender accepts a batch, its events count as dispatched. A network failure afterwards can still lose them, because there is no acknowledgement and no replay.',
+        'Stopping is a best effort as well: the events that are still in the queue are not drained.'
       ],
       see: ['appender', 'mapper', 'sender']
     },
@@ -977,8 +979,8 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       ],
       list: [
         '<code>MicroserviceExecutionInfo</code> is one bean of the application: the service name, its version (for example git branch and commit) and the node. <code>MicroserviceExecutionInfoStaticImpl</code> holds fixed values.',
-        'An exception becomes a chain: every cause with its class name, its message and its stack trace rows (class, method, file, line).',
-        'Fallback for events without a span: <code>LogEventDataMapperNoTraceIdFixImpl</code> assigns a generated trace id per thread name, remembered for one minute, uses it as the span id and sets the action to <code>no TraceId: &lt;thread&gt;</code>. The line is not lost, and the server marks the span so that the traces list can hide it.'
+        'An exception becomes a chain. Every cause has its class name, its message and its stack trace rows (class, method, file and line).',
+        'As a fallback for events without a span, <code>LogEventDataMapperNoTraceIdFixImpl</code> assigns a generated trace id to each thread name and remembers it for one minute. It uses that trace id as the span id and sets the action to <code>no TraceId: &lt;thread&gt;</code>. The line is not lost, and the server marks the span so that the traces list can hide it.'
       ],
       see: ['mdc', 'wire', 'persist-span']
     },
@@ -986,19 +988,19 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     'sender': {
       short: 'Netty sender',
       kicker: 'LogEventSenderNettyImpl · org.dlog.client.appender.sender.netty',
-      summary: 'The sender keeps one TCP connection to the DLog server, authenticates once and writes events as frames. It reconnects by itself.',
+      summary: 'The sender keeps one TCP connection to the DLog server, authenticates once and writes events to it in batches: one frame per event and one flush per batch. It reconnects by itself.',
       facts: [
-        ['Connect', 'Timeout 5 s. The reconnect delay starts at 250 ms, doubles after every failure and is capped at 30 s.'],
-        ['Authentication', 'The first frame is the auth packet. The sender waits up to 10 s for the confirmation of the server.'],
+        ['Connect', 'The timeout is 5 s. The reconnect delay starts at 250 ms, doubles after every failure and is capped at 30 s.'],
+        ['Authentication', 'The first frame is the auth packet. The sender waits up to 10 s for the confirmation from the server.'],
         ['Rejected credentials', 'The sender stops reconnecting until the application calls <code>connectAsync(...)</code> again.'],
-        ['Heartbeat', 'A ping after 5 s without writes. No pong for 15 s closes the channel. One write may take 10 s.'],
-        ['Bounds', 'At most 1024 outstanding writes. Channel write buffer watermarks of 32 KiB and 128 KiB.']
+        ['Heartbeat', 'The sender writes a ping after 5 s without writes. If no pong arrives for 15 s, it closes the channel. One write may take 10 s.'],
+        ['Bounds', 'At most 1024 writes can be outstanding. The watermarks of the channel write buffer are 32 KiB and 128 KiB.']
       ],
       list: [
         'A full or disconnected sender reports that it is not ready, and the dispatcher keeps the events queued.',
-        'Outbound pipeline: <code>DtoEncoderHandler</code> (JSON) → <code>JdkZlibEncoder</code> (zlib) → <code>LengthFieldPrepender(2)</code> (2-byte length).',
-        'A write that fails asynchronously closes the channel. The connection is rebuilt; the event is not sent again.',
-        'The sender reports its problems to <code>System.err</code> and not to the logger: a log record about logging would be fed back into DLog.'
+        'The outbound pipeline is <code>DtoEncoderHandler</code> (JSON), then <code>JdkZlibEncoder</code> (zlib), then <code>LengthFieldPrepender(2)</code> (2-byte length).',
+        'A write that fails asynchronously closes the channel. The connection is rebuilt, but the event is not sent again.',
+        'The sender reports its problems to <code>System.err</code> and not to the logger, because a log record about logging would be fed back into DLog.'
       ],
       see: ['wire', 'queue', 'ingest-auth']
     },
@@ -1008,11 +1010,12 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       kicker: 'TCP · default port 4223 · one frame per event',
       summary: 'Every event is one frame on a plain TCP connection: a 2-byte length followed by the zlib-compressed JSON of the event.',
       list: [
-        'JSON: the <code>LogEventData</code> serialized by Gson in UTF-8. Null fields are omitted.',
-        'Limits: a frame is at most 64 KiB compressed and 640 KiB after decompression. A larger frame is rejected by the decoder of the server and is not stored.',
-        'Control messages use the same frame with only the <code>action</code> field: <code>__dlog_auth_ok</code>, <code>__dlog_auth_failed</code>, <code>__dlog_ping</code>, <code>__dlog_pong</code>.',
-        'The auth packet is the first frame of a connection: <code>traceId = "auth-packet"</code>, <code>user</code> = the name, <code>message</code> = the password.',
-        'DLog adds no encryption of its own: run it inside a trusted network.'
+        'The body of the frame is the <code>LogEventData</code> serialized by Gson in UTF-8. Null fields are omitted.',
+        'Events travel in batches. The sender writes up to 256 frames one after another and flushes the connection once. Every frame keeps its own length prefix and its own zlib stream, so the batch is not compressed as a whole.',
+        'A frame is at most 64 KiB compressed and 640 KiB after decompression. The decoder of the server rejects a larger frame, and that frame is not stored.',
+        'Control messages use the same frame, and only their <code>action</code> field is set: <code>__dlog_auth_ok</code>, <code>__dlog_auth_failed</code>, <code>__dlog_ping</code>, <code>__dlog_pong</code>.',
+        'The auth packet is the first frame of a connection. Its <code>traceId</code> is <code>"auth-packet"</code>, its <code>user</code> is the name and its <code>message</code> is the password.',
+        'DLog adds no encryption of its own, so run it inside a trusted network.'
       ],
       see: ['sender', 'ingest', 'ingest-auth']
     },
@@ -1023,8 +1026,8 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       summary: 'A Netty server accepts the client connections, decodes the frames and hands every event to persistence.',
       list: [
         'The configuration is read once at startup from <code>netty.server.config.file-location</code> (default <code>netty-config.json</code>): the port, the global IP whitelist and the users.',
-        'A missing file means port 4223 with no restrictions and no users, with a warning in the log. A malformed file fails the startup.',
-        'Pipeline of a connection: frame decoder → zlib decompressor → JSON decoder (<code>LogEventDataDecoderHandler</code>) → <code>DLogAuthHandler</code> → <code>LogEventDataHandler</code>.',
+        'If the file is missing, the server listens on port 4223 with no restrictions and no users, and it writes a warning into the log. If the file is malformed, the startup fails.',
+        'The pipeline of a connection is a frame decoder, then a zlib decompressor, then the JSON decoder <code>LogEventDataDecoderHandler</code>, then <code>DLogAuthHandler</code>, then <code>LogEventDataHandler</code>.',
         'A connection that delivers nothing for 60 s is closed, unless its reading is paused because persistence is busy.'
       ],
       see: ['ingest-decode', 'ingest-auth', 'ingest-permits']
@@ -1036,7 +1039,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       kicker: 'LengthFieldBasedFrameDecoder · JdkZlibDecoder · LogEventDataDecoderHandler',
       summary: 'The frame decoder splits the byte stream at the 2-byte length prefix, zlib inflates the frame, and Gson turns the JSON into a <code>LogEventData</code>.',
       list: [
-        'A frame above either limit (64 KiB compressed, 640 KiB inflated) is refused by the decoder and is not stored; a warning names the cause.',
+        'The decoder refuses a frame above either limit (64 KiB compressed, 640 KiB inflated), and that frame is not stored. A warning names the cause.',
         'A corrupted zlib stream closes the connection, and the client reconnects.'
       ],
       see: ['wire', 'ingest']
@@ -1048,10 +1051,10 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       kicker: 'DLogAuthHandler · netty-config.json',
       summary: 'A connection must prove who it is with its first frame. Until then every check can close it.',
       ordered: [
-        'Global IP whitelist (<code>restrictedToIps</code>). Empty means any IP, with a warning in the log at startup.',
-        'The first packet must be the auth packet. After more than ten other packets the connection is rejected.',
-        'Per-user IP whitelist (<code>users[].restrictedToIps</code>). Empty means any IP for that user.',
-        'Name and password against the <code>users</code> of the configuration.'
+        'The server checks the global IP whitelist (<code>restrictedToIps</code>). An empty whitelist means that any IP is allowed, and a warning in the log says so at startup.',
+        'The first packet must be the auth packet. After more than ten other packets the server rejects the connection.',
+        'The server checks the IP whitelist of the user (<code>users[].restrictedToIps</code>). An empty whitelist means that any IP is allowed for that user.',
+        'The server checks the name and the password against the <code>users</code> of the configuration.'
       ],
       list: [
         'On success the server answers <code>__dlog_auth_ok</code> and answers every later <code>__dlog_ping</code> with <code>__dlog_pong</code>.',
@@ -1066,8 +1069,8 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       kicker: 'LogEventDataHandler',
       summary: 'At most 10 000 events are in flight between the network and persistence. The server slows the connections down instead of dropping events.',
       list: [
-        'The handler takes one permit per event from a semaphore of 10 000. The permit is returned when the event is persisted, or has failed.',
-        'No permit free: reading on that connection is switched off, so TCP backpressure reaches the client. Reading resumes once at least 1 000 permits are free.',
+        'The handler takes one permit per event from a semaphore of 10 000. The permit is returned when the event is persisted or when its persistence has failed.',
+        'When no permit is free, the server switches off reading on that connection, so TCP backpressure reaches the client. Reading resumes as soon as at least 1 000 permits are free.',
         'When the event has no node IP, the handler fills it with the address of the connection.',
         'An event that cannot be handed to persistence is logged and the connection is closed. The server itself never discards events to shed load.'
       ],
@@ -1080,9 +1083,9 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       summary: 'Events are routed to one worker per shard, by trace id. All events of a trace reach the same worker, so they are persisted in order.',
       list: [
         'The shard is <code>floorMod(traceId.hashCode(), shards)</code>. <code>logs-persist.shards</code> defaults to 4.',
-        'Each shard has a queue and a worker thread <code>dlog-persist-shard-N</code>. A worker takes one event, adds up to <code>logs-persist.max-batch</code> more (default 100) and hands the batch to <code>LogsPersistService.persistAll</code>.',
+        'Each shard has a queue and a worker thread named <code>dlog-persist-shard-N</code>. A worker takes one event, adds up to <code>logs-persist.max-batch</code> more (default 100) and hands the batch to <code>LogsPersistService.persistAll</code>.',
         'Each shard owns its own lock, span cache and file streams, so traces of different shards are persisted concurrently.',
-        'A batch is validated before anything of it is stored. One invalid event drops the whole batch, logged with the number of events affected. An event that fails while it is stored is logged with its cause chain and skipped; the other events of the batch are still persisted.'
+        'A batch is validated before any of its events is stored. One invalid event drops the whole batch, and a log line names the number of events affected. An event that fails while it is stored is logged with its cause chain and skipped. The other events of the batch are still persisted.'
       ],
       see: ['ingest-permits', 'persist', 'ownlogs']
     },
@@ -1090,11 +1093,11 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     'persist': {
       short: 'Persist one event',
       kicker: 'LogsPersistServiceImpl · org.dlog.webapp.logs_persister',
-      summary: 'One event does three things: registers its exception, if any; creates or refreshes the row of its span; appends a line to the file of its trace.',
+      summary: 'The persistence of one event has three parts: it registers the exception of the event, if there is one; it creates or refreshes the row of its span; and it appends a line to the file of its trace.',
       list: [
-        '<code>LogsPersistServiceImpl</code> is not transactional on purpose: the updates of span rows are delayed.',
-        'A worker of a shard hands the events of its batch to <code>persistAll</code>. The batch is validated first: one invalid event drops the whole batch. An event that fails later, while it is stored, is logged and skipped on its own.',
-        'The text of the log message is never stored in the database: it goes to the file, whole.'
+        '<code>LogsPersistServiceImpl</code> is not transactional on purpose, because the updates of span rows are delayed.',
+        'A worker of a shard hands the events of its batch to <code>persistAll</code>. The batch is validated first, and one invalid event drops the whole batch. An event that fails later, while it is stored, is logged and skipped on its own.',
+        'The text of the log message is never stored in the database. It goes to the file in full.'
       ],
       see: ['persist-validate', 'persist-exceptions', 'persist-span', 'persist-file', 'disk', 'db']
     },
@@ -1105,10 +1108,10 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       kicker: 'LogsPersistServiceImpl.validateEvent',
       summary: 'Before anything is stored, the event is checked and its long fields are cut to the width of their columns.',
       list: [
-        'Required: a trace id, a span id, a service name and a service version.',
+        'The event must have a trace id, a span id, a service name and a service version.',
         'A root event, whose span id equals the trace id, must have no parent span id.',
-        'Cut to the column width: service name 39, service version 30, node IP 39, node name 39, action 128, user 50, IP 39, tenant 36 characters.',
-        'An event that fails validation fails its whole batch: the batch is logged with its cause chain and dropped. An event that fails while it is stored is logged and skipped on its own, and the other events of the batch are still persisted.'
+        'The server cuts long values to the width of their columns: the service name to 39 characters, the service version to 30, the node IP to 39, the node name to 39, the action to 128, the user to 50, the IP to 39 and the tenant to 36.',
+        'An event that fails validation makes its whole batch fail: the batch is dropped, and a log line carries the cause chain. An event that fails while it is stored is logged and skipped on its own, and the other events of the batch are still persisted.'
       ],
       see: ['persist', 'db']
     },
@@ -1117,12 +1120,12 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       title: 'Register the exception',
       short: 'Exceptions',
       kicker: 'ExceptionHashCalculatorImpl · exception_hashes · exception_instances',
-      summary: 'Only for an event that carries an exception: the server groups it with the exceptions that have the same stack trace and records this occurrence.',
+      summary: 'This step runs only for an event that carries an exception. The server groups the exception with the exceptions that have the same stack trace and records this occurrence.',
       list: [
-        'The hash is a SHA-256 over the classes of the exception chain and their stack frames. Messages and source files are left out: a message carries data of one particular run.',
-        'With own code packages configured (page <em>Own code packages</em>): only frames of that code are hashed, each with its line number. Without them: every frame, by class and method. Generated class names (proxies, lambdas) are normalized first.',
+        'The hash is a SHA-256 over the classes of the exception chain and their stack frames. Messages and source files are left out, because a message carries data of one particular run.',
+        'When own code packages are configured on the page <em>Own code packages</em>, only the frames of that code are hashed, each with its line number. When no own code packages are configured, every frame is hashed by class and method. Generated class names (proxies, lambdas) are normalized first.',
         '<code>exception_hashes</code> gets one row per hash, inserted the first time it is seen. <code>last_seen_at</code> is refreshed at most once per 2 seconds.',
-        '<code>exception_instances</code> gets one row per occurrence: trace, span, user, service, version, action and time.'
+        '<code>exception_instances</code> gets one row per occurrence, with the trace, the span, the user, the service, the version, the action and the time.'
       ],
       see: ['db', 'webui']
     },
@@ -1131,12 +1134,12 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       title: 'Create or refresh the span row',
       short: 'Span row',
       kicker: 'table spans',
-      summary: 'The first event of a span inserts the row of that span. Later events adjust the row: earliest time, latest time, fields that were still empty.',
+      summary: 'The first event of a span inserts the row of that span. Later events adjust the row. They update the earliest and the latest time, and they fill in the fields that were still empty.',
       list: [
         '<code>spans.id</code> is the span id. The row stores the trace id, the parent span id, service name and version, node IP and name, action, user, IP, tenant, and the times of the first and the last event.',
-        '<code>has_exception</code> turns true as soon as an event of the span carries an exception. <code>no_trace_id</code> marks the spans of the fallback trace id.',
-        '<code>bucket</code> is the time anchor of the trace and decides the folder of the trace file: the bucket of the parent span, else of the trace, else the time of this event.',
-        'Updates are debounced: a changed row is written about 2 seconds after its last change, and after one minute at the latest. A busy span then costs one UPDATE per period instead of one per line. An update lost to a crash is accepted.',
+        '<code>has_exception</code> becomes true as soon as an event of the span carries an exception. <code>no_trace_id</code> marks the spans of the fallback trace id.',
+        '<code>bucket</code> is the time anchor of the trace, and it decides the folder of the trace file. The server takes the bucket of the parent span if that span already has a row. Otherwise it takes the bucket of the trace, and if the trace has no bucket yet, it takes the time of this event.',
+        'Updates are debounced: a changed row is written about 2 seconds after its last change, and after one minute at the latest. A busy span then costs one UPDATE per period instead of one per line. DLog accepts that a crash can lose such an update.',
         'Span rows are cached per shard for 2 seconds to save SELECTs.'
       ],
       see: ['db', 'disk', 'webui']
@@ -1149,7 +1152,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       summary: 'The whole event is appended as one JSON line to the file of its trace.',
       list: [
         'The write happens under the lock of the shard, so the lines of a trace are written in the order the events arrived.',
-        'The stream is not flushed per line. Writes are deferred so that a busy trace costs one flush and one close instead of one per line, and the reader expects a file that is still open to end early. See Disk for the layout and the close.'
+        'The stream is not flushed per line. Writes are deferred so that a busy trace costs one flush and one close instead of one per line. The reader therefore expects a file that is still open to end early. The <em>Disk</em> box describes the layout and the close.'
       ],
       see: ['disk']
     },
@@ -1160,10 +1163,10 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       summary: 'The DLog server is a DLog client itself: what its backend logs is stored the same way, under the service name <code>dlog</code>.',
       list: [
         'The packaged <code>log4j2.xml</code> declares the DLog appender. <code>OwnLogsConfig</code> registers the servlet filter, the user filter and the task decorator, so every request to the Web UI and every run of the clean-up task gets a trace.',
-        '<code>OwnLogEventSenderImpl</code> hands the events of the appender to the same <code>PersistDispatcher</code> by a method call: no TCP, no authentication, no permit.',
+        '<code>OwnLogEventSenderImpl</code> hands the events of the appender to the same <code>PersistDispatcher</code> by a direct method call, so no TCP, no authentication and no permit are involved.',
         'Delivery starts when the application is ready. Until then the appender only buffers.',
-        'Loop guard: <code>NoPersistThreadFilter</code> keeps the events of the <code>dlog-persist-*</code> threads and of the sender thread out of DLog. A line logged while an event is persisted would be persisted again, without end.',
-        'Any other thread gets one trace per thread name, through the fallback of the client. The traces list shows them only with <em>Show no traceId</em> checked.',
+        'To guard against a loop, <code>NoPersistThreadFilter</code> keeps the events of the <code>dlog-persist-*</code> threads and of the sender thread out of DLog. A line that is logged while an event is persisted would be persisted again, without end.',
+        'Any other thread gets one trace per thread name through the fallback of the client. The traces list shows these traces only when <em>Show no traceId</em> is checked.',
         'To switch it off, remove the appender from the logging configuration of the server.'
       ],
       see: ['shards', 'mapper']
@@ -1174,11 +1177,11 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       kicker: 'LogLinesIoServiceFileBasedImpl',
       summary: 'The text of the logs lives on disk only: one gzip-compressed file per trace with one JSON line per event.',
       facts: [
-        ['Base path', '<code>logdata.storage.base-path</code>, default <code>log-data</code>.'],
+        ['Base path', 'The base path is <code>logdata.storage.base-path</code>, <code>log-data</code> by default.'],
         ['Path', '<code>&lt;base-path&gt;/&lt;yyyy-MM-dd&gt;/&lt;first two characters of the trace id&gt;/&lt;trace id&gt;</code>.'],
         ['Date', 'The UTC date of the bucket of the trace.'],
         ['Content', 'A gzip stream. Each line is one <code>LogEventData</code> as JSON.'],
-        ['Name taken', 'The next free <code>&lt;trace id&gt;_1</code>, <code>_2</code>, ... is used.']
+        ['File name', 'The file is named after the trace id. If that name is taken, the next free name <code>&lt;trace id&gt;_1</code>, <code>_2</code>, ... is used.']
       ],
       list: [
         'The stream of a trace stays open for 2 to 4 seconds after its last line and is then flushed and closed, so a busy trace costs one open and one close instead of one per line.',
@@ -1194,11 +1197,11 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       summary: 'The database keeps what the Web UI searches and lists: one row per span, and the exception tables.',
       factsTitle: 'Tables',
       facts: [
-        ['spans', 'One row per span. This is the logs index.'],
-        ['exception_hashes', 'One row per distinct exception: the hash, the examples, <code>last_seen_at</code>.'],
-        ['exception_instances', 'One row per logged exception: <code>exception_id</code>, <code>seen_at</code>, trace, span, user, service, version, action.'],
+        ['spans', 'Each span has one row. This table is the logs index.'],
+        ['exception_hashes', 'Each distinct exception has one row, with the hash, the examples and <code>last_seen_at</code>.'],
+        ['exception_instances', 'Each logged exception has one row, with <code>exception_id</code>, <code>seen_at</code>, trace, span, user, service, version and action.'],
         ['own_code_packages', 'The base packages of the own code of the services.'],
-        ['users · authorities', 'Login to the Web UI with the <code>login-database</code> profile.']
+        ['users · authorities', 'These tables hold the logins of the Web UI when the <code>login-database</code> profile is active.']
       ],
       list: [
         'The log message text is never stored here. It is only in the trace file.',
@@ -1210,12 +1213,12 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     'webui': {
       short: 'Web UI',
       kicker: 'IndexController · TraceController · TraceLogsController · ExceptionsController',
-      summary: 'The Web UI combines both stores: the list and the filters come from the database, the lines come from the files.',
+      summary: 'The Web UI combines both stores: the list and the filters come from the database, and the lines come from the files.',
       list: [
-        'Traces list: <code>spans</code>, by default the root spans only, filtered by time, service, action, tenant and user. The user filter matches the user name or the IP address. <em>Only exceptions</em> keeps the traces with exceptions.',
-        'Trace page: the span rows of the trace as a tree by parent span id, plus the events read line by line from the trace file.',
-        'Exceptions pages: <code>exception_hashes</code> together with <code>exception_instances</code>. Own-code frames are computed in the backend from <code>own_code_packages</code>.',
-        'Fresh events appear within about 2 seconds: span updates and file closes are deferred.'
+        'The traces list reads <code>spans</code>, by default the root spans only, and it is filtered by time, service, action, tenant and user. The user filter matches the user name or the IP address. <em>Only exceptions</em> keeps the traces that have exceptions.',
+        'The trace page shows the span rows of the trace as a tree that follows the parent span ids, and it shows the events that it reads line by line from the trace file.',
+        'The exceptions pages show <code>exception_hashes</code> together with <code>exception_instances</code>. The backend computes the frames of the own code from <code>own_code_packages</code>.',
+        'Fresh events appear within about 2 seconds, because span updates and file closes are deferred.'
       ],
       see: ['db', 'disk', 'persist-span']
     },
@@ -1225,9 +1228,9 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       kicker: 'LogsCleanUpScheduledTaskImpl',
       summary: 'A scheduled task keeps the storage within two limits. It deletes whole traces.',
       facts: [
-        ['Runs', 'Every <code>maintenance.cleanup.interval-seconds</code>, default 60.'],
-        ['Size pass', 'While the stored files exceed <code>maintenance.max-logs-size</code> (10 GB shipped), the oldest traces go.'],
-        ['Age pass', 'Traces whose root span finished more than <code>maintenance.cleanup.maxage-days</code> (45) ago go.']
+        ['Runs', 'The task runs every <code>maintenance.cleanup.interval-seconds</code>, 60 by default.'],
+        ['Size pass', 'While the stored files exceed <code>maintenance.max-logs-size</code> (10 GB in the shipped configuration), the task deletes the oldest traces.'],
+        ['Age pass', 'The task deletes the traces whose root span finished more than <code>maintenance.cleanup.maxage-days</code> (45) ago.']
       ],
       list: [
         'A deleted trace loses its span rows, its exception instance rows and its files. Exception hashes are shared and stay.',
@@ -1239,9 +1242,9 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
   };
   /* Panel titles of the boxes that are described by their short label only. */
   const TITLES = {
-    'scope-manual': 'Your code: open a span by hand',
-    'scope-scheduled': '@Scheduled method: a span per invocation',
-    'scope-aop': '@DLogTrace method: a span per call',
+    'scope-manual': 'Your code: opening a span by hand',
+    'scope-scheduled': '@Scheduled method: a root span per invocation',
+    'scope-aop': '@DLogTrace method: a nested span per call',
     'scope-http': 'HTTP request: a span per request',
     'mdc': 'Context in the SLF4J MDC',
     'queue': 'Queue and sender thread',
@@ -1283,38 +1286,38 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         {
           where: 'Client · scope', lit: ['incoming', 'scope-http'],
           caption: '<strong>The request arrives.</strong> <code>GET /api/orders/42</code> reaches orders-service from the address of the user. It carries no DLog headers, so it starts a new trace.',
-          state: st.code('HTTP request → orders-service', 'GET /api/orders/42 HTTP/1.1\nHost: orders.internal\nX-Real-IP: 203.0.113.7\nAuthorization: Bearer eyJhbGci…\n\nX-DLog-TraceID: (absent)')
+          state: st.code('HTTP request to orders-service', 'GET /api/orders/42 HTTP/1.1\nHost: orders.internal\nX-Real-IP: 203.0.113.7\nAuthorization: Bearer eyJhbGci…\n\nX-DLog-TraceID: (absent)')
         },
         {
           where: 'Client · span and MDC', lit: ['scope-http', 'span', 'mdc'], via: [['scope-http', 'span'], ['span', 'mdc']],
-          caption: '<strong>The servlet filter opens a root span.</strong> A trace id is generated and becomes the span id. The filter sets the action and the IP, writes the ids into the MDC and into the response.',
+          caption: '<strong>The servlet filter opens a root span.</strong> A trace id is generated and becomes the span id. The filter sets the action and the IP, and it writes the ids into the MDC and into the response.',
           state: st.stack('Thread ' + T1 + ' · stack of spans', [Object.assign({ cur: true }, ROOT)]) +
             st.mdc('Kd7Q_2mA', null, [ACTION_HTTP, IP])
         },
         {
           where: 'Client · MDC', lit: ['mdc'],
-          caption: '<strong>Security and tenant are resolved.</strong> <code>DLogUserToLogContextFilter</code> runs after authentication and puts the user name into the context. The application stamps the tenant on the span in the same manner.',
+          caption: '<strong>Security and tenant are resolved.</strong> <code>DLogUserToLogContextFilter</code> runs after authentication and puts the user name into the context. The application sets the tenant on the span in the same way.',
           state: st.mdc('Kd7Q_2mA', null, [ACTION_HTTP, IP, USER, TENANT])
         },
         {
           where: 'Client · span and MDC', lit: ['scope-aop', 'span', 'mdc'], via: [['scope-aop', 'span'], ['span', 'mdc']],
-          caption: '<strong>The controller calls <code>loadOrder(42)</code>, a <code>@DLogTrace</code> method.</strong> The proxy opens a nested span: same trace, parent = the root span, a new span id. The MDC now carries the ids of the nested span and its action name. User, IP and tenant stay.',
+          caption: '<strong>The controller calls <code>loadOrder(42)</code>, a <code>@DLogTrace</code> method.</strong> The proxy opens a nested span. It belongs to the same trace, its parent is the root span, and it gets a new span id. The MDC now carries the ids of the nested span and its action name. The user, the IP and the tenant stay as they were.',
           state: st.stack('Thread ' + T1 + ' · stack of spans', [ROOT, NESTED]) +
             st.mdc('x8Tb_5Nc', 'Kd7Q_2mA', [['DLOG_ACTION', 'load order'], IP, USER, TENANT])
         },
         {
           where: 'Client · log call', lit: ['logcall'], via: [['mdc', 'logcall']],
-          caption: '<strong><code>log.info("Order 42 loaded")</code>.</strong> The logging backend creates the event and copies the MDC of the thread into it. The work of the application thread with DLog ends here.',
+          caption: '<strong>The application calls <code>log.info("Order 42 loaded")</code>.</strong> The logging backend creates the event and copies the MDC of the thread into it. The work of the application thread with DLog ends here.',
           state: st.kv('Logging event', [
             ['timeStamp', '1798106400004'], ['severity', 'INFO'], ['thread', T1],
             ['loggerName', 'com.acme.orders.OrderService'], ['message', 'Order 42 loaded'],
-            ['MDC', '6 values, copied']
+            ['MDC', 'copied, 6 values']
           ])
         },
         {
           where: 'Client · appender', lit: ['logcall', 'appender', 'queue'], via: [['logcall', 'appender'], ['appender', 'queue']],
-          caption: '<strong>The appender queues the event and returns.</strong> <code>append()</code> adds the event to the in-memory queue and wakes the sender thread. No conversion, no network, no waiting.',
-          state: st.kv('Queue of the appender', [['pending', '1 · this event'], ['application thread', 'back to the application'], ['sender thread', 'woken up']])
+          caption: '<strong>The appender queues the event and returns.</strong> <code>append()</code> adds the event to the in-memory queue and wakes the sender thread. There is no conversion, no network I/O and no waiting.',
+          state: st.kv('Queue of the appender', [['pending', '1 event: this one'], ['application thread', 'returns to the application'], ['sender thread', 'is woken up']])
         },
         {
           where: 'Client · sender thread', lit: ['queue', 'mapper'], via: [['queue', 'mapper']],
@@ -1323,13 +1326,13 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         },
         {
           where: 'Transmission', lit: ['sender', 'wire'], via: [['sender', 'wire']],
-          caption: '<strong>The sender writes the frame.</strong> JSON, then zlib, then the 2-byte length prefix. The frame goes to the authenticated TCP connection, which is flushed once per batch.',
+          caption: '<strong>The sender writes the batch.</strong> It writes up to 256 events one after another, and this event is one of them. Each event becomes a frame of its own. The frame holds the event as JSON, compressed with zlib and prefixed with the 2-byte length. Then the sender flushes the connection once for the whole batch.',
           state: st.code('Frame on the wire', '01 f3 | 78 9c … \n2 bytes  zlib of the JSON: 499 bytes in total') +
-            st.kv('Connection', [['orders-service → dlog:4223', 'authenticated'], ['outstanding writes', '37 of 1024']])
+            st.kv('Connection', [['orders-service → dlog:4223', 'authenticated'], ['outstanding writes', '37 of 1024'], ['flush', 'one for the whole batch']])
         },
         {
           where: 'Server · ingestion', lit: ['wire', 'ingest', 'ingest-decode', 'ingest-permits'], via: [['wire', 'ingest']],
-          caption: '<strong>The server decodes the frame and takes a permit.</strong> Length prefix, zlib and JSON give back the <code>LogEventData</code>. One of 10 000 permits is held until the event is persisted.',
+          caption: '<strong>The server decodes the frame and takes a permit.</strong> Reading the length prefix, inflating zlib and parsing the JSON gives back the <code>LogEventData</code>. One of 10 000 permits is held until the event is persisted.',
           state: st.kv('Connection handler · Netty event loop', [
             ['permits taken', '2 314 → 2 315 of 10 000'],
             ['nodeIp', '10.2.3.14', 'on'],
@@ -1344,14 +1347,14 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         },
         {
           where: 'Server · persist', lit: ['shards', 'persist', 'persist-validate', 'persist-span', 'persist-file', 'disk', 'db'], via: [['shards', 'persist'], ['persist-span', 'db'], ['persist-file', 'disk']],
-          caption: '<strong>The worker persists the event.</strong> Validation passes. There is no exception, so the exception tables are skipped. This is the first event of span <code>x8Tb_5Nc</code>, so its row is inserted. The whole event is appended to the trace file. The permit goes back.',
+          caption: '<strong>The worker persists the event.</strong> Validation passes. There is no exception, so the exception tables are skipped. This is the first event of span <code>x8Tb_5Nc</code>, so the row of that span is inserted. The whole event is appended to the trace file. The permit is returned.',
           state: st.code('Database · spans', "INSERT INTO spans (id, parent_span_id, trace_id,\n  started_at, finished_at, service_name, …)\nVALUES ('x8Tb_5Nc', 'Kd7Q_2mA', 'Kd7Q_2mA',\n  1798106400004, 1798106400004, 'orders-service', …)") +
             st.code('Disk · append', 'log-data/2026-12-24/Kd/Kd7Q_2mA\n{"traceId":"Kd7Q_2mA","spanId":"x8Tb_5Nc",…,"message":"Order 42 loaded"}') +
             st.kv('Permit', [['returned', '2 314 of 10 000 taken']])
         },
         {
           where: 'Server · 2 seconds later', lit: ['persist-span', 'persist-file', 'disk', 'db'],
-          caption: '<strong>About two seconds later.</strong> The WARN event of the same span, logged 5 ms later, moved <code>finished_at</code> and raised <code>has_exception</code>. That row update was held back and is written now. The trace file, silent for 2 seconds, is flushed and closed.',
+          caption: '<strong>About two seconds pass.</strong> The WARN event of the same span, logged 5 ms later, moved <code>finished_at</code> and raised <code>has_exception</code>. That row update was held back and is written now. The trace file, silent for 2 seconds, is flushed and closed.',
           state: st.code('Database · spans', "UPDATE spans\nSET finished_at = 1798106400009, has_exception = true\nWHERE id = 'x8Tb_5Nc'") +
             st.code('Disk', 'log-data/2026-12-24/Kd/Kd7Q_2mA\n5 lines · gzip trailer written · stream closed')
         },
@@ -1362,9 +1365,9 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         },
         {
           where: 'Server · clean-up', lit: ['cleanup', 'db', 'disk'], via: [['db', 'cleanup'], ['disk', 'cleanup']],
-          caption: '<strong>45 days later.</strong> The root span finished more than <code>maxage-days</code> ago. The clean-up task deletes the span rows, the exception rows and the file of the trace.',
+          caption: '<strong>45 days pass.</strong> The root span finished more than <code>maxage-days</code> ago. The clean-up task deletes the span rows, the exception rows and the file of the trace.',
           state: st.kv('Clean-up task', [
-            ['spans', '5 rows deleted'], ['exception_instances', '1 row deleted'], ['file', 'Kd/Kd7Q_2mA deleted'], ['exception_hashes', 'stays: shared']
+            ['spans', '5 rows deleted'], ['exception_instances', '1 row deleted'], ['file', 'Kd/Kd7Q_2mA deleted'], ['exception_hashes', 'kept, it is shared']
           ])
         }
       ]
@@ -1372,11 +1375,11 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     {
       id: 'exception',
       title: 'With an exception',
-      intro: 'The same request, a few milliseconds later: the stock service does not answer inside loadOrder. One exception leaves a record in three places.',
+      intro: 'The same request goes on, a few milliseconds later. The stock service does not answer inside loadOrder, and one exception leaves a record in three places.',
       steps: [
         {
           where: 'Client · log call', lit: ['logcall'],
-          caption: '<strong><code>log.warn("Stock check timed out", e)</code></strong> runs inside the <code>load order</code> span. The exception goes into the event as the last argument.',
+          caption: '<strong><code>log.warn("Stock check timed out", e)</code></strong> runs inside the <code>load order</code> span. The exception goes into the event as its last argument.',
           state: st.code('Exception chain', 'com.acme.orders.StockCheckException\n    Stock service did not answer in 2 s\n  caused by\njava.util.concurrent.TimeoutException\n    at java.net.http.HttpHttpClient.send(…)\n    at com.acme.orders.StockClient.check(StockClient.java:71)\n    at com.acme.orders.OrderService.loadOrder(OrderService.java:88)')
         },
         {
@@ -1386,13 +1389,13 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         },
         {
           where: 'Server · exceptions', lit: ['persist', 'persist-exceptions', 'db'], via: [['persist-exceptions', 'db']],
-          caption: '<strong>The server registers the exception.</strong> The chain gets a hash over its classes and stack frames. A hash seen for the first time inserts a row into <code>exception_hashes</code>. Every occurrence inserts a row into <code>exception_instances</code>.',
+          caption: '<strong>The server registers the exception.</strong> The chain gets a hash over its classes and stack frames. A hash that is seen for the first time inserts a row into <code>exception_hashes</code>. Every occurrence inserts a row into <code>exception_instances</code>.',
           state: st.code('exception_hashes', 'id  exception_hash                            last_seen_at\n41  3f9c…a7  (new: stack trace and message examples)  …0009') +
             st.code('exception_instances', 'exception_id  seen_at        trace_id   span_id    user_id\n41            …0009        Kd7Q_2mA  x8Tb_5Nc  jkowalski')
         },
         {
           where: 'Server · span row', lit: ['persist-span', 'db'],
-          caption: '<strong>The span shows as failed.</strong> The event adjusts the row of its span: the later time and <code>has_exception = true</code>. The traces list offers a view with only such traces.',
+          caption: '<strong>The span shows as failed.</strong> The event adjusts the row of its span: it sets <code>finished_at</code> to the later time and sets <code>has_exception</code> to <code>true</code>. The traces list offers a view with only such traces.',
           state: st.code('spans', "id          finished_at      has_exception\nx8Tb_5Nc    1798106400009   true")
         },
         {
@@ -1402,7 +1405,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         },
         {
           where: 'Server · Web UI', lit: ['webui', 'db', 'disk'], via: [['db', 'webui'], ['disk', 'webui']],
-          caption: '<strong>Two ways to find it.</strong> The Exceptions page groups the occurrences by hash and shows which users and services met it. The trace page shows the exception inside the span where it happened; with own code packages configured, it also marks the frames of the own code.',
+          caption: '<strong>There are two ways to find it.</strong> The Exceptions page groups the occurrences by hash and shows which users and services met it. The trace page shows the exception inside the span where it happened. When own code packages are configured, the trace page also marks the frames of the own code.',
           state: st.kv('Exceptions page', [
             ['StockCheckException', '1 occurrence'], ['first seen', '10:00:00.009'], ['users', 'jkowalski'], ['service', 'orders-service']
           ])
@@ -1421,17 +1424,17 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         },
         {
           where: 'Client · appender', lit: ['appender', 'queue'], via: [['appender', 'queue']],
-          caption: '<strong>Logging goes on.</strong> Every event is queued; the application threads never wait. The dispatcher retries the sender every 100 ms. At 20 000 pending events a warning is printed.',
+          caption: '<strong>Logging goes on.</strong> Every event is queued, and the application threads never wait. The dispatcher retries the sender every 100 ms. At 20 000 pending events a warning is printed.',
           state: st.kv('Queue', [['pending', '17 800 and growing'], ['retry', 'every 100 ms'], ['application', 'unaffected']])
         },
         {
           where: 'Client · queue', lit: ['queue'],
-          caption: '<strong>Above 20 000 the oldest events are discarded.</strong> The newest are kept. The application is safe from running out of memory; the gap in its logs is the price.',
+          caption: '<strong>Above 20 000 the oldest events are discarded.</strong> The newest events are kept. The application is safe from running out of memory, and the gap in its logs is the price.',
           state: st.kv('Queue', [['pending', '20 000 · at the limit'], ['discarded', '1 240 and growing'], ['warning', 'printed once']])
         },
         {
           where: 'Client · sender', lit: ['sender', 'wire', 'ingest', 'ingest-auth'], via: [['sender', 'wire'], ['wire', 'ingest']],
-          caption: '<strong>The server is back.</strong> TCP connects, the auth packet is sent and <code>__dlog_auth_ok</code> arrives. The sender reports that it is ready and wakes the sender thread.',
+          caption: '<strong>The server is back.</strong> The TCP connection is established, the auth packet is sent and <code>__dlog_auth_ok</code> arrives. The sender reports that it is ready and wakes the sender thread.',
           state: st.kv('Sender', [['channel', 'connected', 'on'], ['authenticated', 'yes', 'on'], ['reconnect delay', 'reset to 250 ms']])
         },
         {
@@ -1453,7 +1456,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         },
         {
           where: 'Server · backpressure', lit: ['ingest-permits', 'wire'],
-          caption: '<strong>The server stops reading.</strong> On every connection that delivers an event, reading is switched off. The bytes stay in the TCP buffers; nothing is dropped.',
+          caption: '<strong>The server stops reading.</strong> On every connection that delivers an event, reading is switched off. The bytes stay in the TCP buffers, and nothing is dropped.',
           state: st.kv('Connection', [['autoRead', 'off', 'off'], ['events discarded', 'none', 'on'], ['warning', 'once per pause']])
         },
         {
@@ -1463,7 +1466,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         },
         {
           where: 'Server · permits', lit: ['ingest-permits', 'shards'],
-          caption: '<strong>1 000 permits are free again.</strong> Reading resumes on the connections, and the clients catch up. No event was dropped by the server.',
+          caption: '<strong>1 000 permits are free again.</strong> Reading resumes on the connections, and the clients catch up. No event has been dropped by the server.',
           state: st.kv('Permits', [['free', '1 000 → more', 'on'], ['autoRead', 'on', 'on']])
         }
       ]
@@ -1549,7 +1552,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     ];
     const legend = [
       ['', 'A step done by the client library or by your code', 'var(--c-client)'],
-      ['', 'The context: the current span and the MDC', 'var(--c-ctx)'],
+      ['', 'The context of the thread: the current span and the MDC', 'var(--c-ctx)'],
       ['', 'The network', 'var(--c-net)'],
       ['', 'The DLog server', 'var(--c-server)'],
       ['', 'Storage: the trace files and the database', 'var(--c-store)'],
@@ -1557,7 +1560,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     ];
     panel.innerHTML =
       '<div class="p-kicker">How to read this diagram</div>' +
-      '<h2 class="p-title">From a log call to disk and database</h2>' +
+      '<h2 class="p-title">From a log call to disk and to the database</h2>' +
       '<p class="p-sum">The upper band is the application with its embedded <code>dlog-client</code>. The lower band is the DLog server. One TCP connection joins them.</p>' +
       '<h3>Start with a stage</h3><ul class="stages">' +
       stages.map(s => '<li><button type="button" data-goto="' + s[1] + '"><span class="n">' + s[0] + '</span><span>' + s[2] + '</span></button></li>').join('') +
@@ -1627,30 +1630,30 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     started: '2026-12-24 10:00:00.000 UTC',
     spans: [
       Object.assign({ id: 'Kd7Q_2mA', parent: null, action: 'GET /api/orders/42',
-        opener: '<code>DLogServletFilter</code>: a root span, because the request had no <code>X-DLog-TraceID</code>',
+        opener: '<code>DLogServletFilter</code> opened a root span, because the request had no <code>X-DLog-TraceID</code> header',
         events: [
           { t: 0, sev: 'INFO', logger: 'OrderController', msg: 'Loading order 42' },
           { t: 40, sev: 'INFO', logger: 'OrderController', msg: 'Order 42 returned in 40 ms' }
         ] }, ORDERS, REQUEST_CTX),
       Object.assign({ id: 'x8Tb_5Nc', parent: 'Kd7Q_2mA', action: 'load order',
-        opener: '<code>@DLogTrace("load order")</code>: nested in the span that is current',
+        opener: 'The proxy of <code>@DLogTrace("load order")</code> opened a nested span in the span that was current',
         events: [
           { t: 4, sev: 'INFO', logger: 'OrderService', msg: 'Order 42 loaded' },
           { t: 9, sev: 'WARN', logger: 'OrderService', msg: 'Stock check timed out', exc: 'StockCheckException, caused by TimeoutException' }
         ] }, ORDERS, REQUEST_CTX),
       Object.assign({ id: 'm3Zp_9Qr', parent: 'x8Tb_5Nc', action: 'GET /api/payments/42',
-        opener: '<code>DLogServletFilter</code> in payments-service: nested, because the call carried <code>X-DLog-TraceID</code> and <code>X-DLog-ParentSpanID</code>',
+        opener: '<code>DLogServletFilter</code> in payments-service opened a nested span, because the call carried <code>X-DLog-TraceID</code> and <code>X-DLog-ParentSpanID</code>',
         service: 'payments-service', node: 'payments-5d2k', nodeIp: '10.2.4.31',
         thread: 'http-nio-8080-exec-1', user: 'jkowalski', ip: '10.2.3.14', tenant: 'acme-corp',
         note: 'The IP is the address of orders-service, the caller. The user and the tenant were resolved by payments-service itself.',
         events: [{ t: 6, sev: 'INFO', logger: 'PaymentController', msg: 'Payment for order 42 found' }] }),
       Object.assign({ id: 'q1Wc_7Ld', parent: 'x8Tb_5Nc', action: 'send receipt email',
-        opener: '<code>DLogContextHolder.nestedSpanRunner().wrap(…)</code>, obtained inside <code>load order</code> and run on an executor',
+        opener: 'The application obtained <code>DLogContextHolder.nestedSpanRunner()</code> inside <code>load order</code> and ran its <code>wrap(…)</code> wrapper on an executor',
         thread: 'mail-1', user: null, ip: null, tenant: null,
-        note: 'A span opened on another thread inherits only the ids. User, IP and tenant are MDC values of the request thread: copy them onto the new span if they are needed there.',
+        note: 'A span that is opened on another thread inherits only the ids. The user, the IP and the tenant are MDC values of the request thread, so copy them onto the new span if they are needed there.',
         events: [{ t: 62, sev: 'INFO', logger: 'ReceiptMailer', msg: 'Receipt email queued for order 42' }] }, ORDERS),
       Object.assign({ id: 'p9Rt_2Ks', parent: 'Kd7Q_2mA', action: 'audit order view',
-        opener: '<code>try (LogSpan s = DLogContextHolder.newSpan("audit order view"))</code>: nested in the span that is current',
+        opener: '<code>try (LogSpan s = DLogContextHolder.newSpan("audit order view"))</code> opened a span nested in the span that was current',
         events: [{ t: 11, sev: 'INFO', logger: 'OrderAuditService', msg: 'Audit record written for order 42' }] }, ORDERS, REQUEST_CTX)
     ]
   };
@@ -1667,20 +1670,20 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       ? '<span>' + label + ' <i>' + esc(v) + '</i></span>'
       : '<span class="off">' + label + ' <i>absent</i></span>';
     document.getElementById('span-card').innerHTML =
-      '<div class="p-kicker">span ' + s.id + ' · parent ' + (s.parent || 'none, this is the root') + '</div>' +
+      '<div class="p-kicker">span ' + s.id + ' · parent ' + (s.parent || 'none, this is the root span') + '</div>' +
       '<h2 class="p-title" style="font-size:18px">' + esc(s.action) + '</h2>' +
-      '<h3>Opened by</h3><p style="font-size:13.5px">' + s.opener + '</p>' +
+      '<h3>Opened by</h3><p style="font-size:13.5px">' + s.opener + '.</p>' +
       '<h3>Runs in</h3><p style="font-size:13.5px"><code>' + esc(s.service) + '</code> on <code>' + esc(s.node) + '</code> (' + esc(s.nodeIp) + ')' +
       ', thread <code>' + esc(s.thread) + '</code></p>' +
       '<h3>Context carried by every event of the span</h3><div class="chips">' +
       chip('action', s.action) + chip('user', s.user) + chip('IP', s.ip) + chip('tenant', s.tenant) + '</div>' +
       (s.note ? '<p class="note-p" style="border-color:var(--c-ctx);margin-top:8px">' + s.note + '</p>' : '') +
-      '<h3>Events of the span, each one line in the trace file</h3><table class="ev">' +
+      '<h3>Events of the span, one line each in the trace file</h3><table class="ev">' +
       s.events.map(e => '<tr><td class="tm">+' + e.t + ' ms</td><td><span class="sev ' + e.sev + '">' + e.sev + '</span></td>' +
         '<td>' + esc(e.msg) + '<span class="lg"> · ' + esc(e.logger) + '</span>' +
         (e.exc ? '<span class="exc">⚠ ' + esc(e.exc) + '</span>' : '') + '</td></tr>').join('') +
       '</table>' +
-      '<h3>Row in <code>spans</code>, derived by the server from these events</h3>' +
+      '<h3>Row in <code>spans</code>, which the server derives from these events</h3>' +
       '<dl class="facts" style="font-size:13px"><dt>started_at</dt><dd>10:00:00.' + ms3(t0) + '</dd>' +
       '<dt>finished_at</dt><dd>10:00:00.' + ms3(t1) + '</dd><dt>has_exception</dt><dd>' + hasExc + '</dd></dl>';
   }
