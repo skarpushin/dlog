@@ -1122,8 +1122,8 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       kicker: 'ExceptionHashCalculatorImpl · exception_hashes · exception_instances',
       summary: 'This step runs only for an event that carries an exception. The server groups the exception with the exceptions that have the same stack trace and records this occurrence.',
       list: [
-        'The hash is a SHA-256 over the classes of the exception chain and their stack frames. Messages and source files are left out, because a message carries data of one particular run.',
-        'When own code packages are configured on the page <em>Own code packages</em>, only the frames of that code are hashed, each with its line number. When no own code packages are configured, every frame is hashed by class and method. Generated class names (proxies, lambdas) are normalized first.',
+        'The hash is a SHA-256 over the classes of the exception chain and their stack frames, each with its source location. Messages are left out, because a message carries data of one particular run. The frames through which the JDK calls a method by reflection are left out too, and generated class names (proxies, lambdas) lose their run-specific counters, so that the same exception gets the same hash in every run of the application.',
+        'The own code packages, configured on the page <em>Own code packages</em>, take no part in the hash. They decide which frames the filtered stack trace shows, so an exception with another root cause stays a separate exception even when it passes through the same frames of the own code.',
         '<code>exception_hashes</code> gets one row per hash, inserted the first time it is seen. <code>last_seen_at</code> is refreshed at most once per 2 seconds.',
         '<code>exception_instances</code> gets one row per occurrence, with the trace, the span, the user, the service, the version, the action and the time.'
       ],

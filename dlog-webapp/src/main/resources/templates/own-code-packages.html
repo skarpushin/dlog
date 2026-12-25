@@ -44,9 +44,10 @@
     <h3>Own code packages</h3>
     <p>Base packages of your services' own code, one per line.</p>
     <p>
-        When an exception stack trace contains frames from these packages, only those frames are used
-        to calculate the exception hash and are shown as the exception's filtered stack trace.
-        Exceptions without such frames are hashed using the whole stack trace.
+        When an exception stack trace contains frames from these packages, those frames are shown as
+        the exception's filtered stack trace, next to the full one. The exception hash is always
+        calculated from the whole stack trace, so these packages do not affect which occurrences are
+        grouped into one exception.
     </p>
     <p class="status-saved" th:if="${saved}">Saved.</p>
     <p class="status-error" th:if="${error}" th:text="${error}">error</p>

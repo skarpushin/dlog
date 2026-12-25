@@ -14,7 +14,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.dlog.shared.dto.ExceptionDescription;
 import org.dlog.shared.dto.StackTraceRow;
@@ -26,12 +25,11 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * Verifies the stability of the exception hash: stack traces which differ only in run-specific
- * fragments of generated class names must produce the same hash, otherwise two logically identical
- * exceptions would be registered as two distinct exceptions just because the JVM assigned different
- * counters this time. The same holds, in the fallback, for frames whose source location changed
- * because their class was recompiled: a frame is identified by its class and method, not by the
- * line it sits on. In own code mode only the frames of the configured own code packages are hashed,
- * each with its line number, so another line anywhere in the own code is another exception.
+ * fragments of generated class names, or in the frames through which the JDK reflects into a
+ * method, must produce the same hash, otherwise two logically identical exceptions would be
+ * registered as two distinct exceptions just because the JVM assigned different counters this time.
+ * Everything else is part of the hash, the source location of every frame included, so another
+ * throw site is another exception, and so is another root cause behind the same own code.
  *
  * <p>In the issue scenario, one trace passes through {@code
  * jdk.internal.reflect.GeneratedMethodAccessor96} while another one (from a different JVM run)
@@ -39,7 +37,8 @@ import org.junit.jupiter.params.provider.MethodSource;
  * be equal too.
  *
  * <p>Runs without any database: exercises {@link ExceptionHashCalculatorImpl#buildHashSrc} and
- * {@link ExceptionHashCalculatorImpl#stripDynamicNameFragments} directly.
+ * {@link ExceptionHashCalculatorImpl#stripDynamicNameFragments} directly, and {@link
+ * ExceptionHashCalculator#findOwnCodeFrames} for the filtered stack trace the UI shows.
  */
 class ExceptionHashCalculatorImplTest {
 
@@ -52,21 +51,14 @@ class ExceptionHashCalculatorImplTest {
   private static final String REAL_TRACE_2 = "exception-hash/validation-exception-trace-2.txt";
 
   /**
-   * Holds the SHA-256 of the normalized call chain of {@link #REAL_TRACE_1}, which pins the hash
+   * Holds the SHA-256 of the normalized stack trace of {@link #REAL_TRACE_1}, which pins the hash
    * definition.
    */
   private static final String HASH_OF_REAL_TRACE =
-      "417ea38385ccbecab132fd89ef0405fd02691cac12fa08ce0222c195a1d58024";
+      "3d4e221a670f1c3e1361170669414587657fa48961319cd384a12da04aab65b6";
 
   /** Holds the own base package of the application in which the real traces were recorded. */
   private static final String APPLICATION_BASE_PACKAGE = "com.acme.";
-
-  /**
-   * Holds the SHA-256 of the own code mode hash source of {@link #REAL_TRACE_1} with {@link
-   * #APPLICATION_BASE_PACKAGE} configured, which pins the own code mode hash definition.
-   */
-  private static final String HASH_OF_REAL_TRACE_IN_OWN_CODE_MODE =
-      "e0d596fbc518aed420e73c1677f0efcb77bdaa9a30a32896e17d30067483e289";
 
   /**
    * Reproduces the exact scenario from the issue, in which only the generated accessor counter
@@ -219,28 +211,57 @@ class ExceptionHashCalculatorImplTest {
   }
 
   /**
-   * Line numbers change whenever a frame's class is recompiled and may be absent altogether when
-   * the class was loaded without debug info; neither must affect the hash, in any frame.
+   * The source location is part of the hash: another throw site in the same method is another
+   * exception, in the own code and in a dependency alike.
    */
   @Test
-  void lineNumbersAndSourceFiles_mustNotAffectHash() {
+  void anotherLineNumberInAFrame_mustChangeHash() {
+    // GIVEN
     ExceptionDescription trace =
         exceptionWithFrames(
             frame("com.example.Service", "run", "Service.java:10"),
-            frame("com.example.Controller", "call", "Controller.java:20"));
-    ExceptionDescription recompiled =
+            frame("lib.Internal", "boom", "Internal.java:5"));
+    ExceptionDescription otherThrowSite =
         exceptionWithFrames(
-            frame("com.example.Service", "run", "Service.java:997"),
-            frame("com.example.Controller", "call", "Controller.java:998"));
-    ExceptionDescription noDebugInfo =
+            frame("com.example.Service", "run", "Service.java:11"),
+            frame("lib.Internal", "boom", "Internal.java:5"));
+    ExceptionDescription otherLineInDependency =
         exceptionWithFrames(
-            frame("com.example.Service", "run", null),
-            frame("com.example.Controller", "call", null));
+            frame("com.example.Service", "run", "Service.java:10"),
+            frame("lib.Internal", "boom", "Internal.java:6"));
 
-    assertEquals(srcOf(trace), srcOf(recompiled));
-    assertEquals(srcOf(trace), srcOf(noDebugInfo));
-    assertEquals(hashOf(trace), hashOf(recompiled));
-    assertEquals(hashOf(trace), hashOf(noDebugInfo));
+    // WHEN
+    String hash = hashOf(trace);
+    String otherThrowSiteHash = hashOf(otherThrowSite);
+    String otherLineInDependencyHash = hashOf(otherLineInDependency);
+
+    // THEN
+    assertNotEquals(hash, otherThrowSiteHash);
+    assertNotEquals(hash, otherLineInDependencyHash);
+  }
+
+  /**
+   * A frame contributes its whole source location, so the same class is told apart from its build
+   * without debug information, and from the same line in another file.
+   */
+  @Test
+  void sourceFileAndMissingSourceLocation_mustChangeHash() {
+    // GIVEN
+    ExceptionDescription trace =
+        exceptionWithFrames(frame("com.example.Service", "run", "Service.java:10"));
+    ExceptionDescription noDebugInfo =
+        exceptionWithFrames(frame("com.example.Service", "run", null));
+    ExceptionDescription otherSourceFile =
+        exceptionWithFrames(frame("com.example.Service", "run", "Service.kt:10"));
+
+    // WHEN
+    String hash = hashOf(trace);
+    String noDebugInfoHash = hashOf(noDebugInfo);
+    String otherSourceFileHash = hashOf(otherSourceFile);
+
+    // THEN
+    assertNotEquals(hash, noDebugInfoHash);
+    assertNotEquals(hash, otherSourceFileHash);
   }
 
   /** Guards that normalization does not collapse genuinely different traces. */
@@ -271,8 +292,8 @@ class ExceptionHashCalculatorImplTest {
 
   /**
    * Elements of the hash source must not blend into each other: {@code dlogit.A.m} followed by
-   * {@code cd.E.n} reads the same as {@code dlogit.A.mc} followed by {@code d.E.n} unless every
-   * element is terminated.
+   * {@code cd.E.n} would read the same as {@code dlogit.A.mc} followed by {@code d.E.n} if a frame
+   * did not end with the parenthesis of its source location.
    */
   @Test
   void adjacentFrames_mustNotBlendIntoEachOther() {
@@ -286,83 +307,139 @@ class ExceptionHashCalculatorImplTest {
 
   /**
    * Reproduces the real-world case from 2026-12-17, in which the same {@code ValidationException}
-   * was recorded in two app runs (02:00 and 09:15). The raw traces differ in three ways, none of
+   * was recorded in two app runs (02:00 and 09:15). The raw traces differ in two ways, neither of
    * which changes the nature of the exception:
    *
    * <ul>
    *   <li>generated accessor counters: {@code GeneratedMethodAccessor129} in one trace, {@code
    *       GeneratedMethodAccessor986} and {@code GeneratedMethodAccessor762} in the other;
    *   <li>reflection strategy: {@code NativeMethodAccessorImpl} frames in one trace instead of
-   *       {@code GeneratedMethodAccessor} frames in the other;
-   *   <li>line number of an application frame: {@code EasyCrudServiceScaffoldedImpl.invoke} at line
-   *       78 in one trace and line 67 in the other.
+   *       {@code GeneratedMethodAccessor} frames in the other.
    * </ul>
    *
-   * <p>Both traces must convert to the same hash source and hence to the same hash.
+   * <p>The two app runs were of two versions of the application, which also differ in the line of
+   * one library frame. That line is part of the hash (see {@link
+   * #anotherLineInALibraryFrame_mustChangeHash()}), so it is aligned here. Both traces must then
+   * convert to the same hash source and hence to the same hash.
    */
   @Test
   void sameExceptionInDifferentAppRuns_mustHashTheSame() {
+    // GIVEN
     ExceptionDescription trace1 = traceFromResource(REAL_TRACE_1);
     ExceptionDescription trace2 = traceFromResource(REAL_TRACE_2);
+    frameOf(trace2, "org.summerb.easycrud.scaffold.impl.EasyCrudServiceScaffoldedImpl", "invoke")
+        .setLineNumber(78);
 
     // Precondition: the raw traces are not identical
     assertNotEquals(rawFrames(trace1), rawFrames(trace2));
 
+    // WHEN
+    String hash1 = hashOf(trace1);
+    String hash2 = hashOf(trace2);
+
+    // THEN
     assertEquals(srcOf(trace1), srcOf(trace2));
-    assertEquals(hashOf(trace1), hashOf(trace2));
+    assertEquals(hash1, hash2);
   }
 
   /**
-   * Pins how the real trace is converted into the hash source: the exception class followed by one
-   * {@code class.method} line per frame - reflection plumbing frames dropped, dynamic name
-   * fragments stripped, source locations removed. 208 raw frames become 195 lines.
+   * The source location of every frame is part of the hash. The two real traces differ in the line
+   * of one library frame, so they are two exceptions: an exception is registered anew when a new
+   * version of the application moves the line of a frame on its stack trace.
    */
   @Test
-  void realTrace_mustConvertToNormalizedCallChain() {
-    String src = srcOf(traceFromResource(REAL_TRACE_1));
-    List<String> lines = src.lines().collect(Collectors.toUnmodifiableList());
+  void anotherLineInALibraryFrame_mustChangeHash() {
+    // GIVEN
+    ExceptionDescription trace1 = traceFromResource(REAL_TRACE_1);
+    ExceptionDescription trace2 = traceFromResource(REAL_TRACE_2);
 
-    // The top of the trace, as converted, including the frames the two real traces differ in
+    // WHEN
+    String hash1 = hashOf(trace1);
+    String hash2 = hashOf(trace2);
+
+    // THEN
+    assertNotEquals(hash1, hash2);
+  }
+
+  /**
+   * The reason the whole stack trace is hashed: the own code fails through other methods of a
+   * dependency, that is, for another root cause. The frames of the own code are the same, the
+   * frames of the dependency are not, so the two are two exceptions.
+   */
+  @Test
+  void anotherRootCauseBehindTheSameOwnCode_mustChangeHash() {
+    // GIVEN the real trace, and the same own code failing through other methods of the library
+    ExceptionDescription trace = traceFromResource(REAL_TRACE_1);
+    ExceptionDescription otherRootCause = traceFromResource(REAL_TRACE_1);
+    StackTraceRow[] otherFrames = otherRootCause.getStackTrace();
+    otherFrames[1] =
+        frame(
+            "org.summerb.easycrud.validation.EasyCrudValidationStrategyAbstract",
+            "validateForCreate",
+            "EasyCrudValidationStrategyAbstract.java:60");
+    otherFrames[2] =
+        frame(
+            "org.summerb.easycrud.wireTaps.EasyCrudWireTapValidationImpl",
+            "beforeCreate",
+            "EasyCrudWireTapValidationImpl.java:40");
+
+    // WHEN
+    String hash = hashOf(trace);
+    String otherHash = hashOf(otherRootCause);
+
+    // THEN the own code path is the same, and the exceptions are not
+    assertEquals(rendered(ownCodeFramesOf(trace)), rendered(ownCodeFramesOf(otherRootCause)));
+    assertNotEquals(hash, otherHash);
+  }
+
+  /**
+   * Pins how the real trace is converted into the hash source: every frame as Java prints it, with
+   * reflection plumbing frames dropped and generated names stripped of their run-specific
+   * fragments. Of the 208 raw frames, 13 reflection plumbing frames are left out.
+   */
+  @Test
+  void realTrace_mustConvertToNormalizedStackTrace() {
+    // GIVEN
+    ExceptionDescription trace = traceFromResource(REAL_TRACE_1);
+
+    // WHEN
+    List<String> frames = framesOfHashSrc(trace);
+
+    // THEN the top of the trace, including the frames the two real traces differ in
     assertEquals(
         List.of(
-            "org.summerb.validation.ValidationException",
-            "com.acme.emr.common.easy_crud.easy_crud_beans.ValidationContextEx.throwIfHasErrors",
-            "org.summerb.easycrud.validation.EasyCrudValidationStrategyAbstract.validateForUpdate",
-            "org.summerb.easycrud.wireTaps.EasyCrudWireTapValidationImpl.beforeUpdate",
-            "org.summerb.easycrud.wireTaps.EasyCrudWireTapDelegatingImpl.beforeUpdate",
-            "org.summerb.easycrud.impl.EasyCrudServiceImpl.update",
-            "java.lang.reflect.Method.invoke",
-            "org.summerb.easycrud.scaffold.impl."
-                + "EasyCrudServiceScaffoldedImpl$CallableMethodEasyCrudServiceImpl.call",
-            "org.summerb.easycrud.scaffold.impl.EasyCrudServiceScaffoldedImpl.invoke",
-            "jdk.proxy.$Proxy.update",
-            "java.lang.reflect.Method.invoke"),
-        lines.subList(0, 11));
-
-    assertEquals(196, lines.size(), "1 exception class + 195 frames");
-    assertTrue(lines.stream().noneMatch(line -> line.contains("(")), "no source locations");
+            "com.acme.emr.common.easy_crud.easy_crud_beans.ValidationContextEx.throwIfHasErrors(ValidationContextEx.java:26)",
+            "org.summerb.easycrud.validation.EasyCrudValidationStrategyAbstract.validateForUpdate(EasyCrudValidationStrategyAbstract.java:77)",
+            "org.summerb.easycrud.wireTaps.EasyCrudWireTapValidationImpl.beforeUpdate(EasyCrudWireTapValidationImpl.java:54)",
+            "org.summerb.easycrud.wireTaps.EasyCrudWireTapDelegatingImpl.beforeUpdate(EasyCrudWireTapDelegatingImpl.java:143)",
+            "org.summerb.easycrud.impl.EasyCrudServiceImpl.update(EasyCrudServiceImpl.java:251)",
+            "java.lang.reflect.Method.invoke(Method.java:568)",
+            "org.summerb.easycrud.scaffold.impl.EasyCrudServiceScaffoldedImpl$CallableMethodEasyCrudServiceImpl.call(EasyCrudServiceScaffoldedImpl.java:120)",
+            "org.summerb.easycrud.scaffold.impl.EasyCrudServiceScaffoldedImpl.invoke(EasyCrudServiceScaffoldedImpl.java:78)",
+            "jdk.proxy.$Proxy.update(Unknown source)",
+            "java.lang.reflect.Method.invoke(Method.java:568)"),
+        frames.subList(0, 10));
+    assertEquals(195, frames.size());
 
     // JDK proxies jdk.proxy3.$Proxy305 and $Proxy306
-    assertEquals(2, Collections.frequency(lines, "jdk.proxy.$Proxy.update"));
-    // CGLIB proxies collapse into their target class: PatientServiceV2Impl$$SpringCGLIB$$0
-    // contributes the third of these lines, PatientControllerV2$$SpringCGLIB$$0 the second one
-    assertEquals(
-        3,
-        Collections.frequency(
-            lines, "com.acme.cportal.patients.PatientServiceV2Impl.disablePatient"));
-    assertEquals(
-        2,
-        Collections.frequency(
-            lines, "com.acme.cportal.patients.PatientControllerV2.disablePatient"));
+    assertEquals(2, Collections.frequency(frames, "jdk.proxy.$Proxy.update(Unknown source)"));
+    // CGLIB proxies collapse into their target class: PatientServiceV2Impl$$SpringCGLIB$$0 and
+    // PatientControllerV2$$SpringCGLIB$$0
+    assertTrue(
+        frames.contains(
+            "com.acme.cportal.patients.PatientServiceV2Impl.disablePatient(<generated>:-1)"));
+    assertTrue(
+        frames.contains(
+            "com.acme.cportal.patients.PatientControllerV2.disablePatient(<generated>:-1)"));
 
     // Reflection plumbing and generated names are gone
     assertTrue(
-        lines.stream()
+        frames.stream()
             .noneMatch(
-                line ->
-                    line.contains("MethodAccessor")
-                        || line.contains("$Proxy3")
-                        || line.contains("CGLIB")));
+                frame ->
+                    frame.contains("MethodAccessor")
+                        || frame.contains("$Proxy3")
+                        || frame.contains("CGLIB")));
   }
 
   /**
@@ -376,149 +453,30 @@ class ExceptionHashCalculatorImplTest {
   }
 
   /**
-   * In own code mode, the real traces reduce to the same own code frames and hence to the same
-   * hash, although the library frame they differ in keeps its line number in the traces.
+   * The UI shows as the filtered stack trace the own code frames of the real trace: 7 of its 208
+   * frames, each with its line number. The CGLIB proxy of an own class is not among them.
    */
   @Test
-  void ownCodeMode_sameExceptionInDifferentAppRuns_mustHashTheSame() {
-    ExceptionHashCalculator.Result result1 =
-        calculateInOwnCodeMode(traceFromResource(REAL_TRACE_1));
-    ExceptionHashCalculator.Result result2 =
-        calculateInOwnCodeMode(traceFromResource(REAL_TRACE_2));
-
-    assertEquals(result1.getExceptionHash(), result2.getExceptionHash());
-    assertEquals(rendered(result1.getOwnCodeFrames()), rendered(result2.getOwnCodeFrames()));
-  }
-
-  /**
-   * Pins how the real trace is converted in own code mode: of 208 frames only the 7 own code frames
-   * remain, the CGLIB proxy of an own class included in none of them, and every one of them keeps
-   * its line number.
-   */
-  @Test
-  void ownCodeMode_mustKeepOnlyOwnFramesWithTheirLineNumbers() {
-    ExceptionDescription trace = traceFromResource(REAL_TRACE_1);
-    ExceptionHashCalculator.Result result = calculateInOwnCodeMode(trace);
-
-    assertEquals(
-        List.of(
-            "com.acme.emr.common.easy_crud.easy_crud_beans."
-                + "ValidationContextEx.throwIfHasErrors(ValidationContextEx.java:26)",
-            "com.acme.cportal.patients.PatientServiceV2Impl.disablePatient("
-                + "PatientServiceV2Impl.java:1019)",
-            "com.acme.cportal.patients.PatientServiceV2Impl.disablePatient("
-                + "PatientServiceV2Impl.java:922)",
-            "com.acme.cportal.patients.PatientControllerV2.disablePatient("
-                + "PatientControllerV2.java:143)",
-            "com.acme.emr.portal.security.filter.AcmeUserToDLogFilter.doFilter("
-                + "AcmeUserToDLogFilter.java:46)",
-            "com.acme.emr.portal.security.filter.JwtFilterAbstract.doFilterInternal("
-                + "JwtFilterAbstract.java:50)",
-            "com.acme.emr.portal.security.filter.JwtExceptionHandlerFilter.doFilterInternal("
-                + "JwtExceptionHandlerFilter.java:27)"),
-        result.getOwnCodeFrames().get(0).stream().map(StackTraceRow::toString).toList());
-    assertEquals(
-        "org.summerb.validation.ValidationException\n"
-            + "com.acme.emr.common.easy_crud.easy_crud_beans.ValidationContextEx.throwIfHasErrors:26\n"
-            + "com.acme.cportal.patients.PatientServiceV2Impl.disablePatient:1019\n"
-            + "com.acme.cportal.patients.PatientServiceV2Impl.disablePatient:922\n"
-            + "com.acme.cportal.patients.PatientControllerV2.disablePatient:143\n"
-            + "com.acme.emr.portal.security.filter.AcmeUserToDLogFilter.doFilter:46\n"
-            + "com.acme.emr.portal.security.filter.JwtFilterAbstract.doFilterInternal:50\n"
-            + "com.acme.emr.portal.security.filter.JwtExceptionHandlerFilter.doFilterInternal:27\n",
-        ExceptionHashCalculatorImpl.buildOwnCodeHashSrc(
-            new ExceptionDescription[] {trace}, result.getOwnCodeFrames()));
-    assertEquals(HASH_OF_REAL_TRACE_IN_OWN_CODE_MODE, result.getExceptionHash());
-  }
-
-  /**
-   * The reason for own code mode: another throw site in the same own method is another exception.
-   */
-  @Test
-  void ownCodeMode_anotherThrowSiteInTheSameOwnMethod_mustChangeHash() {
-    ExceptionDescription trace = traceFromResource(REAL_TRACE_1);
-    trace.getStackTrace()[0].setLineNumber(31);
-
-    assertNotEquals(
-        HASH_OF_REAL_TRACE_IN_OWN_CODE_MODE, calculateInOwnCodeMode(trace).getExceptionHash());
-  }
-
-  /**
-   * Every own code frame keeps its line number, not only the throw site. The accepted trade-off: in
-   * the next version of the application an edit above an own code frame on the stack, here one of
-   * the security filters, shifts its line and re-keys the exception, although the code of the frame
-   * itself did not change.
-   */
-  @Test
-  void ownCodeMode_anotherLineInAnyOwnCodeFrame_mustChangeHash() {
-    ExceptionDescription trace = traceFromResource(REAL_TRACE_1);
-    List<StackTraceRow> ownFrames = calculateInOwnCodeMode(trace).getOwnCodeFrames().get(0);
-    for (StackTraceRow frame : ownFrames.subList(1, ownFrames.size())) {
-      frame.setLineNumber(frame.getLineNumber() + 1000);
-    }
-
-    assertNotEquals(
-        HASH_OF_REAL_TRACE_IN_OWN_CODE_MODE, calculateInOwnCodeMode(trace).getExceptionHash());
-  }
-
-  /**
-   * Anything outside the own code - libraries, JDK, generated classes - must not affect the hash.
-   */
-  @Test
-  void ownCodeMode_mustIgnoreEverythingOutsideOwnCode() {
-    ExceptionDescription trace = traceFromResource(REAL_TRACE_1);
-    ExceptionDescription ownFramesOnly = new ExceptionDescription();
-    ownFramesOnly.setExceptionClass(trace.getExceptionClass());
-    ownFramesOnly.setStackTrace(
-        calculateInOwnCodeMode(trace).getOwnCodeFrames().get(0).toArray(new StackTraceRow[0]));
-
-    assertEquals(
-        HASH_OF_REAL_TRACE_IN_OWN_CODE_MODE,
-        calculateInOwnCodeMode(ownFramesOnly).getExceptionHash());
-  }
-
-  /**
-   * Generated frames are not own code even when their class name starts with an own base package.
-   */
-  @Test
-  void ownCodeMode_mustIgnoreGeneratedFramesOfOwnClasses() {
-    ExceptionDescription trace =
-        exceptionWithFrames(
-            frame("com.example.Foo$$SpringCGLIB$$0", "bar", "<generated>:-1"),
-            frame("com.example.Foo$$Lambda$12/0x1a2b", "run", null),
-            frame("com.example.Foo", "lambda$bar$1", "Foo.java:20"),
-            frame("com.example.Foo", "bar", "Foo.java:10"));
-
-    ExceptionHashCalculator.Result result =
-        new ExceptionHashCalculatorImpl()
-            .calculate(new ExceptionDescription[] {trace}, List.of("com.example."));
-
-    assertEquals(
-        List.of(
-            List.of(
-                "com.example.Foo.lambda$bar$1(Foo.java:20)", "com.example.Foo.bar(Foo.java:10)")),
-        rendered(result.getOwnCodeFrames()));
-    assertEquals(
-        "com.example.TestException\ncom.example.Foo.lambda$bar$1:20\ncom.example.Foo.bar:10\n",
-        ExceptionHashCalculatorImpl.buildOwnCodeHashSrc(
-            new ExceptionDescription[] {trace}, result.getOwnCodeFrames()));
-  }
-
-  /**
-   * The UI shows as the filtered stack trace the own code frames of the real trace, which are the
-   * same 7 of the 208 frames that the hash is built from; the CGLIB proxy of an own class is not
-   * among them.
-   */
-  @Test
-  void findOwnCodeFrames_mustReturnTheFramesOfTheOwnCodeModeHash() {
+  void findOwnCodeFrames_mustReturnTheOwnCodeFramesOfTheRealTrace() {
+    // GIVEN
     ExceptionDescription trace = traceFromResource(REAL_TRACE_1);
 
+    // WHEN
     List<StackTraceRow> frames =
         new ExceptionHashCalculatorImpl()
             .findOwnCodeFrames(trace, List.of(APPLICATION_BASE_PACKAGE));
 
-    assertEquals(calculateInOwnCodeMode(trace).getOwnCodeFrames().get(0), frames);
-    assertEquals(7, frames.size());
+    // THEN
+    assertEquals(
+        List.of(
+            "com.acme.emr.common.easy_crud.easy_crud_beans.ValidationContextEx.throwIfHasErrors(ValidationContextEx.java:26)",
+            "com.acme.cportal.patients.PatientServiceV2Impl.disablePatient(PatientServiceV2Impl.java:1019)",
+            "com.acme.cportal.patients.PatientServiceV2Impl.disablePatient(PatientServiceV2Impl.java:922)",
+            "com.acme.cportal.patients.PatientControllerV2.disablePatient(PatientControllerV2.java:143)",
+            "com.acme.emr.portal.security.filter.AcmeUserToDLogFilter.doFilter(AcmeUserToDLogFilter.java:46)",
+            "com.acme.emr.portal.security.filter.JwtFilterAbstract.doFilterInternal(JwtFilterAbstract.java:50)",
+            "com.acme.emr.portal.security.filter.JwtExceptionHandlerFilter.doFilterInternal(JwtExceptionHandlerFilter.java:27)"),
+        rendered(frames));
   }
 
   /**
@@ -527,6 +485,7 @@ class ExceptionHashCalculatorImplTest {
    */
   @Test
   void findOwnCodeFrames_mustLeaveOutGeneratedFramesOfOwnClasses() {
+    // GIVEN
     List<StackTraceRow> frames = new ArrayList<>();
     for (String className :
         List.of(
@@ -555,12 +514,13 @@ class ExceptionHashCalculatorImplTest {
             "DispatcherServlet.java:1088"));
     ExceptionDescription exception = exceptionWithFrames(frames.toArray(new StackTraceRow[0]));
 
-    assertEquals(
-        List.of("com.acme.Foo$Callable.call(Foo.java:20)"),
+    // WHEN
+    List<StackTraceRow> ownCodeFrames =
         new ExceptionHashCalculatorImpl()
-            .findOwnCodeFrames(exception, List.of(APPLICATION_BASE_PACKAGE)).stream()
-                .map(StackTraceRow::toString)
-                .toList());
+            .findOwnCodeFrames(exception, List.of(APPLICATION_BASE_PACKAGE));
+
+    // THEN
+    assertEquals(List.of("com.acme.Foo$Callable.call(Foo.java:20)"), rendered(ownCodeFrames));
   }
 
   /**
@@ -581,127 +541,71 @@ class ExceptionHashCalculatorImplTest {
   }
 
   /**
-   * Shared libraries maintained together with the application may be configured as own code too.
-   * The frame the two real traces differ in is then an own code frame with its line number, so the
-   * traces are two exceptions - the consequence of hashing every own code frame with its line. With
-   * only {@link #APPLICATION_BASE_PACKAGE} configured they are the same exception.
-   */
-  @Test
-  void ownCodeMode_sharedLibraryConfiguredAsOwnCode_mustRekeyWhenItsLineMoves() {
-    List<String> packages = List.of(APPLICATION_BASE_PACKAGE, "org.summerb.");
-    ExceptionHashCalculator.Result result1 =
-        new ExceptionHashCalculatorImpl()
-            .calculate(new ExceptionDescription[] {traceFromResource(REAL_TRACE_1)}, packages);
-    ExceptionHashCalculator.Result result2 =
-        new ExceptionHashCalculatorImpl()
-            .calculate(new ExceptionDescription[] {traceFromResource(REAL_TRACE_2)}, packages);
-
-    assertNotEquals(result1.getExceptionHash(), result2.getExceptionHash());
-    List<String> ownFrames1 =
-        result1.getOwnCodeFrames().get(0).stream().map(StackTraceRow::toString).toList();
-    List<String> ownFrames2 =
-        result2.getOwnCodeFrames().get(0).stream().map(StackTraceRow::toString).toList();
-    assertTrue(
-        ownFrames1.contains(
-            "org.summerb.easycrud.scaffold.impl.EasyCrudServiceScaffoldedImpl.invoke(EasyCrudServiceScaffoldedImpl.java:78)"));
-    assertTrue(
-        ownFrames2.contains(
-            "org.summerb.easycrud.scaffold.impl.EasyCrudServiceScaffoldedImpl.invoke(EasyCrudServiceScaffoldedImpl.java:67)"));
-  }
-
-  /** A frame without a line number contributes its class and method only. */
-  @Test
-  void ownCodeMode_frameWithoutLineNumber_mustNotGetOne() {
-    ExceptionDescription trace =
-        exceptionWithFrames(
-            frame("com.example.Foo", "first", "Foo.java:10"),
-            frame("com.example.Foo", "second", null));
-
-    ExceptionHashCalculator.Result result =
-        new ExceptionHashCalculatorImpl()
-            .calculate(new ExceptionDescription[] {trace}, List.of("com.example."));
-
-    assertEquals(
-        "com.example.TestException\ncom.example.Foo.first:10\ncom.example.Foo.second\n",
-        ExceptionHashCalculatorImpl.buildOwnCodeHashSrc(
-            new ExceptionDescription[] {trace}, result.getOwnCodeFrames()));
-  }
-
-  /**
    * A base package ends at a package boundary: {@code com.acme.} does not cover {@code
-   * com.acmeother.}, so this trace has no own code frames and is hashed the fallback way.
+   * com.acmeother.}, so this trace has no own code frames.
    */
   @Test
-  void ownCodeMode_basePackage_mustEndAtPackageBoundary() {
+  void findOwnCodeFrames_basePackage_mustEndAtPackageBoundary() {
+    // GIVEN
     ExceptionDescription trace =
         exceptionWithFrames(frame("com.acmeother.Foo", "bar", "Foo.java:1"));
 
-    ExceptionHashCalculator.Result result = calculateInOwnCodeMode(trace);
+    // WHEN
+    List<StackTraceRow> ownCodeFrames =
+        new ExceptionHashCalculatorImpl()
+            .findOwnCodeFrames(trace, List.of(APPLICATION_BASE_PACKAGE));
 
-    assertEquals(List.of(), rendered(result.getOwnCodeFrames()).get(0));
-    assertEquals(hashOf(trace), result.getExceptionHash());
+    // THEN
+    assertEquals(List.of(), rendered(ownCodeFrames));
   }
 
   /** Several base packages cover the own code spread over them. */
   @Test
-  void ownCodeMode_severalBasePackages_mustAllCount() {
+  void findOwnCodeFrames_severalBasePackages_mustAllCount() {
+    // GIVEN
     ExceptionDescription trace =
         exceptionWithFrames(
             frame("com.first.Foo", "bar", "Foo.java:1"),
-            frame("org.second.Baz", "qux", "Baz.java:2"));
+            frame("org.second.Baz", "qux", "Baz.java:2"),
+            frame("lib.Internal", "boom", "Internal.java:3"));
 
-    ExceptionHashCalculator.Result result =
+    // WHEN
+    List<StackTraceRow> ownCodeFrames =
         new ExceptionHashCalculatorImpl()
-            .calculate(new ExceptionDescription[] {trace}, List.of("com.first.", "org.second."));
+            .findOwnCodeFrames(trace, List.of("com.first.", "org.second."));
 
-    assertEquals(2, result.getOwnCodeFrames().get(0).size());
+    // THEN
+    assertEquals(
+        List.of("com.first.Foo.bar(Foo.java:1)", "org.second.Baz.qux(Baz.java:2)"),
+        rendered(ownCodeFrames));
   }
 
   /**
-   * Falls back to the line-less hash when there is no own code frame, no packages, or a {@code
-   * null} set of packages.
+   * Shared libraries maintained together with the application may be configured as own code too:
+   * the frames of the EasyCrud library then count as own code next to the frames of the
+   * application. The own code frames come first in the trace, as its throw site is in the own code.
    */
   @Test
-  void withoutOwnCodeFrames_mustFallBackToTheLineLessHash() {
+  void findOwnCodeFrames_sharedLibraryConfiguredAsOwnCode_mustCountItsFrames() {
+    // GIVEN
     ExceptionDescription trace = traceFromResource(REAL_TRACE_1);
+    List<String> packages = List.of(APPLICATION_BASE_PACKAGE, "org.summerb.");
 
-    for (List<String> packages :
-        Arrays.<List<String>>asList(List.of("com.other."), List.of(), null)) {
-      ExceptionHashCalculator.Result result =
-          new ExceptionHashCalculatorImpl().calculate(new ExceptionDescription[] {trace}, packages);
+    // WHEN
+    List<String> ownCodeFrames =
+        rendered(new ExceptionHashCalculatorImpl().findOwnCodeFrames(trace, packages));
 
-      assertEquals(hashOf(trace), result.getExceptionHash());
-      assertEquals(List.of(List.of()), rendered(result.getOwnCodeFrames()));
-    }
-  }
-
-  /**
-   * The mode is chosen for the whole chain: own code frames in one exception switch every exception
-   * of the chain to own code mode, so an exception without own code frames contributes its class
-   * only.
-   */
-  @Test
-  void ownCodeMode_isChainedWide() {
-    ExceptionDescription withOwnFrames =
-        exceptionWithFrames(frame("com.example.Service", "run", "Service.java:10"));
-    ExceptionDescription withoutOwnFrames =
-        exceptionWithFrames(frame("lib.Internal", "boom", "Internal.java:5"));
-
-    ExceptionHashCalculator.Result result =
-        new ExceptionHashCalculatorImpl()
-            .calculate(
-                new ExceptionDescription[] {withOwnFrames, withoutOwnFrames},
-                List.of("com.example."));
-
+    // THEN 7 frames of the application and 6 of the library
+    assertEquals(13, ownCodeFrames.size());
     assertEquals(
-        List.of(List.of("com.example.Service.run(Service.java:10)"), List.of()),
-        rendered(result.getOwnCodeFrames()));
-    assertEquals(
-        "com.example.TestException\ncom.example.Service.run:10\ncom.example.TestException\n",
-        ExceptionHashCalculatorImpl.buildOwnCodeHashSrc(
-            new ExceptionDescription[] {withOwnFrames, withoutOwnFrames},
-            result.getOwnCodeFrames()));
-    assertNotEquals(hashOf(withOwnFrames), result.getExceptionHash());
+        "com.acme.emr.common.easy_crud.easy_crud_beans.ValidationContextEx.throwIfHasErrors(ValidationContextEx.java:26)",
+        ownCodeFrames.get(0));
+    assertTrue(
+        ownCodeFrames.contains(
+            "org.summerb.easycrud.scaffold.impl.EasyCrudServiceScaffoldedImpl$CallableMethodEasyCrudServiceImpl.call(EasyCrudServiceScaffoldedImpl.java:120)"));
+    assertTrue(
+        ownCodeFrames.contains(
+            "org.summerb.easycrud.scaffold.impl.EasyCrudServiceScaffoldedImpl.invoke(EasyCrudServiceScaffoldedImpl.java:78)"));
   }
 
   /** Lists the dynamic name fragments per generator and their normalized, stable forms. */
@@ -829,8 +733,7 @@ class ExceptionHashCalculatorImplTest {
 
     ExceptionDescription nullClass = new ExceptionDescription();
     assertEquals(
-        "<null>\n",
-        ExceptionHashCalculatorImpl.buildHashSrc(new ExceptionDescription[] {nullClass}));
+        "<null>", ExceptionHashCalculatorImpl.buildHashSrc(new ExceptionDescription[] {nullClass}));
   }
 
   /**
@@ -895,16 +798,40 @@ class ExceptionHashCalculatorImplTest {
     return ret.toString();
   }
 
-  /** Hashes the exception with {@link #APPLICATION_BASE_PACKAGE} configured as the own code. */
-  private static ExceptionHashCalculator.Result calculateInOwnCodeMode(ExceptionDescription ex) {
-    return new ExceptionHashCalculatorImpl()
-        .calculate(new ExceptionDescription[] {ex}, List.of(APPLICATION_BASE_PACKAGE));
+  /** Returns the first frame of the exception's stack trace with the given class and method. */
+  private static StackTraceRow frameOf(
+      ExceptionDescription ex, String className, String methodName) {
+    for (StackTraceRow row : ex.getStackTrace()) {
+      if (className.equals(row.getClassName()) && methodName.equals(row.getMethodName())) {
+        return row;
+      }
+    }
+    throw new AssertionError("no frame " + className + "." + methodName + " in the trace");
   }
 
-  private static List<List<String>> rendered(List<List<StackTraceRow>> framesPerException) {
-    return framesPerException.stream()
-        .map(frames -> frames.stream().map(StackTraceRow::toString).toList())
-        .toList();
+  /**
+   * Returns the frames of the hash source of the exception, one string per frame, as they follow
+   * each other in the source. The source starts with the exception class, and every frame ends with
+   * the parenthesis of its source location, so the source splits right after each parenthesis.
+   */
+  private static List<String> framesOfHashSrc(ExceptionDescription ex) {
+    String src = srcOf(ex);
+    assertTrue(src.startsWith(ex.getExceptionClass()), src);
+    String[] elements = src.substring(ex.getExceptionClass().length()).split("(?<=\\))", -1);
+    return Arrays.asList(elements).subList(0, elements.length - 1);
+  }
+
+  /**
+   * Returns the own code frames of the exception, as the UI filter finds them for the application.
+   */
+  private static List<StackTraceRow> ownCodeFramesOf(ExceptionDescription ex) {
+    return new ExceptionHashCalculatorImpl()
+        .findOwnCodeFrames(ex, List.of(APPLICATION_BASE_PACKAGE));
+  }
+
+  /** Returns the frames rendered by {@link StackTraceRow#toString()}, with their line numbers. */
+  private static List<String> rendered(List<StackTraceRow> frames) {
+    return frames.stream().map(StackTraceRow::toString).toList();
   }
 
   /**

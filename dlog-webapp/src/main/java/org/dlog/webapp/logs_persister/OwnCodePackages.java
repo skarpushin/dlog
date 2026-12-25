@@ -10,11 +10,11 @@ import org.dlog.webapp.logs_persister.impl.OwnCodePackagesImpl;
  * cache used on the exception persistence hot path.
  *
  * <p>The set is read from DB at most once per {@link #REFRESH_INTERVAL} and right after every
- * change made through this interface, so a change applies to the exception hash calculation
- * immediately on this node and within one interval on the other nodes. If a load fails, the
- * previously loaded set stays in use: switching to "no packages" would silently change how
- * exception hashes are calculated, and an empty set is what there is to fall back to when the very
- * first load fails.
+ * change made through this interface, so a change applies to the stack traces filtered down to the
+ * own code frames immediately on this node and within one interval on the other nodes. If a load
+ * fails, the previously loaded set stays in use: switching to "no packages" would silently leave
+ * the exceptions registered from then on without a filtered stack trace example, and an empty set
+ * is what there is to fall back to when the very first load fails.
  */
 public interface OwnCodePackages {
   /** Holds how long the loaded set is used before it is re-read from DB. */
@@ -48,7 +48,7 @@ public interface OwnCodePackages {
 
   /**
    * Creates an instance that always reports no packages, for callers that do not wire the setting
-   * to storage (exception hashes are then always calculated the line-less way).
+   * to storage (no stack trace is then ever filtered down to own code frames).
    */
   static OwnCodePackages none() {
     return new OwnCodePackagesImpl(null, System::currentTimeMillis, REFRESH_INTERVAL);

@@ -505,20 +505,16 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       }
 
       try {
-        ExceptionHashCalculator.Result analysis =
-            exceptionHashCalculator.calculate(exceptionsChain, ownCodePackages.getBasePackages());
-        // Only exceptions with own code frames in the stack trace get a filtered example, the hash
-        // of the rest is calculated the fallback way
-        boolean ownCodeMode =
-            analysis.getOwnCodeFrames().stream().anyMatch(frames -> !frames.isEmpty());
+        // Only exceptions with own code frames in the stack trace get a filtered example
+        List<List<StackTraceRow>> ownCodeFrames = ownCodeFramesOfEach(exceptionsChain);
 
         // Examples use the raw, as-seen names so they stay human-readable
         ExceptionHashRow ret = new ExceptionHashRow();
-        ret.setExceptionHash(analysis.getExceptionHash());
+        ret.setExceptionHash(exceptionHashCalculator.calculateExceptionHash(exceptionsChain));
         ret.setStackTraceExample(stackTraceExampleOf(exceptionsChain));
         ret.setFilteredStackTraceExample(
-            ownCodeMode
-                ? filteredStackTraceExampleOf(exceptionsChain, analysis.getOwnCodeFrames())
+            ownCodeFrames.stream().anyMatch(frames -> !frames.isEmpty())
+                ? filteredStackTraceExampleOf(exceptionsChain, ownCodeFrames)
                 : null);
         ret.setMessageChainExample(messageChainExampleOf(exceptionsChain));
         ret.setLastSeenAt(event.getTimeStamp());
@@ -526,6 +522,18 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       } catch (Exception e) {
         throw new RuntimeException("Failed to build ExceptionHashRow", e);
       }
+    }
+
+    /** Finds the own code frames of every non-null exception of the chain, in chain order. */
+    private List<List<StackTraceRow>> ownCodeFramesOfEach(ExceptionDescription[] exceptionsChain) {
+      List<String> basePackages = ownCodePackages.getBasePackages();
+      List<List<StackTraceRow>> ret = new ArrayList<>();
+      for (ExceptionDescription ex : exceptionsChain) {
+        if (ex != null) {
+          ret.add(exceptionHashCalculator.findOwnCodeFrames(ex, basePackages));
+        }
+      }
+      return ret;
     }
 
     /** Builds the example that shows every stack trace row of every exception of the chain. */

@@ -18,8 +18,8 @@ import org.summerb.security.api.Roles;
 import org.summerb.validation.ValidationException;
 
 /**
- * Renders the page for configuring the base packages of the own code, which the exception hash
- * calculation uses.
+ * Renders the page for configuring the base packages of the own code, which decide the frames of
+ * the filtered stack trace the UI shows.
  */
 @Controller
 @Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})

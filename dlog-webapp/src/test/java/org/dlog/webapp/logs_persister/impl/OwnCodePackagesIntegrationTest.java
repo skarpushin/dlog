@@ -31,7 +31,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * End-to-end check of the own code packages feature on the real schema: the changesets (own code
  * packages table, filtered stack trace example, the removed {@code snooze_alerts} column), the
  * scaffolded {@link org.dlog.webapp.db.dao.OwnCodePackageRowService}, the cache used by the
- * persister and the resulting exception hash and filtered stack trace example.
+ * persister, the filtered stack trace example the set leads to, and the exception hash, which does
+ * not depend on the set.
  *
  * <p>The class is skipped automatically when Docker is not available.
  */
@@ -62,7 +63,7 @@ class OwnCodePackagesIntegrationTest {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("databases")
-  void ownCodePackagesDriveTheExceptionHashAndTheFilteredStackTrace(
+  void ownCodePackagesDriveOnlyTheFilteredStackTraceExample(
       String db, String profile, String dbCode) {
     try (AnnotationConfigApplicationContext ctx = emptyIndex(profile)) {
       JdbcTemplate jdbc = LogsIndexTestContext.jdbcTemplate(ctx);
@@ -73,9 +74,9 @@ class OwnCodePackagesIntegrationTest {
 
       // Nothing configured: the whole stack trace is hashed and there is no filtered example
       persister.persist(exceptionEvent(dbCode, ++eventNo, trace(78, false)));
-      String fallbackHash = calculator.calculateExceptionHash(trace(78, false));
+      String wholeTraceHash = calculator.calculateExceptionHash(trace(78, false));
       assertEquals(1, countRows(jdbc, "SELECT COUNT(*) FROM exception_hashes"), "one exception");
-      assertNull(filteredStackTraceExample(jdbc, fallbackHash));
+      assertNull(filteredStackTraceExample(jdbc, wholeTraceHash));
 
       // Configuring own code packages applies to the next persisted exception right away
       ownCodePackages.replace(List.of("com.acme."));
@@ -89,46 +90,36 @@ class OwnCodePackagesIntegrationTest {
               String.class),
           "the set must be stored");
 
-      // Own code frames only: the library frame, the CGLIB proxy of the own class and the JDK
-      // proxy are left out, the throw site keeps its line number
-      ExceptionDescription[] firstRun = trace(78, false);
-      persister.persist(exceptionEvent(dbCode, ++eventNo, firstRun));
-      String ownCodeHash = calculator.calculate(firstRun, List.of("com.acme.")).getExceptionHash();
+      // The hash does not depend on the set: the same exception is registered under the same hash.
+      // The row registered before the set was configured stays without a filtered example
+      persister.persist(exceptionEvent(dbCode, ++eventNo, trace(78, false)));
+      assertEquals(2, instanceCount(jdbc, wholeTraceHash), "same exception, two occurrences");
+      assertNull(filteredStackTraceExample(jdbc, wholeTraceHash));
+      assertEquals(1, countRows(jdbc, "SELECT COUNT(*) FROM exception_hashes"));
+
+      // A newly registered exception gets the filtered example: only the frames of the own code,
+      // without the library frame, the CGLIB proxy of the own class and the JDK proxy
+      ExceptionDescription[] otherRootCause = trace(67, true);
+      persister.persist(exceptionEvent(dbCode, ++eventNo, otherRootCause));
+      String otherRootCauseHash = calculator.calculateExceptionHash(otherRootCause);
       assertEquals(
           EXCEPTION_CLASS
               + ": \n"
               + "    com.acme.ValidationContextEx.throwIfHasErrors(ValidationContextEx.java:26)\n"
               + "    com.acme.PatientServiceV2Impl.disablePatient(PatientServiceV2Impl.java:1019)\n",
-          filteredStackTraceExample(jdbc, ownCodeHash));
-      assertEquals(
-          1,
-          instanceCount(jdbc, ownCodeHash),
-          "own code frames must not be registered under the fallback hash");
+          filteredStackTraceExample(jdbc, otherRootCauseHash));
 
-      // Another app run: the library frame moved to another line and an extra library frame
-      // appeared - still the same exception
-      persister.persist(exceptionEvent(dbCode, ++eventNo, trace(67, true)));
-      assertEquals(2, instanceCount(jdbc, ownCodeHash), "same exception, two occurrences");
+      // The own code frames are the same, but the library frames differ: another line of the
+      // library's frame and an extra library frame mean another root cause, hence another exception
+      assertEquals(2, countRows(jdbc, "SELECT COUNT(*) FROM exception_hashes"));
       assertEquals(
-          2,
-          countRows(jdbc, "SELECT COUNT(*) FROM exception_hashes"),
-          "still only the fallback one and the own code one");
+          2, instanceCount(jdbc, wholeTraceHash), "the other root cause gets a row of its own");
 
       // Another throw site in the same own method is another exception
       ExceptionDescription[] otherThrowSite = trace(78, false);
       otherThrowSite[0].getStackTrace()[0].setLineNumber(31);
       persister.persist(exceptionEvent(dbCode, ++eventNo, otherThrowSite));
       assertEquals(3, countRows(jdbc, "SELECT COUNT(*) FROM exception_hashes"));
-      assertEquals(2, instanceCount(jdbc, ownCodeHash), "another throw site is another exception");
-
-      // Own code frames are always hashed with their line numbers. The same version redeployed
-      // cannot change them, but in a new version of the application an edit above an own code
-      // frame below the throw site shifts its line: another exception (accepted trade-off)
-      ExceptionDescription[] nextVersion = trace(78, false);
-      nextVersion[0].getStackTrace()[2].setLineNumber(1020);
-      persister.persist(exceptionEvent(dbCode, ++eventNo, nextVersion));
-      assertEquals(4, countRows(jdbc, "SELECT COUNT(*) FROM exception_hashes"));
-      assertEquals(2, instanceCount(jdbc, ownCodeHash), "the original exception is unchanged");
 
       // Another node loads the configured set from DB, without anyone telling it
       OwnCodePackages otherNode =
@@ -147,13 +138,16 @@ class OwnCodePackagesIntegrationTest {
           "a rejected replacement must leave the stored set as it was");
       assertEquals(List.of("com.acme."), ownCodePackages.getBasePackages());
 
-      // Clearing the set brings the fallback way back
+      // Clearing the set leaves the hash as it was, and a newly registered exception is stored
+      // without a filtered example
       ownCodePackages.replace(List.of());
       assertEquals(List.of(), ownCodePackages.getBasePackages());
       persister.persist(exceptionEvent(dbCode, ++eventNo, trace(78, false)));
-      assertEquals(
-          2, instanceCount(jdbc, fallbackHash), "registered under the fallback hash again");
+      assertEquals(3, instanceCount(jdbc, wholeTraceHash), "registered under the same hash again");
+      ExceptionDescription[] anotherLine = trace(79, false);
+      persister.persist(exceptionEvent(dbCode, ++eventNo, anotherLine));
       assertEquals(4, countRows(jdbc, "SELECT COUNT(*) FROM exception_hashes"));
+      assertNull(filteredStackTraceExample(jdbc, calculator.calculateExceptionHash(anotherLine)));
     }
   }
 
@@ -173,9 +167,9 @@ class OwnCodePackagesIntegrationTest {
   }
 
   /**
-   * Builds a validation failure that is thrown in own code through a dependency; {@code
-   * libraryFrameLine} is the line of the dependency's frame, that is, what differs between two app
-   * runs.
+   * Builds a validation failure that is thrown in own code through a dependency. {@code
+   * libraryFrameLine} is the line of the dependency's frame right below the throw site, and {@code
+   * extraLibraryFrame} adds one more frame of a dependency.
    */
   private static ExceptionDescription[] trace(int libraryFrameLine, boolean extraLibraryFrame) {
     List<StackTraceRow> frames = new ArrayList<>();

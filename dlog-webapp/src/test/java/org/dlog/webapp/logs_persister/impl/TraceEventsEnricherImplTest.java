@@ -31,7 +31,7 @@ import org.junit.jupiter.api.Test;
 /**
  * The trace page renders what the server computed: every exception of a served event carries its
  * title and its stack trace as text, with the own code frames recognized the same way as for the
- * exception hash.
+ * filtered stack trace example of a registered exception.
  */
 class TraceEventsEnricherImplTest {
   private static final String BASE_PACKAGE = "com.acme.";
@@ -128,9 +128,9 @@ class TraceEventsEnricherImplTest {
   }
 
   /**
-   * The exception of own and other frames is served with the own ones attached - the same the hash
-   * is built from - while the rest of the event is served as it was; an exception the filter does
-   * not apply to is served without a filtered stack trace.
+   * The exception of own and other frames is served with the own ones attached, while the rest of
+   * the event is served as it was; an exception the filter does not apply to is served without a
+   * filtered stack trace.
    */
   @Test
   void attachesTheOwnCodeFramesToEachExceptionTheFilterAppliesTo() {
@@ -172,13 +172,11 @@ class TraceEventsEnricherImplTest {
         served.exceptionsChain.get(0).filteredStackTraceText);
     assertNull(served.exceptionsChain.get(1).filteredStackTraceText);
     assertNull(served.exceptionsChain.get(2).filteredStackTraceText);
-    // and those are the frames the hash is built from
+    // and those are the own code frames of the exception as the filter finds them
     assertEquals(
         text(
             new ExceptionHashCalculatorImpl()
-                .calculate(event.getExceptionsChain(), List.of(BASE_PACKAGE))
-                .getOwnCodeFrames()
-                .get(0)),
+                .findOwnCodeFrames(event.getExceptionsChain()[0], List.of(BASE_PACKAGE))),
         served.exceptionsChain.get(0).filteredStackTraceText);
   }
 

@@ -88,16 +88,11 @@ public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
   }
 
   /**
-   * Builds the exception hash source the fallback way, which is the normalized exception class
-   * followed by one normalized {@code class.method} line per stack trace row (see {@link
-   * #stripDynamicNameFragments(String)}), with every element terminated by a line break so that
-   * elements cannot blend into each other.
-   *
-   * <p>Messages and source locations are excluded. A message carries run-specific data. The source
-   * location of a frame changes from one version of the application to the next as soon as code is
-   * added or removed above it in the same file (and is missing when the class was loaded without
-   * debug info) while the frame still denotes the same code, so including it would register the
-   * same exception as two different ones in two versions of the application.
+   * Builds the exception hash source: the normalized exception class followed by the normalized
+   * stack trace rows of every exception of the chain, without messages (see {@link
+   * #stripDynamicNameFragments(String)}). Without the normalization two logically equal exceptions
+   * would hash differently whenever their stack traces pass through generated classes with
+   * different per-run counters.
    */
   static String buildHashSrc(ExceptionDescription[] exceptionsChain) {
     StringBuilder ret = new StringBuilder();
@@ -108,42 +103,26 @@ public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
       if (ex == null) {
         continue;
       }
-      appendExceptionClass(ret, ex);
+      String exClass = ex.getExceptionClass();
+      ret.append(stripDynamicNameFragments(exClass != null ? exClass : "<null>"));
       appendFrames(ret, ex.getStackTrace());
     }
     return ret.toString();
   }
 
-  /** Appends the rows of the stack trace which take part in the hash. */
+  /**
+   * Appends the rows of the stack trace which take part in the hash, each one as {@link
+   * StackTraceRow#toString()} renders it.
+   */
   private static void appendFrames(StringBuilder ret, StackTraceRow[] stackTrace) {
     if (stackTrace == null) {
       return;
     }
     for (StackTraceRow row : stackTrace) {
       if (row != null && !isReflectionPlumbingFrame(row)) {
-        ret.append(frameHashSrc(row)).append('\n');
+        ret.append(stripDynamicNameFragments(row.toString()));
       }
     }
-  }
-
-  /**
-   * Builds the own code frames of every exception of the chain, for the own code mode hash.
-   *
-   * @return for every non-null exception of the chain, in order, the result of {@link
-   *     #findOwnCodeFrames(ExceptionDescription, List)}
-   */
-  private List<List<StackTraceRow>> ownCodeFramesOfEach(
-      ExceptionDescription[] exceptionsChain, List<String> ownCodePackages) {
-    List<List<StackTraceRow>> ret = new ArrayList<>();
-    if (exceptionsChain == null) {
-      return ret;
-    }
-    for (ExceptionDescription ex : exceptionsChain) {
-      if (ex != null) {
-        ret.add(findOwnCodeFrames(ex, ownCodePackages));
-      }
-    }
-    return ret;
   }
 
   @Override
@@ -164,11 +143,6 @@ public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
     return ret;
   }
 
-  /**
-   * Generated and reflection plumbing frames are not own code even when their class name starts
-   * with an own base package, because a CGLIB proxy of an own class still calls into the own class,
-   * which has its own frame.
-   */
   private static boolean isOwnCodeFrame(StackTraceRow row, List<String> ownCodePackages) {
     String className = row.getClassName();
     return className != null
@@ -185,56 +159,6 @@ public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
     return !stripDynamicNameFragments(className).equals(className);
   }
 
-  /**
-   * Builds the exception hash source the own code mode way, which is the normalized exception class
-   * followed by its own code frames only, each as {@code class.method:line} and terminated with a
-   * line break (a frame without a line number contributes its class and method only).
-   *
-   * <p>Every own code frame keeps its line number, not just the throw site. Line numbers do not
-   * change when the same version is redeployed, only with a new version of the application. The
-   * accepted price is that in a new version any edit above such a frame in the same file, even an
-   * unrelated one, shifts its line and re-keys every exception whose stack passes through it, e.g.
-   * through a security filter. Inside dependencies nothing like that matters, as they are not part
-   * of the hash at all.
-   *
-   * @param ownCodeFrames own code frames per exception of the chain, as in {@link
-   *     ExceptionHashCalculator.Result#getOwnCodeFrames()}
-   */
-  static String buildOwnCodeHashSrc(
-      ExceptionDescription[] exceptionsChain, List<List<StackTraceRow>> ownCodeFrames) {
-    StringBuilder ret = new StringBuilder();
-    int exceptionIndex = 0;
-    for (ExceptionDescription ex : exceptionsChain) {
-      if (ex == null) {
-        continue;
-      }
-      appendExceptionClass(ret, ex);
-      for (StackTraceRow frame : ownCodeFrames.get(exceptionIndex++)) {
-        ret.append(frameHashSrc(frame));
-        if (frame.getLineNumber() > 0) {
-          ret.append(':').append(frame.getLineNumber());
-        }
-        ret.append('\n');
-      }
-    }
-    return ret.toString();
-  }
-
-  private static void appendExceptionClass(StringBuilder ret, ExceptionDescription ex) {
-    String exClass = ex.getExceptionClass();
-    ret.append(exClass != null ? stripDynamicNameFragments(exClass) : "<null>").append('\n');
-  }
-
-  /**
-   * Returns the frame's contribution to the hash, which is the class and method without the source
-   * location {@link StackTraceRow#toString()} renders (nulls are rendered as {@code "null"} as
-   * well).
-   */
-  private static String frameHashSrc(StackTraceRow row) {
-    String ret = row.getClassName() + "." + row.getMethodName();
-    return stripDynamicNameFragments(ret);
-  }
-
   private static boolean isReflectionPlumbingFrame(StackTraceRow row) {
     String className = row.getClassName();
     return className != null && REFLECTION_PLUMBING_CLASS_PATTERN.matcher(className).matches();
@@ -242,20 +166,7 @@ public class ExceptionHashCalculatorImpl implements ExceptionHashCalculator {
 
   @Override
   public String calculateExceptionHash(ExceptionDescription[] exceptionsChain) {
-    return calculate(exceptionsChain, List.of()).getExceptionHash();
-  }
-
-  @Override
-  public Result calculate(ExceptionDescription[] exceptionsChain, List<String> ownCodePackages) {
-    List<List<StackTraceRow>> ownCodeFrames = ownCodeFramesOfEach(exceptionsChain, ownCodePackages);
-    String hashSrc =
-        ownCodeFrames.stream().anyMatch(frames -> !frames.isEmpty())
-            ? buildOwnCodeHashSrc(exceptionsChain, ownCodeFrames)
-            : buildHashSrc(exceptionsChain);
-    Result ret = new Result();
-    ret.setExceptionHash(sha256Hex(hashSrc));
-    ret.setOwnCodeFrames(ownCodeFrames);
-    return ret;
+    return sha256Hex(buildHashSrc(exceptionsChain));
   }
 
   private static String sha256Hex(String hashSrc) {
