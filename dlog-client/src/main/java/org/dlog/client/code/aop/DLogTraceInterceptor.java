@@ -13,6 +13,7 @@ import org.dlog.client.code.DLogContextHolder;
 import org.dlog.client.code.api.LogSpan;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 
@@ -71,7 +72,7 @@ public class DLogTraceInterceptor implements MethodInterceptor {
     }
     try {
       try (LogSpan ignored = DLogContextHolder.newSpan(actionName(ownMethod, trace))) {
-        return proceedAndLogException(invocation, ownMethod, trace, logged);
+        return proceedAndHandleException(invocation, ownMethod, trace, logged);
       }
     } finally {
       if (outermost) {
@@ -81,21 +82,29 @@ public class DLogTraceInterceptor implements MethodInterceptor {
   }
 
   /**
-   * Calls the traced method and logs the exception it throws when {@link DLogTrace} asks for it.
-   * The exception reaches the caller unchanged.
+   * Calls the traced method and deals with the exception it throws as {@link DLogTrace} describes:
+   * the exception is logged when the logging mode asks for it, and then it is either thrown on to
+   * the caller or not thrown on at all.
    */
-  private Object proceedAndLogException(
-      MethodInvocation invocation, Method ownMethod, DLogTrace trace, List<Throwable> logged)
+  private Object proceedAndHandleException(
+      MethodInvocation invocation,
+      Method ownMethod,
+      @Nullable DLogTrace trace,
+      List<Throwable> logged)
       throws Throwable {
     try {
       return invocation.proceed();
     } catch (Throwable exception) {
-      // Logged here so that it carries the span; the caller deals with the exception
+      // Logged here so that it carries the span
       if (isToBeLogged(loggingModeOf(trace), logged, exception)) {
-        logException(ownMethod, actionName(ownMethod, trace), exception);
+        logException(
+            ownMethod, actionName(ownMethod, trace), exceptionLogLevelOf(trace), exception);
         logged.add(exception);
       }
-      throw exception;
+      if (exceptionHandlingOf(trace) == DLogExceptionHandling.RETHROW) {
+        throw exception;
+      }
+      return null;
     }
   }
 
@@ -115,11 +124,15 @@ public class DLogTraceInterceptor implements MethodInterceptor {
     return true;
   }
 
-  /** Logs the exception in the current span as {@link DLogTrace} describes. */
-  private static void logException(Method ownMethod, String action, Throwable exception) {
+  /**
+   * Logs the exception in the current span at the given level. The record goes to the logger of the
+   * class that declares the method.
+   */
+  private static void logException(
+      Method ownMethod, String action, Level level, Throwable exception) {
     // Resolved on an exception only, which keeps it cheap: the logging backend caches its loggers
     Logger logger = LoggerFactory.getLogger(ownMethod.getDeclaringClass());
-    logger.warn("Action '{}' failed", action, exception);
+    logger.atLevel(level).log("Action '{}' failed", action, exception);
   }
 
   private static String actionName(Method ownMethod, @Nullable DLogTrace trace) {
@@ -134,6 +147,38 @@ public class DLogTraceInterceptor implements MethodInterceptor {
       return defaultLoggingMode;
     }
     return trace.loggingMode();
+  }
+
+  /**
+   * Returns the level of the exception record, which is {@link DLogTrace#exceptionLogLevel()} or
+   * the default of that attribute for a method that carries no {@link DLogTrace}.
+   */
+  private static Level exceptionLogLevelOf(@Nullable DLogTrace trace) {
+    return trace == null ? Level.WARN : trace.exceptionLogLevel();
+  }
+
+  /**
+   * Returns the handling of an exception, which is {@link DLogTrace#exceptionHandling()} or the
+   * default of that attribute for a method that carries no {@link DLogTrace}.
+   */
+  private static DLogExceptionHandling exceptionHandlingOf(@Nullable DLogTrace trace) {
+    return trace == null ? DLogExceptionHandling.RETHROW : trace.exceptionHandling();
+  }
+
+  /**
+   * Returns {@code true} when the traced method may swallow its exceptions, which is the case when
+   * the method does not return a primitive type; {@link DLogExceptionHandling#NO_THROW} explains
+   * why. A method that rethrows its exceptions may return anything.
+   *
+   * @param ownMethod the method as the class of the bean declares it, see {@link #ownMethod}
+   * @param trace the {@link DLogTrace} annotation of that method
+   */
+  static boolean canSwallowExceptions(Method ownMethod, DLogTrace trace) {
+    if (trace.exceptionHandling() == DLogExceptionHandling.RETHROW) {
+      return true;
+    }
+    Class<?> returnType = ownMethod.getReturnType();
+    return returnType == void.class || !returnType.isPrimitive();
   }
 
   /**

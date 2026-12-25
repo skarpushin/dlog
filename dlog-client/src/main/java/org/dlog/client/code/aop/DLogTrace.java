@@ -7,6 +7,7 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import org.dlog.client.code.DLogContextHolder;
 import org.dlog.client.code.api.LogSpan;
+import org.slf4j.event.Level;
 
 /**
  * Marks a method so that every call to it runs in a DLog {@link LogSpan} of its own. The action
@@ -16,10 +17,11 @@ import org.dlog.client.code.api.LogSpan;
  * nested in the span that is current when the method is called, and it is a root span when there is
  * no current span.
  *
- * <p>If the method throws an exception, the exception is logged in the span at WARN before it is
- * rethrown unchanged, so that the span shows as failed. The record is written under the logger of
- * the class that declares the method. {@link DLogExceptionLoggingMode} determines in which spans of
- * a failing call the exception is logged.
+ * <p>If the method throws an exception, the exception is logged in the span, so that the span shows
+ * as failed. {@link DLogExceptionLoggingMode} determines in which spans of a failing call the
+ * exception is logged, {@link #exceptionLogLevel()} determines the level of the record, and {@link
+ * #exceptionHandling()} determines whether the exception is thrown on to the caller. The record is
+ * written under the logger of the class that declares the method.
  *
  * <p>Tracing is proxy-based, just like {@code @Transactional} or {@code @Async}, and it has to be
  * enabled with {@link EnableDLogAopBasedMethodsLogging} or by registering a {@link
@@ -61,4 +63,17 @@ public @interface DLogTrace {
    * @see EnableDLogAopBasedMethodsLogging
    */
   DLogExceptionLoggingMode loggingMode() default DLogExceptionLoggingMode.DEFAULT;
+
+  /**
+   * Selects the {@link org.slf4j.event.Level} of the record that reports an exception thrown by the
+   * method.
+   */
+  Level exceptionLogLevel() default Level.WARN;
+
+  /**
+   * Selects one of the {@link DLogExceptionHandling} modes for this method.
+   *
+   * @see DLogExceptionHandling
+   */
+  DLogExceptionHandling exceptionHandling() default DLogExceptionHandling.RETHROW;
 }

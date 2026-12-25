@@ -1,5 +1,6 @@
 package org.dlog.client.code;
 
+import com.google.common.base.Preconditions;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import org.dlog.client.code.api.LogSpan;
@@ -7,6 +8,7 @@ import org.dlog.client.code.dto.DLogContext;
 import org.dlog.client.code.utils.ThrowingRunnable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 
 public class LogSpanRunnerImpl implements LogSpanRunner {
   private static final Logger log = LoggerFactory.getLogger(LogSpanRunnerImpl.class);
@@ -20,6 +22,18 @@ public class LogSpanRunnerImpl implements LogSpanRunner {
    * DLogContextHolder#nestedSpan(DLogContext)}).
    */
   private final Function<DLogContext, LogSpan> openSpan;
+
+  /**
+   * Logger that an exception is reported under; {@link LogSpanRunner#withLogger(Logger)} replaces
+   * it.
+   */
+  private Logger logger = log;
+
+  /** Level that an exception is reported at when the runner rethrows it. */
+  private Level rethrowLevel = Level.WARN;
+
+  /** Level that an exception is reported at when the runner does not rethrow it. */
+  private Level noThrowLevel = Level.ERROR;
 
   public LogSpanRunnerImpl(DLogContext context, Function<DLogContext, LogSpan> openSpan) {
     this.context = context;
@@ -43,7 +57,7 @@ public class LogSpanRunnerImpl implements LogSpanRunner {
         work.run();
       } catch (Throwable exception) {
         // Logged here so that it carries the span; the caller deals with the exception
-        log.warn("Action '{}' failed", action, exception);
+        logException(rethrowLevel, action, exception);
         throw exception;
       }
     }
@@ -56,7 +70,7 @@ public class LogSpanRunnerImpl implements LogSpanRunner {
         work.run();
       } catch (Throwable exception) {
         // Logged here so that it carries the span; the caller deals with the exception
-        log.warn("Action '{}' failed", action, exception);
+        logException(rethrowLevel, action, exception);
         throw exception;
       }
     }
@@ -68,9 +82,34 @@ public class LogSpanRunnerImpl implements LogSpanRunner {
       try {
         work.run();
       } catch (Throwable exception) {
-        log.error("Action '{}' failed", action, exception);
+        logException(noThrowLevel, action, exception);
       }
     }
+  }
+
+  private void logException(Level level, String action, Throwable exception) {
+    logger.atLevel(level).log("Action '{}' failed", action, exception);
+  }
+
+  @Override
+  public LogSpanRunner withLogLevel(Level level) {
+    Preconditions.checkNotNull(level, "level required");
+    rethrowLevel = level;
+    noThrowLevel = level;
+    return this;
+  }
+
+  @Override
+  public LogSpanRunner withLogger(Class<?> clazz) {
+    Preconditions.checkNotNull(clazz, "clazz required");
+    return withLogger(LoggerFactory.getLogger(clazz));
+  }
+
+  @Override
+  public LogSpanRunner withLogger(Logger logger) {
+    Preconditions.checkNotNull(logger, "logger required");
+    this.logger = logger;
+    return this;
   }
 
   @Override

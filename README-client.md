@@ -428,7 +428,12 @@ To run a piece of work in a span without opening and closing it by hand:
 
 * `DLogContextHolder.nestedSpanRunner()` (a child of the current span) or `sameSpanRunner()` (that
   span again): the `LogSpanRunner` it returns has `run`, `wrap` and `runOnCompletion` variants, each
-  with a `NoThrow` twin. When there is no current span, a root span is opened.
+  with a `NoThrow` twin. When there is no current span, a root span is opened. The record that
+  reports an exception is configured on the runner, by calling either of these before running work:
+  * `withLogLevel(org.slf4j.event.Level)`: the level of every exception record. By default `WARN`
+    when the exception is rethrown and `ERROR` when it is not (`NoThrow`).
+  * `withLogger(Class)` or `withLogger(org.slf4j.Logger)`: the logger of that class, or the logger
+    given, reports the exceptions instead of the logger of `LogSpanRunnerImpl`.
 * `DLogRunnableWrapper` / `DLogCallableWrapper` (or `WrapperFactoryDLogImpl` as a `WrapperFactory`),
   for a `Runnable` / `Callable` handed to an executor: a root span per run, or whatever
   `Supplier<LogSpan>` is passed instead, for example `DLogContextHolder.NEW_SPAN`.
@@ -467,9 +472,9 @@ Nothing to add to your dependencies: the interception uses Spring's own proxying
 #### Where an exception is logged
 
 A span shows as failed only through a log record carrying the exception, so the exception thrown by
-a traced method is logged in the span at `WARN` and thrown on unchanged. Where it is logged is set
-for all traced methods on `@EnableDLogAopBasedMethodsLogging(loggingMode = ...)` and for one method
-on `@DLogTrace(loggingMode = ...)`:
+a traced method is logged in the span. Where it is logged is set for all traced methods on
+`@EnableDLogAopBasedMethodsLogging(loggingMode = ...)` and for one method on
+`@DLogTrace(loggingMode = ...)`:
 
 | `DLogExceptionLoggingMode` | Logged in the span of |
 |---|---|
@@ -478,8 +483,20 @@ on `@DLogTrace(loggingMode = ...)`:
 | `DO_NOT_LOG` | none of the traced methods: the span shows as failed only if something else logs the exception in it |
 | `DEFAULT` | on `@DLogTrace`, the `@EnableDLogAopBasedMethodsLogging` setting; on the annotation itself, `LOG_FIRST_OCCURRENCE` |
 
-The record goes to the logger of the class the method is declared in. If that logger has `WARN`
-disabled, the record is dropped and the span does not show the exception.
+Two more attributes of `@DLogTrace` set the record itself and what happens to the exception
+afterwards; both apply to the one method that carries them:
+
+| Attribute | Values | Default | Effect |
+|---|---|---|---|
+| `exceptionLogLevel` | any `org.slf4j.event.Level` | `WARN` | the level of the record |
+| `exceptionHandling` | `DLogExceptionHandling.RETHROW`, `DLogExceptionHandling.NO_THROW` | `RETHROW` | `NO_THROW` ends the call with the record written: the exception is not thrown, and the method returns `null` |
+
+The record goes to the logger of the class the method is declared in. If that logger has the level
+of the record disabled, the record is dropped and the span does not show the exception.
+
+`NO_THROW` needs a method that returns `void` or a reference type, because `null` is the only value
+it can return in place of a result. When the method returns a primitive type, the bean cannot be
+created; the `IllegalStateException` that fails its creation names the method.
 
 **Note:** Being proxy-based, it has the same limits as `@Transactional`:
 

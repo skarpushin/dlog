@@ -15,12 +15,15 @@ import org.springframework.aop.support.DefaultPointcutAdvisor;
 import org.springframework.aop.support.StaticMethodMatcherPointcut;
 import org.springframework.core.Ordered;
 import org.springframework.util.ClassUtils;
+import org.springframework.util.ReflectionUtils;
 
 /**
  * Wraps every Spring bean that has a method annotated with {@link DLogTrace} in a proxy, so that a
  * call to the method runs in a DLog span. {@link DLogTrace} describes what happens to such a
  * method. A bean of a final or sealed class cannot be proxied; such a bean is left as it is, and
- * one warning per class is written to the log.
+ * one warning per class is written to the log. The creation of a bean fails when one of its traced
+ * methods swallows its exceptions although it returns a primitive type, which leaves the method
+ * with no value to return.
  *
  * <p>The post-processor is registered either by {@link EnableDLogAopBasedMethodsLogging} or as a
  * bean of its own. As for any {@code BeanPostProcessor}, the {@code @Bean} method that creates it
@@ -118,7 +121,37 @@ public class DLogTraceBeanPostProcessor extends AbstractAdvisingBeanPostProcesso
       report(targetClass);
       return false;
     }
+    checkTracedMethodsCanSwallowExceptions(targetClass);
     return true;
+  }
+
+  /**
+   * Fails the creation of the bean when one of its traced methods both swallows its exceptions and
+   * returns a primitive type, which leaves the method with no value to return; {@link
+   * DLogExceptionHandling#NO_THROW} explains why. The methods are looked up where {@code
+   * AopUtils.canApply} looks up the methods that the advisor applies to.
+   */
+  private static void checkTracedMethodsCanSwallowExceptions(Class<?> targetClass) {
+    if (!Proxy.isProxyClass(targetClass)) {
+      checkMethodsCanSwallowExceptions(ClassUtils.getUserClass(targetClass), targetClass);
+    }
+    for (Class<?> iface : ClassUtils.getAllInterfacesForClassAsSet(targetClass)) {
+      checkMethodsCanSwallowExceptions(iface, targetClass);
+    }
+  }
+
+  private static void checkMethodsCanSwallowExceptions(Class<?> declaring, Class<?> targetClass) {
+    for (Method method : ReflectionUtils.getAllDeclaredMethods(declaring)) {
+      Method ownMethod = DLogTraceInterceptor.ownMethod(method, targetClass);
+      DLogTrace trace = DLogTraceInterceptor.findTrace(ownMethod);
+      if (trace != null && !DLogTraceInterceptor.canSwallowExceptions(ownMethod, trace)) {
+        throw new IllegalStateException(
+            "@DLogTrace with exceptionHandling = NO_THROW cannot be used on "
+                + ownMethod
+                + ": the method returns a primitive type, which has no value to return in place of"
+                + " a result");
+      }
+    }
   }
 
   /**

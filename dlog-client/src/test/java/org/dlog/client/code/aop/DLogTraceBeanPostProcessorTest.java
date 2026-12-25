@@ -49,6 +49,7 @@ import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.aop.support.DefaultPointcutAdvisor;
 import org.springframework.aop.support.StaticMethodMatcherPointcut;
+import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -398,6 +399,134 @@ class DLogTraceBeanPostProcessorTest {
       assertEquals(List.of("fail", "fail"), actionsOf(logged));
     }
     assertNothingLeftOpen();
+  }
+
+  // ---- the level of the record and what happens to the exception
+  // ---------------------------------
+
+  @Test
+  void exceptionLogLevelFromTheAnnotationReplacesTheDefaultWarn() {
+    // GIVEN
+    List<ILoggingEvent> logged = watchLogsOf(Stock.class);
+    try (AnnotationConfigApplicationContext context =
+            new AnnotationConfigApplicationContext(TracingEnabled.class);
+        LogSpan outer = DLogContextHolder.rootSpan("outer")) {
+      Stock stock = context.getBean(Stock.class);
+
+      // WHEN
+      IllegalStateException thrown =
+          assertThrows(IllegalStateException.class, () -> stock.reserve(7));
+
+      // THEN: reported at ERROR instead of WARN, and thrown on to the caller as before
+      assertEquals("reservation lost", thrown.getMessage());
+      assertEquals(List.of(Level.ERROR), levelsOf(logged));
+      assertEquals(Stock.class.getName(), logged.get(0).getLoggerName());
+      assertLoggedInSpan(logged.get(0), outer, "reserve", thrown);
+      assertSame(outer, DLogContextHolder.get());
+    }
+    assertNothingLeftOpen();
+  }
+
+  @Test
+  void noThrowModeReportsTheExceptionAndEndsTheCallWithoutIt() {
+    // GIVEN
+    List<ILoggingEvent> logged = watchLogsOf(Notifier.class);
+    try (AnnotationConfigApplicationContext context =
+            new AnnotationConfigApplicationContext(TracingEnabled.class);
+        LogSpan outer = DLogContextHolder.rootSpan("outer")) {
+      Notifier notifier = context.getBean(Notifier.class);
+
+      // WHEN
+      String ret = notifier.send(7);
+
+      // THEN: the method ran in a span of its own and returned null, its exception being reported
+      // as the default settings say and thrown on to nobody
+      assertNull(ret);
+      assertNotNull(spanInside.get(), "a span must be current inside the method");
+      assertEquals(outer.getSpanId(), spanInside.get().getParentSpanId());
+      assertEquals("send email", actionInside.get());
+      assertEquals(List.of(Level.WARN), levelsOf(logged));
+      assertEquals(Notifier.class.getName(), logged.get(0).getLoggerName());
+      assertEquals("mail server down", logged.get(0).getThrowableProxy().getMessage());
+      assertSame(outer, DLogContextHolder.get());
+    }
+    assertNothingLeftOpen();
+  }
+
+  @Test
+  void noThrowModeSwallowsACheckedExceptionDeclaredByAnInterface() throws IOException {
+    // GIVEN: the record goes to the logger of the class that implements the interface
+    List<ILoggingEvent> logged = watchLogsOf(FlakyBlobReader.class);
+    try (AnnotationConfigApplicationContext context =
+        new AnnotationConfigApplicationContext(TracingEnabled.class)) {
+      // WHEN: the interface declares the exception, so a caller has to be prepared to catch it
+      String ret = context.getBean(FlakyBlobReader.class).read();
+
+      // THEN
+      assertNull(ret);
+      assertEquals(List.of(Level.WARN), levelsOf(logged));
+      assertEquals(FlakyBlobReader.class.getName(), logged.get(0).getLoggerName());
+    }
+    assertNothingLeftOpen();
+  }
+
+  @Test
+  void noThrowModeLeavesTheLoggingToTheMode() {
+    // GIVEN
+    List<ILoggingEvent> logged = watchLogsOf(Repo.class, BestEffortService.class);
+    try (AnnotationConfigApplicationContext context =
+        new AnnotationConfigApplicationContext(TracingEnabled.class)) {
+      // WHEN: a traced method that swallows exceptions calls one that throws them
+      String ret = context.getBean(BestEffortService.class).callRepo();
+
+      // THEN: the exception is logged once, where it originated, and the caller gets a result
+      assertNull(ret);
+      assertEquals(List.of("repo.save"), actionsOf(logged));
+    }
+    assertNothingLeftOpen();
+  }
+
+  @Test
+  void primitiveReturnTypeIsFineWhenExceptionsAreRethrown() {
+    try (AnnotationConfigApplicationContext context =
+        new AnnotationConfigApplicationContext(TracingEnabled.class)) {
+      assertEquals(5L, context.getBean(Meter.class).measure());
+      assertEquals("measure", actionInside.get());
+    }
+    assertNothingLeftOpen();
+  }
+
+  @Test
+  void noThrowOnAMethodThatReturnsAPrimitiveTypeFailsTheContext() {
+    // WHEN
+    BeanCreationException thrown =
+        assertThrows(
+            BeanCreationException.class,
+            () ->
+                new AnnotationConfigApplicationContext(TracingWithNoThrowOnPrimitiveReturn.class));
+
+    // THEN: naming the setting, the method and the reason
+    Throwable cause = thrown.getMostSpecificCause();
+    assertEquals(IllegalStateException.class, cause.getClass());
+    assertTrue(cause.getMessage().contains("NO_THROW"), cause.getMessage());
+    assertTrue(
+        cause.getMessage().contains(Counter.class.getName() + ".count()"), cause.getMessage());
+  }
+
+  @Test
+  void noThrowOnAPrimitiveReturnTypeIsAlsoFoundOnTheInterfaceOfAJdkProxyBean() {
+    // WHEN
+    BeanCreationException thrown =
+        assertThrows(
+            BeanCreationException.class,
+            () ->
+                new AnnotationConfigApplicationContext(
+                    TracingWithNoThrowOnPrimitiveReturnOfJdkProxy.class));
+
+    // THEN
+    Throwable cause = thrown.getMostSpecificCause();
+    assertEquals(IllegalStateException.class, cause.getClass());
+    assertTrue(cause.getMessage().contains(Sizer.class.getName() + ".size()"), cause.getMessage());
   }
 
   @Test
@@ -833,6 +962,31 @@ class DLogTraceBeanPostProcessorTest {
     Caller caller(Quiet quiet) {
       return new Caller(quiet);
     }
+
+    @Bean
+    Notifier notifier() {
+      return new Notifier();
+    }
+
+    @Bean
+    Stock stock() {
+      return new Stock();
+    }
+
+    @Bean
+    Meter meter() {
+      return new Meter();
+    }
+
+    @Bean
+    FlakyBlobReader flakyBlobReader() {
+      return new FlakyBlobReader();
+    }
+
+    @Bean
+    BestEffortService bestEffortService(Repo repo) {
+      return new BestEffortService(repo);
+    }
   }
 
   /**
@@ -939,6 +1093,29 @@ class DLogTraceBeanPostProcessorTest {
     @Bean
     SealedService sealedService() {
       return new SealedService();
+    }
+  }
+
+  @Configuration
+  @EnableDLogAopBasedMethodsLogging
+  static class TracingWithNoThrowOnPrimitiveReturn {
+    @Bean
+    Counter counter() {
+      return new Counter();
+    }
+  }
+
+  /** Has a bean that is a JDK proxy; only its interface declares the traced method. */
+  @Configuration
+  @EnableDLogAopBasedMethodsLogging
+  static class TracingWithNoThrowOnPrimitiveReturnOfJdkProxy {
+    @Bean
+    Sizer sizer() {
+      return (Sizer)
+          Proxy.newProxyInstance(
+              Sizer.class.getClassLoader(),
+              new Class<?>[] {Sizer.class},
+              (proxy, method, args) -> 0);
     }
   }
 
@@ -1248,6 +1425,83 @@ class DLogTraceBeanPostProcessorTest {
     }
   }
 
+  /**
+   * Has a traced method that swallows its exceptions, so that its caller gets a result regardless.
+   */
+  public static class Notifier {
+    @DLogTrace(value = "send email", exceptionHandling = DLogExceptionHandling.NO_THROW)
+    public String send(long userId) {
+      captureCurrent();
+      throw new IllegalStateException("mail server down");
+    }
+  }
+
+  /** Has a traced method whose exceptions are unexpected, so that they are reported at ERROR. */
+  public static class Stock {
+    @DLogTrace(value = "reserve", exceptionLogLevel = org.slf4j.event.Level.ERROR)
+    public void reserve(long itemId) {
+      captureCurrent();
+      throw new IllegalStateException("reservation lost");
+    }
+  }
+
+  /**
+   * Has a traced method that returns a primitive type and rethrows its exceptions, as is the
+   * default.
+   */
+  public static class Meter {
+    @DLogTrace("measure")
+    public long measure() {
+      captureCurrent();
+      return 5L;
+    }
+  }
+
+  /** Declares a traced method that swallows the checked exception it throws. */
+  public interface BlobReader {
+    @DLogTrace(value = "read", exceptionHandling = DLogExceptionHandling.NO_THROW)
+    String read() throws IOException;
+  }
+
+  public static class FlakyBlobReader implements BlobReader {
+    @Override
+    public String read() throws IOException {
+      throw new IOException("boom");
+    }
+  }
+
+  /** Has a traced method that swallows the exception of the traced method it calls. */
+  public static class BestEffortService {
+    private final Repo repo;
+
+    public BestEffortService(Repo repo) {
+      this.repo = repo;
+    }
+
+    @DLogTrace(value = "best effort", exceptionHandling = DLogExceptionHandling.NO_THROW)
+    public String callRepo() {
+      repo.save();
+      return "done";
+    }
+  }
+
+  /** Has a traced method that swallows its exceptions although it returns a primitive type. */
+  public static class Counter {
+    @DLogTrace(value = "count", exceptionHandling = DLogExceptionHandling.NO_THROW)
+    public int count() {
+      return 1;
+    }
+  }
+
+  /**
+   * Declares a traced method that swallows its exceptions and returns a primitive type, for a bean
+   * that is a JDK proxy and declares nothing itself.
+   */
+  public interface Sizer {
+    @DLogTrace(value = "size", exceptionHandling = DLogExceptionHandling.NO_THROW)
+    int size();
+  }
+
   public interface Greeter {
     @DLogTrace("greet")
     String greet();
@@ -1455,6 +1709,10 @@ class DLogTraceBeanPostProcessorTest {
     return events.stream()
         .map(event -> event.getMDCPropertyMap().get(DLogContextKeys.DLOG_SPAN_ID))
         .collect(Collectors.toList());
+  }
+
+  private static List<Level> levelsOf(List<ILoggingEvent> events) {
+    return events.stream().map(ILoggingEvent::getLevel).collect(Collectors.toList());
   }
 
   private static LoggerContext loggerContext() {
