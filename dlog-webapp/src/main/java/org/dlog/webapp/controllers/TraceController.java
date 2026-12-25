@@ -7,8 +7,8 @@ import java.util.List;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.security.DLogRoles;
+import org.dlog.webapp.traces.PrintWriterWrapper;
 import org.dlog.webapp.traces.RawTraceRenderer;
-import org.dlog.webapp.traces.RawTraceText;
 import org.dlog.webapp.utils.TimeZones;
 import org.springframework.security.access.annotation.Secured;
 import org.springframework.stereotype.Controller;
@@ -82,7 +82,7 @@ public class TraceController {
       throws IOException {
     Preconditions.checkArgument(StringUtils.hasText(traceId), "Trace ID required");
 
-    RawTraceText out = plainTextResponse(response);
+    PrintWriterWrapper out = plainTextResponse(response);
     rawTraceRenderer.renderTrace(traceId, out, TimeZones.resolve(timezoneCookie));
   }
 
@@ -96,14 +96,15 @@ public class TraceController {
       throws IOException {
     Preconditions.checkArgument(StringUtils.hasText(spanId), "Span ID required");
 
-    RawTraceText out = plainTextResponse(response);
+    PrintWriterWrapper out = plainTextResponse(response);
     rawTraceRenderer.renderSpan(spanId, recursive, out, TimeZones.resolve(timezoneCookie));
   }
 
-  private static RawTraceText plainTextResponse(HttpServletResponse response) throws IOException {
+  private static PrintWriterWrapper plainTextResponse(HttpServletResponse response)
+      throws IOException {
     response.setContentType("text/plain; charset=UTF-8");
     response.setCharacterEncoding("UTF-8");
-    return new RawTraceText(response.getWriter());
+    return new PrintWriterWrapper(response.getWriter());
   }
 
   private SpanRow resolveSpanRow(String spanId) {

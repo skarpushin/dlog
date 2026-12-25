@@ -10,14 +10,13 @@ import java.util.Set;
 import java.util.Stack;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
-import org.dlog.shared.dto.ExceptionDescription;
 import org.dlog.shared.dto.LogEventData;
-import org.dlog.shared.dto.StackTraceRow;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
+import org.dlog.webapp.traces.PrintWriterWrapper;
 import org.dlog.webapp.traces.RawTraceRenderer;
-import org.dlog.webapp.traces.RawTraceText;
+import org.dlog.webapp.traces.StackTraceFormat;
 import org.dlog.webapp.utils.TimestampFormat;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,7 +42,7 @@ public class RawTraceRendererImpl implements RawTraceRenderer {
   }
 
   @Override
-  public void renderTrace(String traceId, RawTraceText out, ZoneId tz) {
+  public void renderTrace(String traceId, PrintWriterWrapper out, ZoneId tz) {
     List<SpanRow> spans =
         spanRowService.query().eq(SpanRow::getTraceId, traceId).findAll(orderByStartedAt);
     for (SpanRow spanRow : spans) {
@@ -53,7 +52,7 @@ public class RawTraceRendererImpl implements RawTraceRenderer {
   }
 
   @Override
-  public void renderSpan(String spanId, boolean recursive, RawTraceText out, ZoneId tz) {
+  public void renderSpan(String spanId, boolean recursive, PrintWriterWrapper out, ZoneId tz) {
     List<SpanRow> spans = findThisAndChildSpans(spanId);
     String traceId = spans.stream().map(SpanRow::getTraceId).findFirst().orElse(null);
     if (traceId == null) {
@@ -72,7 +71,7 @@ public class RawTraceRendererImpl implements RawTraceRenderer {
 
   /** Prints the headers of the spans which are written: this span only, or it and its children. */
   private static void printSpanHeaders(
-      List<SpanRow> spans, String spanId, boolean recursive, RawTraceText out, ZoneId tz) {
+      List<SpanRow> spans, String spanId, boolean recursive, PrintWriterWrapper out, ZoneId tz) {
     // The traversal which collected the spans is depth-first, so sort them chronologically
     spans.sort(Comparator.comparingLong(SpanRow::getStartedAt));
     for (SpanRow spanRow : spans) {
@@ -83,7 +82,7 @@ public class RawTraceRendererImpl implements RawTraceRenderer {
   }
 
   /** Prints a header describing the given SpanRow before its log lines. */
-  private static void printSpanHeader(SpanRow spanRow, RawTraceText out, ZoneId tz) {
+  private static void printSpanHeader(SpanRow spanRow, PrintWriterWrapper out, ZoneId tz) {
     if (Objects.equals(spanRow.getId(), spanRow.getTraceId())) {
       out.println("Trace ID: " + spanRow.getTraceId());
     } else if (StringUtils.hasText(spanRow.getParentSpanId())
@@ -144,7 +143,7 @@ public class RawTraceRendererImpl implements RawTraceRenderer {
 
   /** Writes every log line of the trace which the given filter accepts. */
   private void printLogLines(
-      String traceId, Predicate<LogEventData> included, RawTraceText out, ZoneId tz) {
+      String traceId, Predicate<LogEventData> included, PrintWriterWrapper out, ZoneId tz) {
     Long bucketMillis = spanRowService.findTraceBucket(traceId);
     if (bucketMillis == null) {
       return;
@@ -160,7 +159,7 @@ public class RawTraceRendererImpl implements RawTraceRenderer {
         });
   }
 
-  private void printLogLine(LogEventData event, RawTraceText os, ZoneId tz) {
+  private void printLogLine(LogEventData event, PrintWriterWrapper os, ZoneId tz) {
     try {
       os.print(TimestampFormat.format(event.getTimeStamp(), tz));
       os.print("  ");
@@ -182,30 +181,19 @@ public class RawTraceRendererImpl implements RawTraceRenderer {
     }
   }
 
-  /** Prints the exceptions chain of the event, each exception followed by an empty line. */
-  private static void printExceptions(LogEventData event, RawTraceText os) {
+  /**
+   * Prints the exceptions chain of the event the way Java prints a stack trace, followed by an
+   * empty line.
+   */
+  private static void printExceptions(LogEventData event, PrintWriterWrapper os) {
     if (event.getExceptionsChain() == null) {
       return;
     }
-    for (ExceptionDescription exception : event.getExceptionsChain()) {
-      printException(exception, os);
-    }
+    StackTraceFormat.writeChain(event.getExceptionsChain(), os);
     os.println();
   }
 
-  /** Prints the exception with its message and its stack trace rows, indented. */
-  private static void printException(ExceptionDescription exception, RawTraceText os) {
-    os.print(exception.getExceptionClass());
-    os.print(": ");
-    os.println(exception.getMessage());
-    for (StackTraceRow stRow : exception.getStackTrace()) {
-      os.print("    ");
-      os.print(stRow.toString());
-      os.println();
-    }
-  }
-
-  private static void padRight(int count, String severity, RawTraceText os) {
+  private static void padRight(int count, String severity, PrintWriterWrapper os) {
     if (severity == null) {
       printSpaces(count, os);
     } else if (severity.length() >= count) {
@@ -216,7 +204,7 @@ public class RawTraceRendererImpl implements RawTraceRenderer {
     }
   }
 
-  private static void printSpaces(int count, RawTraceText os) {
+  private static void printSpaces(int count, PrintWriterWrapper os) {
     for (int i = 0; i < count; i++) {
       os.print(" ");
     }

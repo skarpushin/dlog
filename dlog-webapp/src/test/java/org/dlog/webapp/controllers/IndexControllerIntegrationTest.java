@@ -31,7 +31,9 @@ import java.util.stream.Stream;
 import javax.sql.DataSource;
 import liquibase.integration.spring.SpringLiquibase;
 import org.dlog.shared.Actions;
+import org.dlog.shared.dto.ExceptionDescription;
 import org.dlog.shared.dto.LogEventData;
+import org.dlog.shared.dto.StackTraceRow;
 import org.dlog.webapp.MvcActions;
 import org.dlog.webapp.config.EasyCrudConfigMariaDB;
 import org.dlog.webapp.config.EasyCrudConfigPostgres;
@@ -365,8 +367,9 @@ class IndexControllerIntegrationTest {
 
   /**
    * The trace page (shared by the trace and the span URLs) renders the events the server enriched:
-   * it loads them from the events endpoint and shows the filtered stack trace the server attached
-   * to an exception, carrying no logic of its own.
+   * it loads them from the events endpoint and shows the title and the stack traces the server
+   * formatted, with the filtered stack trace attached to an exception, carrying no logic of its
+   * own.
    */
   @ParameterizedTest(name = "{0}")
   @MethodSource("databases")
@@ -388,10 +391,67 @@ class IndexControllerIntegrationTest {
 
       for (String page : List.of(tracePage, spanPage)) {
         assertTrue(page.contains("'/api/traces/' + encodeURIComponent(traceId) + '/events'"), page);
-        assertTrue(page.contains("exception.filteredStackTrace"), page);
+        assertTrue(page.contains("exception.title"), page);
+        assertTrue(page.contains("exception.stackTraceText"), page);
+        assertTrue(page.contains("exception.filteredStackTraceText"), page);
         // The toggle of a stack trace names the state it shows
         assertTrue(
             page.contains("filtered ? 'Showing filtered results' : 'Showing raw results'"), page);
+      }
+    }
+  }
+
+  /**
+   * The raw views of a trace and of a span write the exceptions of an event the way Java prints a
+   * stack trace: the title of every exception followed by its frames, indented and starting with
+   * {@code at}, and the title of a cause preceded by {@code Caused by:}.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void traceAndSpanRawViewsWriteExceptionsAsAStackTrace(String db, String profile, String dbCode)
+      throws Exception {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      // GIVEN
+      LogsPersistService persister = ctx.getBean(LogsPersistService.class);
+      TraceController controller = ctx.getBean(TraceController.class);
+      cleanLogDataTables(jdbcTemplate(ctx));
+      String traceId = "tx" + dbCode + "1";
+      LogEventData event = event(traceId, traceId, "failing action", "could not load the document");
+      event.setSeverity("ERROR");
+      event.setExceptionsChain(
+          new ExceptionDescription[] {
+            exception(
+                "com.acme.DocumentLoadException",
+                "the document is not available",
+                frame("com.acme.DocumentLoader", "load", "DocumentLoader.java", 45),
+                frame("lib.Dispatcher", "dispatch", "Dispatcher.java", 31)),
+            exception(
+                "java.io.IOException",
+                "file is missing",
+                frame("lib.FileSource", "read", "FileSource.java", 88))
+          });
+      persister.persist(event);
+      // the chain follows the log line of the event, and an empty line follows the chain
+      String stackTrace =
+          "could not load the document\n"
+              + "com.acme.DocumentLoadException: the document is not available\n"
+              + "    at com.acme.DocumentLoader.load(DocumentLoader.java:45)\n"
+              + "    at lib.Dispatcher.dispatch(Dispatcher.java:31)\n"
+              + "Caused by: java.io.IOException: file is missing\n"
+              + "    at lib.FileSource.read(FileSource.java:88)\n"
+              + "\n";
+
+      // WHEN
+      String traceView =
+          renderWhenReady(
+              controller, "/trace/" + traceId, "could not load the document", null, null);
+      String spanView =
+          renderWhenReady(
+              controller, "/span/" + traceId, "could not load the document", "false", null);
+
+      // THEN
+      for (String view : List.of(traceView, spanView)) {
+        assertTrue(view.contains(stackTrace), view);
       }
     }
   }
@@ -1390,6 +1450,25 @@ class IndexControllerIntegrationTest {
     ret.setServiceName("it-service");
     ret.setServiceVersion("1.0");
     ret.setAction(action);
+    return ret;
+  }
+
+  private static ExceptionDescription exception(
+      String exceptionClass, String message, StackTraceRow... stackTrace) {
+    ExceptionDescription ret = new ExceptionDescription();
+    ret.setExceptionClass(exceptionClass);
+    ret.setMessage(message);
+    ret.setStackTrace(stackTrace);
+    return ret;
+  }
+
+  private static StackTraceRow frame(
+      String className, String methodName, String fileName, int lineNumber) {
+    StackTraceRow ret = new StackTraceRow();
+    ret.setClassName(className);
+    ret.setMethodName(methodName);
+    ret.setFileName(fileName);
+    ret.setLineNumber(lineNumber);
     return ret;
   }
 }

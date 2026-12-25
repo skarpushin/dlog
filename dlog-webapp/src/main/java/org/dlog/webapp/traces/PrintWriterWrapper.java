@@ -7,15 +7,15 @@ import java.io.PrintWriter;
  * {@code "null"}: a log line without a logger name or a span without a user must not show a
  * placeholder. Everything else is written through the writer of the response.
  */
-public final class RawTraceText {
+public final class PrintWriterWrapper {
   private final PrintWriter out;
 
-  public RawTraceText(PrintWriter out) {
+  public PrintWriterWrapper(PrintWriter out) {
     this.out = out;
   }
 
   /** Writes the text, or nothing when it is missing. */
-  public RawTraceText print(String text) {
+  public PrintWriterWrapper print(String text) {
     if (text != null) {
       out.print(text);
     }
@@ -23,19 +23,19 @@ public final class RawTraceText {
   }
 
   /** Ends the current line. */
-  public RawTraceText println() {
+  public PrintWriterWrapper println() {
     out.println();
     return this;
   }
 
   /** Writes the text and ends the line, or only ends the line when the text is missing. */
-  public RawTraceText println(String text) {
+  public PrintWriterWrapper println(String text) {
     print(text);
     return println();
   }
 
   /** Writes the formatted text. */
-  public RawTraceText printf(String format, Object... args) {
+  public PrintWriterWrapper printf(String format, Object... args) {
     out.printf(format, args);
     return this;
   }

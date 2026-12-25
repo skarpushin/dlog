@@ -24,12 +24,14 @@ import org.dlog.webapp.db.dao.OwnCodePackageRowService;
 import org.dlog.webapp.db.rows.OwnCodePackageRow;
 import org.dlog.webapp.logs_persister.OwnCodePackages;
 import org.dlog.webapp.logs_persister.TraceEventsEnricher;
+import org.dlog.webapp.traces.StackTraceFormat;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
  * The trace page renders what the server computed: every exception of a served event carries its
- * own code frames, recognized the same way as for the exception hash.
+ * title and its stack trace as text, with the own code frames recognized the same way as for the
+ * exception hash.
  */
 class TraceEventsEnricherImplTest {
   private static final String BASE_PACKAGE = "com.acme.";
@@ -40,9 +42,9 @@ class TraceEventsEnricherImplTest {
   private TraceEventsEnricher enricher;
 
   /**
-   * Represents the served event as the UI reads it, with an exception of the chain carrying the
-   * filtered stack trace next to the stored fields. It pins the contract of the events endpoint
-   * independently of how the server produces it.
+   * Represents the served event as the UI reads it, with an exception of the chain carrying its
+   * title and its stack trace as text next to the stored fields. It pins the contract of the events
+   * endpoint independently of how the server produces it.
    */
   private static final class ServedEvent {
     String traceId;
@@ -53,8 +55,9 @@ class TraceEventsEnricherImplTest {
 
   private static final class ServedException {
     String exceptionClass;
-    List<StackTraceRow> stackTrace;
-    List<StackTraceRow> filteredStackTrace;
+    String title;
+    String stackTraceText;
+    String filteredStackTraceText;
   }
 
   @BeforeEach
@@ -86,8 +89,42 @@ class TraceEventsEnricherImplTest {
     return gson.fromJson(enricher.enrich(stored), ServedEvent.class);
   }
 
-  private static List<String> rendered(List<StackTraceRow> frames) {
-    return frames == null ? null : frames.stream().map(StackTraceRow::toString).toList();
+  /** Returns the frames the way the stack trace of an exception is served, one frame per line. */
+  private static String text(List<StackTraceRow> frames) {
+    return StackTraceFormat.formatFrames(frames.toArray(new StackTraceRow[0]));
+  }
+
+  /**
+   * Every exception of a chain is served with the title and the stack trace the page shows. The
+   * first exception is the one thrown, and every exception after it is marked as the cause of the
+   * one before it.
+   */
+  @Test
+  void servesTheTitleAndTheStackTraceOfEveryExceptionOfAChain() {
+    // GIVEN
+    LogEventData event =
+        event(
+            exception(
+                "java.lang.RuntimeException",
+                frame("com.acme.DocumentLoader", "load", "DocumentLoader.java", 45),
+                frame("lib.Boot", "boot", "Boot.java", 7)),
+            exception(
+                "java.io.IOException", frame("lib.FileSource", "read", "FileSource.java", 88)));
+
+    // WHEN
+    List<ServedException> served = parseServedEvent(gson.toJson(event)).exceptionsChain;
+
+    // THEN
+    assertEquals(
+        List.of(
+            "java.lang.RuntimeException: message of java.lang.RuntimeException",
+            "Caused by: java.io.IOException: message of java.io.IOException"),
+        served.stream().map(e -> e.title).toList());
+    assertEquals(
+        "    at com.acme.DocumentLoader.load(DocumentLoader.java:45)\n"
+            + "    at lib.Boot.boot(Boot.java:7)\n",
+        served.get(0).stackTraceText);
+    assertEquals("    at lib.FileSource.read(FileSource.java:88)\n", served.get(1).stackTraceText);
   }
 
   /**
@@ -97,6 +134,7 @@ class TraceEventsEnricherImplTest {
    */
   @Test
   void attachesTheOwnCodeFramesToEachExceptionTheFilterAppliesTo() {
+    // GIVEN
     ExceptionDescription mixed =
         exception(
             "java.lang.RuntimeException",
@@ -110,8 +148,10 @@ class TraceEventsEnricherImplTest {
         exception("java.io.IOException", frame("lib.Io", "read", "Io.java", 40));
     LogEventData event = event(mixed, ownFramesOnly, libraryOnly);
 
+    // WHEN
     ServedEvent served = parseServedEvent(gson.toJson(event));
 
+    // THEN
     // the event as stored
     assertEquals(event.getTraceId(), served.traceId);
     assertEquals(event.getMessage(), served.message);
@@ -120,23 +160,26 @@ class TraceEventsEnricherImplTest {
         List.of(
             "java.lang.RuntimeException", "java.lang.IllegalStateException", "java.io.IOException"),
         served.exceptionsChain.stream().map(e -> e.exceptionClass).toList());
-    assertEquals(4, served.exceptionsChain.get(0).stackTrace.size());
+    assertEquals(
+        "    at lib.Boot.boot(Boot.java:7)\n"
+            + "    at com.acme.Foo$$SpringCGLIB$$0.bar(<generated>:-1)\n"
+            + "    at com.acme.Foo.bar(Foo.java:10)\n"
+            + "    at lib.Call.call(Call.java:20)\n",
+        served.exceptionsChain.get(0).stackTraceText);
     // with the own code frames where the filter applies
     assertEquals(
-        List.of("com.acme.Foo.bar(Foo.java:10)"),
-        rendered(served.exceptionsChain.get(0).filteredStackTrace));
-    assertNull(served.exceptionsChain.get(1).filteredStackTrace);
-    assertNull(served.exceptionsChain.get(2).filteredStackTrace);
+        "    at com.acme.Foo.bar(Foo.java:10)\n",
+        served.exceptionsChain.get(0).filteredStackTraceText);
+    assertNull(served.exceptionsChain.get(1).filteredStackTraceText);
+    assertNull(served.exceptionsChain.get(2).filteredStackTraceText);
     // and those are the frames the hash is built from
     assertEquals(
-        new ExceptionHashCalculatorImpl()
+        text(
+            new ExceptionHashCalculatorImpl()
                 .calculate(event.getExceptionsChain(), List.of(BASE_PACKAGE))
                 .getOwnCodeFrames()
-                .get(0)
-                .stream()
-                .map(StackTraceRow::toString)
-                .toList(),
-        rendered(served.exceptionsChain.get(0).filteredStackTrace));
+                .get(0)),
+        served.exceptionsChain.get(0).filteredStackTraceText);
   }
 
   /** Null exceptions in the chain are served as they are. */
@@ -156,8 +199,8 @@ class TraceEventsEnricherImplTest {
 
     assertNull(served.exceptionsChain.get(0));
     assertEquals(
-        List.of("com.acme.Foo.bar(Foo.java:10)"),
-        rendered(served.exceptionsChain.get(1).filteredStackTrace));
+        "    at com.acme.Foo.bar(Foo.java:10)\n",
+        served.exceptionsChain.get(1).filteredStackTraceText);
   }
 
   /** Most events carry no exceptions: those are not even deserialized. */
@@ -169,29 +212,44 @@ class TraceEventsEnricherImplTest {
     verify(gson, never()).fromJson(anyString(), any(Class.class));
   }
 
-  /** An event with exceptions to which the filter applies is serialized to the very same line. */
+  /**
+   * An exception which keeps every one of its frames through the filter is served without a
+   * filtered stack trace, with own code packages configured and without any.
+   */
   @Test
-  void leavesNoFilteredStackTraceWhereTheFilterChangesNothing() {
+  void servesNoFilteredStackTraceWhereTheFilterChangesNothing() {
+    // GIVEN
     LogEventData ownFramesOnly =
         event(
             exception(
                 "java.lang.IllegalStateException", frame("com.acme.Foo", "bar", "Foo.java", 10)));
-    assertEquals(gson.toJson(ownFramesOnly), enricher.enrich(gson.toJson(ownFramesOnly)));
-
-    // no own code packages configured at all
-    configureOwnCodePackages();
     LogEventData mixed =
         event(
             exception(
                 "java.lang.RuntimeException",
                 frame("com.acme.Foo", "bar", "Foo.java", 10),
                 frame("lib.Boot", "boot", "Boot.java", 7)));
-    assertEquals(gson.toJson(mixed), enricher.enrich(gson.toJson(mixed)));
+
+    // WHEN
+    ServedException servedOwnFramesOnly =
+        parseServedEvent(gson.toJson(ownFramesOnly)).exceptionsChain.get(0);
+    // no own code packages configured at all
+    configureOwnCodePackages();
+    ServedException servedMixed = parseServedEvent(gson.toJson(mixed)).exceptionsChain.get(0);
+
+    // THEN
+    assertNull(servedOwnFramesOnly.filteredStackTraceText);
+    assertEquals("    at com.acme.Foo.bar(Foo.java:10)\n", servedOwnFramesOnly.stackTraceText);
+    assertNull(servedMixed.filteredStackTraceText);
+    assertEquals(
+        "    at com.acme.Foo.bar(Foo.java:10)\n    at lib.Boot.boot(Boot.java:7)\n",
+        servedMixed.stackTraceText);
   }
 
   /** Only the filtered stack trace computed now is served, whatever the stored line carried. */
   @Test
   void servesOnlyTheFilteredStackTraceItComputed() {
+    // GIVEN
     LogEventData event =
         event(
             exception(
@@ -202,16 +260,13 @@ class TraceEventsEnricherImplTest {
     JsonObject storedException =
         storedLine.getAsJsonArray("exceptionsChain").get(0).getAsJsonObject();
     storedException.add(
-        "filteredStackTrace",
-        JsonParser.parseString("[{\"className\":\"stale.Frame\",\"methodName\":\"x\"}]"));
+        "filteredStackTraceText", JsonParser.parseString("\"    at stale.Frame.x(X.java:1)\\n\""));
 
-    String served = enricher.enrich(storedLine.toString());
+    // WHEN
+    ServedException served = parseServedEvent(storedLine.toString()).exceptionsChain.get(0);
 
-    assertFalse(served.contains("stale.Frame"));
-    assertEquals(
-        List.of("com.acme.Foo.bar(Foo.java:10)"),
-        rendered(
-            gson.fromJson(served, ServedEvent.class).exceptionsChain.get(0).filteredStackTrace));
+    // THEN
+    assertEquals("    at com.acme.Foo.bar(Foo.java:10)\n", served.filteredStackTraceText);
   }
 
   /** A damaged stored line is served as it is, for the client to deal with. */
@@ -237,17 +292,17 @@ class TraceEventsEnricherImplTest {
 
     // none configured: nothing to filter out
     configureOwnCodePackages();
-    assertFalse(enricher.enrich(stored).contains("\"filteredStackTrace\""));
+    assertFalse(enricher.enrich(stored).contains("\"filteredStackTraceText\""));
 
     configureOwnCodePackages("org.other.");
     assertEquals(
-        List.of("org.other.Thing.thing(Thing.java:1)"),
-        rendered(parseServedEvent(stored).exceptionsChain.get(0).filteredStackTrace));
+        "    at org.other.Thing.thing(Thing.java:1)\n",
+        parseServedEvent(stored).exceptionsChain.get(0).filteredStackTraceText);
 
     configureOwnCodePackages(BASE_PACKAGE, "org.other.");
     assertEquals(
-        List.of("com.acme.Foo.bar(Foo.java:10)", "org.other.Thing.thing(Thing.java:1)"),
-        rendered(parseServedEvent(stored).exceptionsChain.get(0).filteredStackTrace));
+        "    at com.acme.Foo.bar(Foo.java:10)\n    at org.other.Thing.thing(Thing.java:1)\n",
+        parseServedEvent(stored).exceptionsChain.get(0).filteredStackTraceText);
   }
 
   private static LogEventData event(ExceptionDescription... exceptionsChain) {

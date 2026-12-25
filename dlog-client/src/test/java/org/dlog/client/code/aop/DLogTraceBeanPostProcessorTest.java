@@ -2,8 +2,8 @@ package org.dlog.client.code.aop;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -234,7 +234,7 @@ class DLogTraceBeanPostProcessorTest {
   void checkedExceptionIsLoggedAndThrownOnToo() {
     List<ILoggingEvent> logged = watchLogsOf(OrderService.class);
     try (AnnotationConfigApplicationContext context =
-            new AnnotationConfigApplicationContext(TracingEnabled.class)) {
+        new AnnotationConfigApplicationContext(TracingEnabled.class)) {
       OrderService service = context.getBean(OrderService.class);
 
       IOException thrown = assertThrows(IOException.class, service::read);
@@ -256,7 +256,7 @@ class DLogTraceBeanPostProcessorTest {
     // the method is inherited: it belongs to the base class, not to the bean's own one
     List<ILoggingEvent> logged = watchLogsOf(BaseReader.class);
     try (AnnotationConfigApplicationContext context =
-            new AnnotationConfigApplicationContext(TracingEnabled.class)) {
+        new AnnotationConfigApplicationContext(TracingEnabled.class)) {
       FileBackedReader reader = context.getBean(FileBackedReader.class);
 
       assertThrows(IllegalStateException.class, reader::load);
@@ -304,8 +304,7 @@ class DLogTraceBeanPostProcessorTest {
     List<ILoggingEvent> logged = watchLogsOf(Repo.class, Service.class, Controller.class);
     try (AnnotationConfigApplicationContext context =
         new AnnotationConfigApplicationContext(TracingFirstOccurrence.class)) {
-      assertThrows(
-          IllegalStateException.class, () -> context.getBean(Controller.class).post());
+      assertThrows(IllegalStateException.class, () -> context.getBean(Controller.class).post());
 
       // the two above pass the exception on without logging it
       assertEquals(List.of("repo.save"), actionsOf(logged));
@@ -337,8 +336,7 @@ class DLogTraceBeanPostProcessorTest {
     List<ILoggingEvent> logged = watchLogsOf(Repo.class, Service.class, Controller.class);
     try (AnnotationConfigApplicationContext context =
         new AnnotationConfigApplicationContext(TracingDoNotLog.class)) {
-      assertThrows(
-          IllegalStateException.class, () -> context.getBean(Controller.class).post());
+      assertThrows(IllegalStateException.class, () -> context.getBean(Controller.class).post());
 
       assertTrue(logged.isEmpty());
     }
@@ -409,8 +407,7 @@ class DLogTraceBeanPostProcessorTest {
       context.register(TracingDoNotLog.class);
       context.register(TracingFirstOccurrence.class);
       context.refresh();
-      assertThrows(
-          IllegalStateException.class, () -> context.getBean(Controller.class).post());
+      assertThrows(IllegalStateException.class, () -> context.getBean(Controller.class).post());
 
       // the first one's: nothing logged
       assertTrue(logged.isEmpty());
@@ -554,13 +551,15 @@ class DLogTraceBeanPostProcessorTest {
       assertTrue(
           reported.stream()
               .map(ILoggingEvent::getFormattedMessage)
-              .anyMatch(message -> message.contains(finalServiceName) && message.endsWith("final")));
+              .anyMatch(
+                  message -> message.contains(finalServiceName) && message.endsWith("final")));
       assertTrue(
           reported.stream()
               .map(ILoggingEvent::getFormattedMessage)
               .anyMatch(
                   message ->
-                      message.contains(sealedServiceName) && message.endsWith("the class is sealed")));
+                      message.contains(sealedServiceName)
+                          && message.endsWith("the class is sealed")));
     }
     assertNothingLeftOpen();
   }
@@ -620,8 +619,7 @@ class DLogTraceBeanPostProcessorTest {
       TxOrderService service = context.getBean(TxOrderService.class);
 
       // one proxy, the span ahead of the transaction
-      assertEquals(
-          List.of("DLogTraceInterceptor", "TransactionInterceptor"), adviceOf(service));
+      assertEquals(List.of("DLogTraceInterceptor", "TransactionInterceptor"), adviceOf(service));
       service.process(1);
       assertEquals(
           List.of("begin: span process order", "commit: span process order"), transactions.events);
@@ -1363,7 +1361,7 @@ class DLogTraceBeanPostProcessorTest {
    * Is sealed, and a subclass of a sealed class has to be one of the classes it permits, which a
    * proxy is not, so that no proxy can be created for this class.
    */
-  public sealed static class SealedService permits OpenService {
+  public static sealed class SealedService permits OpenService {
     @DLogTrace("sealed class")
     public String go() {
       captureCurrent();

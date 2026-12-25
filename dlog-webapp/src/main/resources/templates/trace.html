@@ -554,26 +554,6 @@
             return name.substring(name.lastIndexOf('.') + 1);
         }
 
-        /** Mirrors StackTraceRow.toString() of the server side. */
-        function stackRowText(row) {
-            if (!row || !row.className) {
-                return String(row || '');
-            }
-            let ret = row.className + '.' + row.methodName;
-            if (row.lineNumber === -2) {
-                ret += '(Native method)';
-            } else if (!row.fileName) {
-                ret += '(Unknown source)';
-            } else {
-                ret += '(' + row.fileName;
-                if (row.lineNumber !== 0) {
-                    ret += ':' + row.lineNumber;
-                }
-                ret += ')';
-            }
-            return ret;
-        }
-
         const OPEN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"'
             + ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'
             + ' aria-hidden="true">'
@@ -633,8 +613,8 @@
         }
 
         function loadEvents() {
-            // the events endpoint serves the stored events with the filtered stack trace of each
-            // exception attached by the server; the page only renders them
+            // the events endpoint serves the stored events with the title and the stack traces
+            // of each exception formatted by the server; the page only renders them
             const eventsUrl = '/api/traces/' + encodeURIComponent(traceId) + '/events';
             return fetch(eventsUrl).then(function (response) {
                 if (response.status === 404) {
@@ -917,26 +897,29 @@
                     : '';
                 exceptions = '<div class="event-exceptions">'
                     + event.exceptionsChain.map(function (exception, exceptionIndex) {
-                        // the server attaches the own code frames of an exception, see
-                        // TraceEventsEnricher; the toggle is offered only for such an exception
-                        const frames = exception.stackTrace || [];
-                        const ownFrames = exception.filteredStackTrace || [];
-                        const filterable = ownFrames.length > 0;
+                        // the server sends every exception with its title and its stack traces
+                        // already formatted, see TraceEventsEnricher; the toggle is offered only
+                        // for an exception which has a filtered stack trace attached
+                        const stackTrace = exception.stackTraceText || '';
+                        const filteredStackTrace = exception.filteredStackTraceText || '';
+                        const filterable = filteredStackTrace !== '';
                         const key = eventIndex + ':' + exceptionIndex;
                         const filtered = filterable && !fullStackTraces.has(key);
                         let stack = '';
                         if (filterable) {
                             stack = '<pre class="exception-stack exception-stack-filtered"'
-                                + (filtered ? '' : ' hidden') + '>' + stackText(ownFrames) + '</pre>'
+                                + (filtered ? '' : ' hidden') + '>' + escapeHtml(filteredStackTrace)
+                                + '</pre>'
                                 + '<pre class="exception-stack exception-stack-full"'
-                                + (filtered ? ' hidden' : '') + '>' + stackText(frames) + '</pre>';
-                        } else if (frames.length > 0) {
-                            stack = '<pre class="exception-stack">' + stackText(frames) + '</pre>';
+                                + (filtered ? ' hidden' : '') + '>' + escapeHtml(stackTrace)
+                                + '</pre>';
+                        } else if (stackTrace) {
+                            stack = '<pre class="exception-stack">' + escapeHtml(stackTrace)
+                                + '</pre>';
                         }
                         return '<div class="exception">'
                             + '<div class="exception-title">'
-                            + escapeHtml(exception.exceptionClass) + ': '
-                            + escapeHtml(exception.message)
+                            + escapeHtml(exception.title)
                             + detailsLink
                             + (filterable ? stackToggleButton(key, filtered) : '')
                             + '</div>'
@@ -953,13 +936,6 @@
                 + '</div>'
                 + exceptions
                 + '</div>';
-        }
-
-        /** one frame per line, the last one terminated by a line break, as the trace was stored */
-        function stackText(rows) {
-            return rows.map(function (row) {
-                return escapeHtml(stackRowText(row));
-            }).join('\n') + '\n';
         }
 
         function renderEvents() {

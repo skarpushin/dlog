@@ -173,35 +173,51 @@ class TraceLogsControllerTest {
   }
 
   /**
-   * The events endpoint serves what the trace page renders: an exception with own and other frames
-   * comes with the own ones attached, an event the enrichment does not touch exactly as stored.
+   * The events endpoint serves what the trace page renders: every exception with its title and its
+   * stack trace as text, an exception with own and other frames with the own ones attached, and an
+   * event the enrichment does not touch exactly as stored.
    */
   @Test
   void eventsEndpointServesTheFilteredExceptions() throws Exception {
+    // GIVEN
     String mixed =
         storedLineWithExceptions(
             "trace-e",
-            exception(frame("lib.Boot", 7), frame("com.acme.Foo", 10), frame("lib.Call", 20)));
+            exception(frame("lib.Boot", 7), frame("com.acme.Foo", 10), frame("lib.Call", 20)),
+            exception(frame("lib.Io", 9)));
     String plain = storedLine("trace-e", "no exceptions");
     String ownFramesOnly =
         storedLineWithExceptions("trace-e", exception(frame("com.acme.Foo", 30)));
     stored("trace-e", List.of(mixed, plain, ownFramesOnly));
     MockHttpServletResponse response = new MockHttpServletResponse();
 
+    // WHEN
     controller.getTraceEvents("trace-e", response);
 
+    // THEN
     assertEquals(200, response.getStatus());
     assertTrue(response.getContentType().startsWith(TraceLogsController.NDJSON_CONTENT_TYPE));
     List<String> lines = linesOf(response);
     assertEquals(3, lines.size());
-    // the served line read as the page reads it
+    // the served line read as the page reads it: the exception thrown ...
     JsonObject served = servedException(lines.get(0), 0);
-    assertEquals(3, served.getAsJsonArray("stackTrace").size());
-    JsonObject ownFrame = served.getAsJsonArray("filteredStackTrace").get(0).getAsJsonObject();
-    assertEquals("com.acme.Foo", ownFrame.get("className").getAsString());
-    assertEquals(10, ownFrame.get("lineNumber").getAsInt());
+    assertEquals("java.lang.RuntimeException: ", served.get("title").getAsString());
+    assertEquals(
+        "    at lib.Boot.call(Source.java:7)\n"
+            + "    at com.acme.Foo.call(Source.java:10)\n"
+            + "    at lib.Call.call(Source.java:20)\n",
+        served.get("stackTraceText").getAsString());
+    assertEquals(
+        "    at com.acme.Foo.call(Source.java:10)\n",
+        served.get("filteredStackTraceText").getAsString());
+    // ... and the exception it was thrown with
+    JsonObject servedCause = servedException(lines.get(0), 1);
+    assertEquals("Caused by: java.lang.RuntimeException: ", servedCause.get("title").getAsString());
+    assertEquals(
+        "    at lib.Io.call(Source.java:9)\n", servedCause.get("stackTraceText").getAsString());
+    assertFalse(servedCause.has("filteredStackTraceText"));
     assertEquals(plain, lines.get(1));
-    assertFalse(servedException(lines.get(2), 0).has("filteredStackTrace"));
+    assertFalse(servedException(lines.get(2), 0).has("filteredStackTraceText"));
   }
 
   /** The stored-events endpoint stays a mirror of the storage, exceptions included. */

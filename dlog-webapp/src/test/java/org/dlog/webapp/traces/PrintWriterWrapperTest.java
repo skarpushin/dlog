@@ -6,10 +6,10 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import org.junit.jupiter.api.Test;
 
-class RawTraceTextTest {
+class PrintWriterWrapperTest {
 
   private final StringWriter target = new StringWriter();
-  private final RawTraceText text = new RawTraceText(new PrintWriter(target));
+  private final PrintWriterWrapper text = new PrintWriterWrapper(new PrintWriter(target));
 
   @Test
   void writesTextAndLineEnds() {

@@ -16,7 +16,7 @@ public interface RawTraceRenderer {
    * @param out writer the text is written to
    * @param tz zone the timestamps are rendered in
    */
-  void renderTrace(String traceId, RawTraceText out, ZoneId tz);
+  void renderTrace(String traceId, PrintWriterWrapper out, ZoneId tz);
 
   /**
    * Writes the headers and the log lines of the span. When {@code recursive} is set, the child
@@ -27,5 +27,5 @@ public interface RawTraceRenderer {
    * @param out writer the text is written to
    * @param tz zone the timestamps are rendered in
    */
-  void renderSpan(String spanId, boolean recursive, RawTraceText out, ZoneId tz);
+  void renderSpan(String spanId, boolean recursive, PrintWriterWrapper out, ZoneId tz);
 }
