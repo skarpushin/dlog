@@ -11,3 +11,4 @@
   already present. Use the same naming convention as the existing
   scripts. Get the ticket number from the name of the current git branch.
 * The default `onFail` for migrations' preconditions is `HALT`.
+* DO NOT put comments into migration scripts.
