@@ -88,7 +88,9 @@ public class LogSpanRunnerImpl implements LogSpanRunner {
   }
 
   private void logException(Level level, String action, Throwable exception) {
-    logger.atLevel(level).log("Action '{}' failed", action, exception);
+    // setCause: with Log4j2 as the SLF4J provider the fluent call drops a throwable passed as an
+    // argument, and the record would carry no exception
+    logger.atLevel(level).setCause(exception).log("Action '{}' failed", action);
   }
 
   @Override

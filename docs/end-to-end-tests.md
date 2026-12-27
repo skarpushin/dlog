@@ -18,6 +18,11 @@ Both scenarios end with the own logs of the server: each sends an index page req
 opens the trace of that request and checks that the page shows the error that the backend logged
 for it.
 
+`DLogOwnFailureRecordsLog4j2Test` needs no container. On the same Log4j2-only classpath it checks
+that the records DLog writes about a failed action, the ones of `LogSpanRunner` and of a
+`@DLogTrace` method, carry the exception: Log4j2 does not take a throwable for the cause of a
+record when the fluent logging call gets it as an argument.
+
 The `dlog-e2e-logback` module proves the Logback client appender (`DLogAppenderLogback`), which the
 applications use whose SLF4J backend is Logback, the default of Spring Boot. The module binds SLF4J
 to Logback only (the classpath of `dlog-e2e` has to stay Log4j2-only). It logs through a real

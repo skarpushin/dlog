@@ -132,7 +132,9 @@ public class DLogTraceInterceptor implements MethodInterceptor {
       Method ownMethod, String action, Level level, Throwable exception) {
     // Resolved on an exception only, which keeps it cheap: the logging backend caches its loggers
     Logger logger = LoggerFactory.getLogger(ownMethod.getDeclaringClass());
-    logger.atLevel(level).log("Action '{}' failed", action, exception);
+    // setCause: with Log4j2 as the SLF4J provider the fluent call drops a throwable passed as an
+    // argument, and the record would carry no exception
+    logger.atLevel(level).setCause(exception).log("Action '{}' failed", action);
   }
 
   private static String actionName(Method ownMethod, @Nullable DLogTrace trace) {
