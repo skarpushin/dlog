@@ -42,8 +42,8 @@ import org.springframework.context.annotation.Configuration;
 /**
  * Verifies, with Log4j2 as the SLF4J provider (this module binds SLF4J to Log4j2 alone), the
  * records that DLog writes about an action that failed: the ones of {@link
- * org.dlog.client.code.LogSpanRunner} and the one of a {@link DLogTrace} method. Each record has
- * to carry the exception, so that the chain of it reaches the DLog server and the span shows as
+ * org.dlog.client.code.LogSpanRunner} and the one of a {@link DLogTrace} method. Each record has to
+ * carry the exception, so that the chain of it reaches the DLog server and the span shows as
  * failed.
  */
 class DLogOwnFailureRecordsLog4j2Test {
@@ -104,7 +104,8 @@ class DLogOwnFailureRecordsLog4j2Test {
       // THEN: the failure goes on to the caller, and its record at WARN carries the exception
       assertSame(failure, thrown);
       assertEquals(1, records.events.size());
-      assertFailureRecord(records.events.get(0), Level.WARN, "load stock", spanInside.get(), failure);
+      assertFailureRecord(
+          records.events.get(0), Level.WARN, "load stock", spanInside.get(), failure);
       assertNull(DLogContextHolder.getIfPresent());
     }
   }
@@ -136,7 +137,8 @@ class DLogOwnFailureRecordsLog4j2Test {
       assertEquals("the storage is down", thrown.getMessage());
       assertEquals(1, records.events.size());
       assertEquals(ReportsElsewhere.class.getName(), records.events.get(0).getLoggerName());
-      assertFailureRecord(records.events.get(0), Level.ERROR, "read stock", spanInside.get(), thrown);
+      assertFailureRecord(
+          records.events.get(0), Level.ERROR, "read stock", spanInside.get(), thrown);
       assertNull(DLogContextHolder.getIfPresent());
     }
   }
@@ -157,7 +159,11 @@ class DLogOwnFailureRecordsLog4j2Test {
       // method
       assertEquals(1, records.events.size());
       assertFailureRecord(
-          records.events.get(0), Level.ERROR, "load stock", FailingLoader.spanInside.get(), failure);
+          records.events.get(0),
+          Level.ERROR,
+          "load stock",
+          FailingLoader.spanInside.get(),
+          failure);
       assertNull(DLogContextHolder.getIfPresent());
     }
   }
@@ -193,9 +199,7 @@ class DLogOwnFailureRecordsLog4j2Test {
   }
 
   private static List<String> messagesOf(ExceptionDescription[] chain) {
-    return Arrays.stream(chain)
-        .map(ExceptionDescription::getMessage)
-        .collect(Collectors.toList());
+    return Arrays.stream(chain).map(ExceptionDescription::getMessage).collect(Collectors.toList());
   }
 
   /** Stands in for the class in whose name an application wants its exceptions reported. */
