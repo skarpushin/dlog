@@ -3,6 +3,7 @@ package org.dlog.webapp.utils;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,6 +26,9 @@ import org.junit.jupiter.api.Test;
  *
  * <p>A batch handler must receive the values which are ready at the same flush together, and when
  * it fails, every one of them must be handed to its own handler, with the retries kept.
+ *
+ * <p>The value which is pending for a key must be readable while it waits for its handler, so that
+ * a caller which does not keep it does not replace it with an older one.
  */
 class KeyedDebouncingCallerTest {
 
@@ -173,6 +177,59 @@ class KeyedDebouncingCallerTest {
 
     // Then: only the latest value is handled
     assertEquals(List.of("value-2"), handled);
+  }
+
+  @Test
+  void pendingSubjectIsTheLatestPostponedValueUntilItsHandlerTookIt() throws Exception {
+    // Given: a key postponed twice, and a handler which fails on its first attempt only
+    AtomicInteger failuresLeft = new AtomicInteger(1);
+    List<String> handled = new CopyOnWriteArrayList<>();
+    KeyedDebouncingCaller<String, String> keyedDebouncingCaller =
+        new KeyedDebouncingCaller<>(
+            (key, subject) -> {
+              if (failuresLeft.getAndDecrement() > 0) {
+                throw new IllegalStateException("simulated flush failure");
+              }
+              handled.add(subject);
+            },
+            Duration.ofMillis(10),
+            Duration.ofMillis(10));
+    keyedDebouncingCaller.postpone("key", "value-1");
+    keyedDebouncingCaller.postpone("key", "value-2");
+
+    // When: the pending subject is read before any pass, after a failed pass, and after the pass
+    // which succeeds
+    String pendingBeforePass = keyedDebouncingCaller.findPendingSubject("key");
+    String pendingOfUnknownKey = keyedDebouncingCaller.findPendingSubject("unknown");
+    Thread.sleep(50); // let the value expire
+    keyedDebouncingCaller.flushExpired();
+    String pendingAfterFailedPass = keyedDebouncingCaller.findPendingSubject("key");
+    Thread.sleep(15); // the retry is scheduled after one processing interval
+    keyedDebouncingCaller.flushExpired();
+    String pendingAfterSuccessfulPass = keyedDebouncingCaller.findPendingSubject("key");
+
+    // Then: the latest postponed value is pending until its handler took it, nothing else is
+    assertEquals("value-2", pendingBeforePass);
+    assertNull(pendingOfUnknownKey);
+    assertEquals("value-2", pendingAfterFailedPass);
+    assertNull(pendingAfterSuccessfulPass);
+    assertEquals(List.of("value-2"), handled);
+  }
+
+  @Test
+  void pendingSubjectOfNullKeyIsRejected() {
+    // Given: a coalescer without pending values
+    KeyedDebouncingCaller<String, String> keyedDebouncingCaller =
+        new KeyedDebouncingCaller<>(
+            (key, subject) -> {}, Duration.ofMillis(10), Duration.ofMillis(10));
+
+    // When: the pending subject of a null key is read
+    NullPointerException ret =
+        assertThrows(
+            NullPointerException.class, () -> keyedDebouncingCaller.findPendingSubject(null));
+
+    // Then: it is rejected, because a key always identifies pending work
+    assertEquals("key must not be null", ret.getMessage());
   }
 
   @Test

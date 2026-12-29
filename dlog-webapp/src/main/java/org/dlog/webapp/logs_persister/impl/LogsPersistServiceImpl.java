@@ -561,6 +561,24 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     private final Cache<String, SpanRow> spansCache =
         CacheBuilder.newBuilder().expireAfterWrite(MAX_AGE).build();
 
+    /**
+     * Returns the row of the span which the shard holds in memory, or {@code null} when it holds
+     * none, so that the row has to be read from the database. The cache forgets a row {@link
+     * #MAX_AGE} after it was put there, which can be earlier than the write of the refresh which
+     * was postponed for it, so such a row is taken from {@link #postponedPersist} instead of being
+     * read stale from the database, and it is put back into the cache.
+     */
+    private SpanRow findKnownSpanRow(String spanId) {
+      SpanRow ret = spansCache.getIfPresent(spanId);
+      if (ret == null) {
+        ret = postponedPersist.findPendingSubject(spanId);
+        if (ret != null) {
+          spansCache.put(spanId, ret);
+        }
+      }
+      return ret;
+    }
+
     private Shard(int index) {
       String threadName = PersistThreads.NAME_PREFIX + "shard-" + index;
       postponedPersistTrigger =
@@ -790,13 +808,13 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     }
 
     /**
-     * Stores the span rows of the batch: the spans which the cache does not know are looked up with
-     * one query, a span which has no row yet gets one built from its first event, and the built
-     * rows are written with one batch. Every pending event which is still pending knows its span
-     * row afterwards, and an event whose span row was not written has failed.
+     * Stores the span rows of the batch: the spans which the shard holds no row for are looked up
+     * with one query, a span which has no row yet gets one built from its first event, and the
+     * built rows are written with one batch. Every pending event which is still pending knows its
+     * span row afterwards, and an event whose span row was not written has failed.
      */
     private void storeSpanRows() {
-      Map<String, BatchEvent> firstEventsBySpanId = firstEventsOfSpansOutsideCache();
+      Map<String, BatchEvent> firstEventsBySpanId = firstEventsOfUnknownSpans();
       Map<String, SpanRow> spanRowsById = findSpanRows(firstEventsBySpanId);
       Map<String, Exception> failuresBySpanId = insertSpanRows();
       spanRowsById.keySet().removeAll(failuresBySpanId.keySet());
@@ -809,21 +827,21 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     }
 
     /**
-     * Finds the first pending event of every span of the batch which the cache of the shard does
-     * not know. An event whose span the cache knows gets its row right away.
+     * Finds the first pending event of every span of the batch which the shard does not hold a row
+     * for. An event whose span the shard holds a row for gets that row right away.
      */
-    private Map<String, BatchEvent> firstEventsOfSpansOutsideCache() {
+    private Map<String, BatchEvent> firstEventsOfUnknownSpans() {
       Map<String, BatchEvent> ret = new LinkedHashMap<>();
       for (BatchEvent event : events) {
         if (!event.isPending()) {
           continue;
         }
         String spanId = event.logEvent.getSpanId();
-        SpanRow cachedRow = shard.spansCache.getIfPresent(spanId);
-        if (cachedRow == null) {
+        SpanRow knownRow = shard.findKnownSpanRow(spanId);
+        if (knownRow == null) {
           ret.putIfAbsent(spanId, event);
         } else {
-          event.spanRow = cachedRow;
+          event.spanRow = knownRow;
         }
       }
       return ret;
@@ -889,8 +907,8 @@ public class LogsPersistServiceImpl implements LogsPersistService {
 
     /**
      * Hands its span row to every pending event whose span was looked up or built by the batch; an
-     * event whose span row was not written fails. The events whose span the cache knows keep the
-     * row which {@link #firstEventsOfSpansOutsideCache()} handed them.
+     * event whose span row was not written fails. The events whose span the shard already held a
+     * row for keep the row which {@link #firstEventsOfUnknownSpans()} handed them.
      */
     private void assignSpanRows(
         Map<String, BatchEvent> firstEventsBySpanId,
@@ -920,8 +938,8 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     /**
      * Refreshes the span row with what the event adds to it, stores the line, and postpones the
      * write of the row when the event changed it. An event whose line cannot be stored fails, and
-     * its span row leaves the cache, so that the next event of the span reads the row from the
-     * database again.
+     * its span row leaves the cache, so that the next event of the span takes the row of a write
+     * which is still postponed, or reads the row from the database again when none is.
      */
     private void storeLogLine(BatchEvent event) {
       try {

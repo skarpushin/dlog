@@ -197,6 +197,18 @@ public class KeyedDebouncingCaller<TKey, TSubject> {
   }
 
   /**
+   * Returns the latest value which was postponed for the key and which is not handled yet, and
+   * {@code null} when the key has no pending value. A caller which does not keep that value itself
+   * reads it here, so that its next {@link #postpone(Object, Object)} does not replace it with an
+   * older one.
+   */
+  public TSubject findPendingSubject(TKey key) {
+    Preconditions.checkNotNull(key, "key must not be null");
+    DelayedItem<TSubject> item = items.get(key);
+    return item == null ? null : item.subject;
+  }
+
+  /**
    * Flushes the ready values, but only if at least {@code processingInterval} has elapsed since the
    * last flush.
    */
