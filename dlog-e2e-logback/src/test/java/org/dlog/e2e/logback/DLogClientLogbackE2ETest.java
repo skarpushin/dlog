@@ -177,10 +177,8 @@ class DLogClientLogbackE2ETest {
         messageChain.contains(EXCEPTION_MESSAGE_PREFIX + traceId),
         "Exception hash must reference the logged exception message, got: " + messageChain);
 
-    long bucket = ((Number) spanRow.get("bucket")).longValue();
     LogEventData infoEvent =
-        waitForPersistedLine(
-            app.logLinesIoService(), traceId, bucket, INFO_MARKER_PREFIX + traceId);
+        waitForPersistedLine(app.logLinesIoService(), traceId, INFO_MARKER_PREFIX + traceId);
     assertNotNull(infoEvent, "The line storage must contain the INFO event");
     assertEquals("INFO", infoEvent.getSeverity(), "Logback INFO level must map to severity INFO");
     assertEquals("e2e-user", infoEvent.getUser(), "Line user must come from the Logback MDC");
@@ -193,8 +191,7 @@ class DLogClientLogbackE2ETest {
   private Map<String, Object> spansRow(JdbcTemplate jdbcTemplate, String traceId) {
     try {
       return jdbcTemplate.queryForMap(
-          "select user_id, service_name, action, has_exception, bucket from spans where id = ?",
-          traceId);
+          "select user_id, service_name, action, has_exception from spans where id = ?", traceId);
     } catch (EmptyResultDataAccessException e) {
       return null;
     }
@@ -210,19 +207,17 @@ class DLogClientLogbackE2ETest {
   }
 
   /**
-   * Finds the persisted line through the server's own read path, polling until it appears: the
-   * trace stream is flushed and closed lazily (deferred close), so lines of an in-flight trace may
-   * stay unreadable for a couple of seconds after the DB rows are already visible.
+   * Finds the persisted line through the server's own read path, polling until it appears: a line
+   * can be missing for a moment after the span rows became visible, because the events of a trace
+   * arrive in batches.
    */
   private LogEventData waitForPersistedLine(
-      LogLinesIoService logLinesIoService, String traceId, long bucket, String message)
-      throws Exception {
+      LogLinesIoService logLinesIoService, String traceId, String message) throws Exception {
     AtomicReference<LogEventData> found = new AtomicReference<>();
     waitFor(
         () -> {
           logLinesIoService.pump(
               traceId,
-              bucket,
               event -> {
                 if (message.equals(event.getMessage())) {
                   found.set(event);

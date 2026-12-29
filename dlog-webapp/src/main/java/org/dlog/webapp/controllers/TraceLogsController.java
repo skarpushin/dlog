@@ -8,7 +8,6 @@ import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.UnaryOperator;
-import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.TraceEventsEnricher;
 import org.dlog.webapp.security.DLogRoles;
@@ -47,17 +46,12 @@ public class TraceLogsController {
   public static final String NDJSON_CONTENT_TYPE = "application/x-ndjson";
 
   private final LogLinesIoService logLinesIoService;
-  private final SpanRowService spanRowService;
   private final TraceEventsEnricher traceEventsEnricher;
   private final Gson gson;
 
   public TraceLogsController(
-      LogLinesIoService logLinesIoService,
-      SpanRowService spanRowService,
-      TraceEventsEnricher traceEventsEnricher,
-      Gson gson) {
+      LogLinesIoService logLinesIoService, TraceEventsEnricher traceEventsEnricher, Gson gson) {
     this.logLinesIoService = logLinesIoService;
-    this.spanRowService = spanRowService;
     this.traceEventsEnricher = traceEventsEnricher;
     this.gson = gson;
   }
@@ -81,8 +75,7 @@ public class TraceLogsController {
       throws IOException {
     Preconditions.checkArgument(StringUtils.hasText(traceId), "Trace ID required");
 
-    Long bucketMillis = spanRowService.findTraceBucket(traceId);
-    if (bucketMillis == null || !hasAnyEvents(traceId, bucketMillis)) {
+    if (!hasAnyEvents(traceId)) {
       respondNotFound(response, gson, traceId);
       return;
     }
@@ -92,7 +85,6 @@ public class TraceLogsController {
     PrintWriter out = response.getWriter();
     logLinesIoService.pumpJson(
         traceId,
-        bucketMillis,
         json -> {
           out.println(lineProcessor.apply(json));
           return true;
@@ -105,14 +97,13 @@ public class TraceLogsController {
   }
 
   /**
-   * Performs a probe pass which reads at most one line to decide between "trace exists" and
-   * "nothing stored".
+   * Performs a probe pass which reads the lines only until the first one of the trace, to decide
+   * between "trace exists" and "nothing stored".
    */
-  private boolean hasAnyEvents(String traceId, long bucketMillis) {
+  private boolean hasAnyEvents(String traceId) {
     AtomicBoolean found = new AtomicBoolean(false);
     logLinesIoService.pumpJson(
         traceId,
-        bucketMillis,
         json -> {
           found.set(true);
           return false;

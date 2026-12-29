@@ -1,5 +1,6 @@
 package org.dlog.webapp;
 
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +19,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.io.support.ResourcePropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -78,8 +82,33 @@ public final class LogsIndexTestContext implements AutoCloseable {
    * @param profile {@code db-postgresql} or {@code db-mariadb}
    */
   public AnnotationConfigApplicationContext buildContext(String profile, String basePath) {
+    return buildContext(profile, basePath, Map.of());
+  }
+
+  /**
+   * Builds the application context for the given database profile, with the log files stored under
+   * the given directory and the given application properties on top of the shipped {@code
+   * application.properties}, for example the settings of the file shards.
+   *
+   * @param profile {@code db-postgresql} or {@code db-mariadb}
+   */
+  public AnnotationConfigApplicationContext buildContext(
+      String profile, String basePath, Map<String, Object> applicationProperties) {
+    return buildContext(profile, basePath, applicationProperties, new Class<?>[0]);
+  }
+
+  /**
+   * Builds the application context like {@link #buildContext(String, String, Map)}, and registers
+   * the given additional configuration classes in it, for example a bean post processor which a
+   * test uses to observe the data layer.
+   */
+  public AnnotationConfigApplicationContext buildContext(
+      String profile,
+      String basePath,
+      Map<String, Object> applicationProperties,
+      Class<?>... extraConfigurations) {
     JdbcDatabaseContainer<?> container = "db-postgresql".equals(profile) ? postgres : mariadb;
-    Map<String, Object> props = new HashMap<>();
+    Map<String, Object> props = new HashMap<>(applicationProperties);
     props.put("db.url", container.getJdbcUrl());
     props.put("db.username", container.getUsername());
     props.put("db.password", container.getPassword());
@@ -87,12 +116,26 @@ public final class LogsIndexTestContext implements AutoCloseable {
 
     AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext();
     ctx.getEnvironment().setActiveProfiles(profile);
-    ctx.getEnvironment()
-        .getPropertySources()
-        .addFirst(new MapPropertySource("integration-test", props));
+    MutablePropertySources propertySources = ctx.getEnvironment().getPropertySources();
+    // The shipped property file is the last source, as Spring Boot arranges it: it holds the
+    // default values of the properties which the beans of the application read
+    propertySources.addLast(applicationPropertiesFile());
+    propertySources.addFirst(new MapPropertySource("integration-test", props));
     ctx.register(DatabaseTestConfig.class);
+    if (extraConfigurations.length > 0) {
+      ctx.register(extraConfigurations);
+    }
     ctx.refresh();
     return ctx;
+  }
+
+  /** Returns the shipped property file of the application. */
+  private static PropertySource<?> applicationPropertiesFile() {
+    try {
+      return new ResourcePropertySource("classpath:application.properties");
+    } catch (IOException e) {
+      throw new IllegalStateException("The application properties file cannot be read", e);
+    }
   }
 
   /** Returns a JDBC template on the database of the given application context. */
@@ -107,7 +150,12 @@ public final class LogsIndexTestContext implements AutoCloseable {
   public static void deleteStoredRows(ApplicationContext ctx) {
     JdbcTemplate jdbc = jdbcTemplate(ctx);
     for (String table :
-        List.of("exception_instances", "spans", "exception_hashes", "own_code_packages")) {
+        List.of(
+            "exception_instances",
+            "spans",
+            "exception_hashes",
+            "own_code_packages",
+            "file_shard_blocks")) {
       jdbc.update(
           """
               DELETE
@@ -139,12 +187,10 @@ public final class LogsIndexTestContext implements AutoCloseable {
     }
 
     @Bean
-    SpringLiquibase springLiquibase(
-        DataSource dataSource, @Value("${logdata.storage.base-path}") String basePath) {
+    SpringLiquibase springLiquibase(DataSource dataSource) {
       SpringLiquibase ret = new SpringLiquibase();
       ret.setDataSource(dataSource);
       ret.setChangeLog("classpath:/db/changelog/db.changelog-master.yaml");
-      ret.setChangeLogParameters(Map.of("logdataBasePath", basePath));
       return ret;
     }
 

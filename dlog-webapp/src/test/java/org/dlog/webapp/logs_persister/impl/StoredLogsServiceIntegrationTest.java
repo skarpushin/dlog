@@ -6,12 +6,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.stream.Stream;
 import org.dlog.shared.dto.ExceptionDescription;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.dto.StackTraceRow;
 import org.dlog.webapp.LogsIndexTestContext;
+import org.dlog.webapp.db.dao.FileShardBlockRowService;
+import org.dlog.webapp.db.rows.FileShardBlockRow;
 import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.dlog.webapp.logs_persister.StoredLogsService;
 import org.dlog.webapp.metrics.StoredLogsSizeCache;
@@ -59,12 +63,19 @@ class StoredLogsServiceIntegrationTest {
       JdbcTemplate jdbc = LogsIndexTestContext.jdbcTemplate(ctx);
       StoredLogsService storedLogsService = ctx.getBean(StoredLogsService.class);
       storeTwoTracesSharingOneException(ctx);
+      // A block of the directory for each trace, which nobody wrote
+      LocalDate today = LocalDate.now(Clock.systemUTC());
+      FileShardBlockRowService blockRowService = ctx.getBean(FileShardBlockRowService.class);
+      blockRowService.create(blockRow("t1", today, 0));
+      blockRowService.create(blockRow("t2", today, 0));
       long filesBefore = countStoredFiles(basePath);
 
       storedLogsService.deleteIndexRows(List.of("t1"));
 
       assertEquals(List.of("t2"), traceIds(jdbc, "spans"));
       assertEquals(List.of("t2"), traceIds(jdbc, "exception_instances"));
+      assertEquals(
+          List.of("t2"), traceIds(jdbc, "file_shard_blocks"), "the blocks of the trace must go");
       assertEquals(1, countRows(jdbc, "exception_hashes"), "the hash is shared by the traces");
       assertEquals(filesBefore, countStoredFiles(basePath), "the log files must stay");
     }
@@ -83,15 +94,30 @@ class StoredLogsServiceIntegrationTest {
       Files.write(basePath.resolve("stored-earlier.log"), new byte[1_024]);
       long sizeBefore = sizeCache.get().getSizeBytes();
       assertTrue(sizeBefore > 0, "the stored files must be counted");
+      // A block of the directory, which nobody wrote
+      LocalDate today = LocalDate.now(Clock.systemUTC());
+      ctx.getBean(FileShardBlockRowService.class).create(blockRow("t1", today, 0));
 
       storedLogsService.deleteAll();
 
       assertEquals(0, countRows(jdbc, "spans"));
       assertEquals(0, countRows(jdbc, "exception_instances"));
       assertEquals(0, countRows(jdbc, "exception_hashes"));
+      assertEquals(0, countRows(jdbc, "file_shard_blocks"), "the block directory must be emptied");
       assertEquals(0, countStoredFiles(basePath), "every log file must be gone");
       assertEquals(0, sizeCache.get().getSizeBytes(), "the size must start from zero again");
     }
+  }
+
+  /** Returns a directory row which says that the trace has a block of the given file shard. */
+  private static FileShardBlockRow blockRow(String traceId, LocalDate date, int fileShardIndex) {
+    FileShardBlockRow ret = new FileShardBlockRow();
+    ret.setTraceId(traceId);
+    ret.setFileShardDate(date);
+    ret.setFileShardIndex(fileShardIndex);
+    ret.setBlockOffset(0);
+    ret.setCompressedSize(100);
+    return ret;
   }
 
   /** Stores two traces, each with a span and an exception occurrence of the same exception. */

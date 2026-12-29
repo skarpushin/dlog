@@ -18,6 +18,7 @@ import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
@@ -47,7 +48,11 @@ import org.dlog.webapp.config.EasyCrudConfigPostgres;
 import org.dlog.webapp.config.TracesIndexConfig;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.dao.ExceptionHashRowService;
+import org.dlog.webapp.db.dao.ExceptionInstanceRowDao;
+import org.dlog.webapp.db.dao.ExceptionInstanceRowDaoImpl;
 import org.dlog.webapp.db.dao.ExceptionInstanceRowService;
+import org.dlog.webapp.db.dao.FileShardBlockRowDaoImpl;
+import org.dlog.webapp.db.dao.FileShardBlockRowService;
 import org.dlog.webapp.db.dao.OwnCodePackageRowService;
 import org.dlog.webapp.db.dao.SpanRowDao;
 import org.dlog.webapp.db.dao.SpanRowDaoImpl;
@@ -55,11 +60,14 @@ import org.dlog.webapp.db.dao.SpanRowParameterSourceBuilder;
 import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.db.validation.OwnCodePackageRowValidation;
 import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
+import org.dlog.webapp.logs_persister.FileShard;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.dlog.webapp.logs_persister.OwnCodePackages;
+import org.dlog.webapp.logs_persister.PersistedBytesCounter;
 import org.dlog.webapp.logs_persister.impl.ExceptionHashCalculatorImpl;
-import org.dlog.webapp.logs_persister.impl.LogLinesIoServiceFileBasedImpl;
+import org.dlog.webapp.logs_persister.impl.FileShardBlockDirectoryImpl;
+import org.dlog.webapp.logs_persister.impl.LogLinesIoServiceShardFilesImpl;
 import org.dlog.webapp.logs_persister.impl.LogsPersistServiceImpl;
 import org.dlog.webapp.logs_persister.impl.OwnCodePackagesImpl;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
@@ -83,8 +91,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockServletContext;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.ui.ExtendedModelMap;
 import org.springframework.ui.Model;
 import org.summerb.easycrud.scaffold.EasyCrudScaffold;
@@ -109,17 +119,14 @@ import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
  * text views must precede log lines with headers of the displayed SpanRows.
  *
  * <p>Runs against real PostgreSQL and MariaDB containers using the production dialect
- * configurations and Liquibase schema (which exercises all migrations, including the 003 search
- * indexes). Span updates are deferred by the persister, so DB assertions poll until the deferred
- * flush happens.
+ * configurations and the Liquibase schema. Span updates are deferred by the persister, so DB
+ * assertions poll until the deferred flush happens.
  *
  * <p>The class is skipped automatically when Docker is not available.
  */
 @Testcontainers(disabledWithoutDocker = true)
 class IndexControllerIntegrationTest {
 
-  private static final Duration DEFERRED_CLOSE_MAX_AGE = Duration.ofMillis(200);
-  private static final Duration DEFERRED_CLOSE_POLLING = Duration.ofMillis(200);
   private static final Duration SPAN_FLUSH_MAX_AGE = Duration.ofSeconds(2);
   private static final Duration SPAN_FLUSH_POLLING = Duration.ofSeconds(2);
   private static final String DB_PASSWORD = "dlog-it-password";
@@ -129,6 +136,13 @@ class IndexControllerIntegrationTest {
 
   /** Holds the id under which a test page watches one more log-contents search. */
   private static final String SECOND_SEARCH_ID = "fedcba9876543210fedcba9876543210";
+
+  /**
+   * Holds the date of the file shards which the block directory names for the traces inserted in
+   * bulk. A log-contents search reads one file shard once however many traces it holds, so every
+   * such trace gets a directory row naming a file shard of its own, which holds no file.
+   */
+  private static final LocalDate FILE_SHARD_DATE_OF_BULK_SPANS = LocalDate.of(2000, 1, 1);
 
   @Container
   private static final PostgreSQLContainer<?> POSTGRES =
@@ -647,44 +661,6 @@ class IndexControllerIntegrationTest {
   }
 
   /**
-   * The scaffolded scalar bucket query maps to a single {@code Long} value, or {@code null} for an
-   * unknown trace.
-   */
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("databases")
-  void findTraceBucketReturnsSingleValueOrNull(String db, String profile, String dbCode) {
-    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
-      JdbcTemplate jdbc = jdbcTemplate(ctx);
-      SpanRowService spanRowService = ctx.getBean(SpanRowService.class);
-      cleanLogDataTables(jdbc);
-
-      long bucket = Instant.parse("2025-01-02T03:04:05Z").toEpochMilli();
-      String traceId = "fb" + dbCode + "1";
-      jdbc.batchUpdate(
-          "INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at, bucket,"
-              + " service_name, service_version, has_exception) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-          List.of(
-              new Object[] {
-                traceId, null, traceId, bucket, bucket, bucket, "svc", "1.0", Boolean.FALSE
-              },
-              new Object[] {
-                traceId + "c",
-                traceId,
-                traceId,
-                bucket - 1000,
-                bucket,
-                bucket,
-                "svc",
-                "1.0",
-                Boolean.FALSE
-              }));
-
-      assertEquals(bucket, spanRowService.findTraceBucket(traceId));
-      assertNull(spanRowService.findTraceBucket("no-such-trace-" + dbCode));
-    }
-  }
-
-  /**
    * The log-contents search scans at most as many newest matching spans as the user selected (the
    * {@code scan-limit} cookie): matches outside the window are skipped and the UI is told that the
    * window was hit; an unparsable cookie resolves to the default window.
@@ -981,13 +957,13 @@ class IndexControllerIntegrationTest {
       persister.persist(
           event(
               "lp" + dbCode + "3", "lp" + dbCode + "3", "progress-new action", "nothing special"));
-      // The log files become readable with the deferred close of their streams
+      // The lines of the three traces are readable at once
       assertEquals(
           1,
           queryIndexLogContainsUntil(controller, "needle-progress-mid", 1, "1000")
               .getItems()
               .size());
-      // Every read of a trace log file takes longer than the interval between two reports
+      // Every read of stored log lines takes longer than the interval between two reports
       HoldableLogLinesIoService logLinesIoService =
           (HoldableLogLinesIoService) ctx.getBean(LogLinesIoService.class);
       logLinesIoService.setReadDelayMillis(
@@ -999,7 +975,10 @@ class IndexControllerIntegrationTest {
           mvc.openEventStream(
               "/api/log-searches/" + SEARCH_ID + "/progress?log-contains=needle-progress-mid");
 
-      // THEN: the stream reports the start of the search and the traces it analyzed...
+      // THEN: the stream reports the start of the search and the traces it analyzed. The three
+      // traces share one file shard, which is read once: the first candidate is reported after
+      // the read, the match is reported with its own report, and the report of the last candidate
+      // follows within the reporting interval and is dropped
       String events = awaitFinished(stream);
       assertTrue(
           events.contains(
@@ -1007,9 +986,13 @@ class IndexControllerIntegrationTest {
           events);
       assertTrue(
           events.contains(
-              "\"message\":\"Log contents are being searched: 3 of at most 1000 traces analyzed, 1 match found so far.\""),
+              "\"message\":\"Log contents are being searched: 1 of at most 1000 traces analyzed, no matches found so far.\""),
           events);
-      assertEquals(4, occurrences(events, "event:progress"), events);
+      assertTrue(
+          events.contains(
+              "\"message\":\"Log contents are being searched: 2 of at most 1000 traces analyzed, 1 match found so far.\""),
+          events);
+      assertEquals(3, occurrences(events, "event:progress"), events);
       // ...the match as the rendered row of the page...
       assertEquals(1, occurrences(events, "event:match"), events);
       assertTrue(events.contains("data:<tr"), events);
@@ -1024,7 +1007,7 @@ class IndexControllerIntegrationTest {
       assertTrue(stream.header("Content-Type").startsWith("text/event-stream"), events);
 
       // AND: a search whose reports follow each other within the reporting interval sends only
-      // the report of its start: reading a trace without a log file takes no time
+      // the report of its start: reading traces without stored lines takes no time
       logLinesIoService.setReadDelayMillis(0);
       cleanLogDataTables(jdbc);
       insertBulkSpans(jdbc, "fq" + dbCode, 3, 0, System.currentTimeMillis());
@@ -1335,41 +1318,69 @@ class IndexControllerIntegrationTest {
 
   /**
    * Bulk-inserts {@code count} root spans (ids starting at {@code firstIndex}) with strictly
-   * increasing finishedAt (1s apart, starting at {@code baseMillis}) and no log files.
+   * increasing finishedAt (1s apart, starting at {@code baseMillis}) and no stored lines; each gets
+   * a directory row naming the file shard of {@link #FILE_SHARD_DATE_OF_BULK_SPANS} with the number
+   * of its id as the index.
    */
   private static void insertBulkSpans(
       JdbcTemplate jdbc, String idPrefix, int count, int firstIndex, long baseMillis) {
     List<Object[]> rows = new ArrayList<>(count);
+    List<Object[]> blockRows = new ArrayList<>(count);
     for (int i = 0; i < count; i++) {
       int n = firstIndex + i;
       String id = idPrefix + String.format("%06d", n);
       long ts = baseMillis + i * 1000L;
-      rows.add(new Object[] {id, null, id, ts, ts, ts, "bulk-service", "1.0", Boolean.FALSE});
+      rows.add(bulkSpanRow(id, ts));
+      blockRows.add(bulkBlockRow(id, n));
     }
-    jdbc.batchUpdate(
-        "INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at, bucket,"
-            + " service_name, service_version, has_exception) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        rows);
+    insertSpanRows(jdbc, rows);
+    insertBlockRows(jdbc, blockRows);
   }
 
   /**
    * Bulk-inserts {@code count} root spans (ids starting at {@code firstIndex}) sharing one
-   * finishedAt and no log files.
+   * finishedAt and no stored lines; each gets a directory row naming the file shard of {@link
+   * #FILE_SHARD_DATE_OF_BULK_SPANS} with the number of its id as the index.
    */
   private static void insertBulkSpansAtSameTime(
       JdbcTemplate jdbc, String idPrefix, int count, int firstIndex, long finishedAt) {
     List<Object[]> rows = new ArrayList<>(count);
+    List<Object[]> blockRows = new ArrayList<>(count);
     for (int i = 0; i < count; i++) {
       int n = firstIndex + i;
       String id = idPrefix + String.format("%06d", n);
-      rows.add(
-          new Object[] {
-            id, null, id, finishedAt, finishedAt, finishedAt, "bulk-service", "1.0", Boolean.FALSE
-          });
+      rows.add(bulkSpanRow(id, finishedAt));
+      blockRows.add(bulkBlockRow(id, n));
     }
+    insertSpanRows(jdbc, rows);
+    insertBlockRows(jdbc, blockRows);
+  }
+
+  /**
+   * Returns the values of one root span of the {@code bulk-service} service finished at {@code ts}.
+   */
+  private static Object[] bulkSpanRow(String id, long ts) {
+    return new Object[] {id, null, id, ts, ts, "bulk-service", "1.0", Boolean.FALSE};
+  }
+
+  /**
+   * Returns the values of one directory row which puts the trace in the file shard with index n.
+   */
+  private static Object[] bulkBlockRow(String traceId, int n) {
+    return new Object[] {FILE_SHARD_DATE_OF_BULK_SPANS, n, 0L, 1, traceId};
+  }
+
+  private static void insertSpanRows(JdbcTemplate jdbc, List<Object[]> rows) {
     jdbc.batchUpdate(
-        "INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at, bucket,"
-            + " service_name, service_version, has_exception) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at,"
+            + " service_name, service_version, has_exception) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        rows);
+  }
+
+  private static void insertBlockRows(JdbcTemplate jdbc, List<Object[]> rows) {
+    jdbc.batchUpdate(
+        "INSERT INTO file_shard_blocks (file_shard_date, file_shard_index, block_offset,"
+            + " compressed_size, trace_id) VALUES (?, ?, ?, ?, ?)",
         rows);
   }
 
@@ -1455,12 +1466,10 @@ class IndexControllerIntegrationTest {
     }
 
     @Bean
-    SpringLiquibase springLiquibase(
-        DataSource dataSource, @Value("${logdata.storage.base-path}") String basePath) {
+    SpringLiquibase springLiquibase(DataSource dataSource) {
       SpringLiquibase ret = new SpringLiquibase();
       ret.setDataSource(dataSource);
       ret.setChangeLog("classpath:/db/changelog/db.changelog-master.yaml");
-      ret.setChangeLogParameters(Map.of("logdataBasePath", basePath));
       return ret;
     }
 
@@ -1472,8 +1481,14 @@ class IndexControllerIntegrationTest {
     }
 
     @Bean
-    SpanRowDao spanRowDao(DataSource dataSource) {
-      return new SpanRowDaoImpl(dataSource, new SpanRowParameterSourceBuilder());
+    PlatformTransactionManager transactionManager(DataSource dataSource) {
+      return new DataSourceTransactionManager(dataSource);
+    }
+
+    @Bean
+    SpanRowDao spanRowDao(DataSource dataSource, PlatformTransactionManager transactionManager) {
+      return new SpanRowDaoImpl(
+          dataSource, new SpanRowParameterSourceBuilder(), transactionManager);
     }
 
     @Bean
@@ -1485,9 +1500,22 @@ class IndexControllerIntegrationTest {
     }
 
     @Bean
+    ExceptionInstanceRowDao exceptionInstanceRowDao(
+        DataSource dataSource, PlatformTransactionManager transactionManager) {
+      return new ExceptionInstanceRowDaoImpl(dataSource, transactionManager);
+    }
+
+    @Bean
     ExceptionHashRowService exceptionHashRowService(EasyCrudScaffold scaffold) {
       return scaffold.fromService(
           ExceptionHashRowService.class, ExceptionHashRowService.TERM, "exception_hashes");
+    }
+
+    @Bean
+    FileShardBlockRowService fileShardBlockRowService(EasyCrudScaffold scaffold) {
+      // Same wiring as the production DataAccessConfig.fileShardBlockRowService
+      return scaffold.fromService(
+          FileShardBlockRowService.class, FileShardBlockRowService.TERM, "file_shard_blocks");
     }
 
     @Bean
@@ -1524,10 +1552,20 @@ class IndexControllerIntegrationTest {
     }
 
     @Bean
-    LogLinesIoService logLinesIoService(@Value("${logdata.storage.base-path}") String basePath) {
+    LogLinesIoService logLinesIoService(
+        @Value("${logdata.storage.base-path}") String basePath,
+        FileShardBlockRowService fileShardBlockRowService,
+        DataSource dataSource) {
       return new HoldableLogLinesIoService(
-          new LogLinesIoServiceFileBasedImpl(
-              basePath, 2, DEFERRED_CLOSE_MAX_AGE, DEFERRED_CLOSE_POLLING));
+          new LogLinesIoServiceShardFilesImpl(
+              basePath,
+              2,
+              5L * 1024 * 1024,
+              256 * 1024,
+              Duration.ofSeconds(60),
+              new FileShardBlockDirectoryImpl(
+                  fileShardBlockRowService, new FileShardBlockRowDaoImpl(dataSource)),
+              PersistedBytesCounter.NO_OP));
     }
 
     @Bean
@@ -1559,6 +1597,7 @@ class IndexControllerIntegrationTest {
         SpanRowDao spanRowDao,
         ExceptionHashRowService exceptionHashRowService,
         ExceptionInstanceRowService exceptionInstanceRowService,
+        ExceptionInstanceRowDao exceptionInstanceRowDao,
         LogEventsRateCounter logEventsRateCounter,
         ExceptionHashCalculator exceptionHashCalculator,
         OwnCodePackages ownCodePackages) {
@@ -1568,6 +1607,7 @@ class IndexControllerIntegrationTest {
           spanRowDao,
           exceptionHashRowService,
           exceptionInstanceRowService,
+          exceptionInstanceRowDao,
           logEventsRateCounter,
           exceptionHashCalculator,
           ownCodePackages,
@@ -1593,10 +1633,11 @@ class IndexControllerIntegrationTest {
   }
 
   /**
-   * The log file storage as the tests of this class need it: a test can make every read of a trace
-   * log file take a while, so that a search streams a report for every analyzed trace, count the
-   * reads to check how far a search got, and hold back the next read to act while a search is in
-   * the middle of a trace.
+   * The storage of the log lines as the tests of this class need it: a test can make every read of
+   * stored log lines take a while, so that a search streams a report for every analyzed trace,
+   * count the reads to check how far a search got, and hold back the next read to act while a
+   * search is in the middle of reading. A read is either the lines of one trace or the lines of a
+   * whole file shard, the two kinds the log-contents search reads.
    */
   static class HoldableLogLinesIoService implements LogLinesIoService {
 
@@ -1690,7 +1731,21 @@ class IndexControllerIntegrationTest {
     }
 
     @Override
-    public void pump(String traceId, long bucketMillis, Function<LogEventData, Boolean> consumer) {
+    public void pump(String traceId, Function<LogEventData, Boolean> consumer) {
+      awaitReadIfHeld();
+      delegate.pump(traceId, consumer);
+    }
+
+    @Override
+    public void pumpFileShardJson(FileShard fileShard, Function<String, Boolean> consumer) {
+      awaitReadIfHeld();
+      delegate.pumpFileShardJson(fileShard, consumer);
+    }
+
+    /**
+     * Counts a read of stored log lines, makes it take its time and holds it back if it is the one.
+     */
+    private void awaitReadIfHeld() {
       int number = readCount.incrementAndGet();
       awaitReadDelay();
       if (number == heldReadNumber) {
@@ -1698,7 +1753,6 @@ class IndexControllerIntegrationTest {
         readStarted.countDown();
         awaitRelease();
       }
-      delegate.pump(traceId, bucketMillis, consumer);
     }
 
     private void awaitReadDelay() {
@@ -1719,28 +1773,53 @@ class IndexControllerIntegrationTest {
     }
 
     @Override
-    public void persistLogEvent(LogEventData dto, long bucketMillis) {
-      delegate.persistLogEvent(dto, bucketMillis);
+    public void persistLogEvent(LogEventData dto) {
+      delegate.persistLogEvent(dto);
     }
 
     @Override
-    public void persistLogEvents(Collection<LogEventData> events, long bucketMillis) {
-      delegate.persistLogEvents(events, bucketMillis);
+    public void persistLogEvents(Collection<LogEventData> events) {
+      delegate.persistLogEvents(events);
     }
 
     @Override
-    public long delete(String traceId, long bucketMillis) {
-      return delegate.delete(traceId, bucketMillis);
+    public long deleteFileShard(FileShard fileShard) {
+      return delegate.deleteFileShard(fileShard);
     }
 
     @Override
-    public void pumpJson(String traceId, long bucketMillis, Function<String, Boolean> consumer) {
-      delegate.pumpJson(traceId, bucketMillis, consumer);
+    public boolean isFileShardOpen(FileShard fileShard) {
+      return delegate.isFileShardOpen(fileShard);
+    }
+
+    @Override
+    public List<LocalDate> findFileShardDates() {
+      return delegate.findFileShardDates();
+    }
+
+    @Override
+    public List<FileShard> findFileShards(LocalDate date) {
+      return delegate.findFileShards(date);
+    }
+
+    @Override
+    public Map<String, List<FileShard>> findFileShardsOfTraces(Collection<String> traceIds) {
+      return delegate.findFileShardsOfTraces(traceIds);
+    }
+
+    @Override
+    public void pumpJson(String traceId, Function<String, Boolean> consumer) {
+      delegate.pumpJson(traceId, consumer);
     }
 
     @Override
     public void deleteAll() {
       delegate.deleteAll();
+    }
+
+    @Override
+    public void close() {
+      delegate.close();
     }
   }
 
@@ -1857,6 +1936,7 @@ class IndexControllerIntegrationTest {
     jdbc.update("DELETE FROM spans");
     jdbc.update("DELETE FROM exception_instances");
     jdbc.update("DELETE FROM exception_hashes");
+    jdbc.update("DELETE FROM file_shard_blocks");
   }
 
   private static Boolean readSpanFlag(JdbcTemplate jdbc, String spanId) {

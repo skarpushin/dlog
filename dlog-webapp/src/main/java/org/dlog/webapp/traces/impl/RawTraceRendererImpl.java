@@ -25,8 +25,9 @@ import org.summerb.easycrud.query.OrderBy;
 import org.summerb.easycrud.tools.EasyCrudDtoUtils;
 
 /**
- * Writes traces as plain text through the row service of the spans and the log file storage. A span
- * which has no row of its own is written through its child spans, which know its trace.
+ * Writes traces as plain text through the row service of the spans and the storage of the log
+ * lines. A span which has no row of its own is written through its child spans, which know its
+ * trace.
  */
 public class RawTraceRendererImpl implements RawTraceRenderer {
   private static final Logger log = LoggerFactory.getLogger(RawTraceRendererImpl.class);
@@ -144,13 +145,8 @@ public class RawTraceRendererImpl implements RawTraceRenderer {
   /** Writes every log line of the trace which the given filter accepts. */
   private void printLogLines(
       String traceId, Predicate<LogEventData> included, PrintWriterWrapper out, ZoneId tz) {
-    Long bucketMillis = spanRowService.findTraceBucket(traceId);
-    if (bucketMillis == null) {
-      return;
-    }
     logLinesIoService.pump(
         traceId,
-        bucketMillis,
         event -> {
           if (included.test(event)) {
             printLogLine(event, out, tz);

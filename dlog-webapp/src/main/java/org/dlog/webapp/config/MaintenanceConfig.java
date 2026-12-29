@@ -24,8 +24,7 @@ public class MaintenanceConfig {
       LogLinesIoService logLinesIoService,
       StoredLogsService storedLogsService,
       StoredLogsSizeCache storedLogsSizeCache,
-      @Value("${maintenance.cleanup.maxage-days:45}") int maxAgeDays,
-      @Value("${logdata.storage.base-path}") String basePath,
+      @Value("${maintenance.cleanup.maxage-days}") int maxAgeDays,
       @Value("${maintenance.max-logs-size}") String maxLogsSize) {
     return new LogsCleanUpScheduledTaskImpl(
         spanRowService,
@@ -33,7 +32,6 @@ public class MaintenanceConfig {
         logLinesIoService,
         storedLogsSizeCache,
         Duration.ofDays(maxAgeDays),
-        HumanReadableSize.humanReadableSizeToByteCount(maxLogsSize),
-        basePath);
+        HumanReadableSize.humanReadableSizeToByteCount(maxLogsSize));
   }
 }

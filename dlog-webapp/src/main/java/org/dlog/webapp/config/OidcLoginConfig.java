@@ -24,7 +24,7 @@ public class OidcLoginConfig {
 
   @Bean
   GrantedAuthoritiesMapper oidcAuthoritiesMapper(
-      @Value("${dlog.security.oidc.group-claims:groups,cognito:groups,roles}") String groupClaims) {
+      @Value("${dlog.security.oidc.group-claims}") String groupClaims) {
     List<String> claims =
         Arrays.stream(groupClaims.split(","))
             .map(String::trim)

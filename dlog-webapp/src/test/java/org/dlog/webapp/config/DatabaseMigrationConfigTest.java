@@ -16,6 +16,7 @@ import liquibase.resource.ClassLoaderResourceAccessor;
 import liquibase.resource.ResourceAccessor;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Profile;
+import org.springframework.util.StringUtils;
 
 class DatabaseMigrationConfigTest {
 
@@ -23,51 +24,33 @@ class DatabaseMigrationConfigTest {
 
   @Test
   void masterChangelogParsesAllChangesets() throws Exception {
-    ResourceAccessor resourceAccessor = new ClassLoaderResourceAccessor();
+    // WHEN: the master changelog is parsed
+    DatabaseChangeLog changeLog = parseMasterChangelog();
 
-    DatabaseChangeLog changeLog =
-        ChangeLogParserFactory.getInstance()
-            .getParser(MASTER_CHANGELOG, resourceAccessor)
-            .parse(MASTER_CHANGELOG, new ChangeLogParameters(), resourceAccessor);
-
-    // Ordered id list instead of a count: adding a changeset means adding a line here, so the
-    // list acts as a checklist (a bare count was missed when 005 and 006 were added)
-    List<String> expectedIds =
-        List.of(
-            "001-create-schema",
-            "002-add-no-trace-id",
-            "003-add-search-indexes",
-            "003-add-action-trgm-index",
-            "004-add-tenant-id",
-            "005-prune-spans-indexes",
-            "006-nullable-parent-span-id",
-            "007-add-bucket",
-            "008-add-exception-roots-index-postgresql",
-            "008-add-exception-roots-index-mariadb",
-            "009-add-exception-roots-user-indexes-postgresql",
-            "009-add-exception-roots-user-indexes-mariadb",
-            "010-add-filtered-stack-trace-example",
-            "011-create-own-code-packages",
-            "012-drop-snooze-alerts");
+    // THEN: the whole schema is created by the single script, which runs on an empty database only
+    List<String> expectedIds = List.of("001-create-schema");
     assertEquals(expectedIds, changeLog.getChangeSets().stream().map(ChangeSet::getId).toList());
   }
 
   @Test
-  void masterChangelogIncludesSchemaFilesInOrder() throws IOException {
-    String master = readMasterResource();
-    List<String> includes =
-        List.of(
-            "changes/001-create-schema.yaml",
-            "changes/002-add-no-trace-id.yaml",
-            "changes/003-add-search-indexes.yaml",
-            "changes/004-add-tenant-id.yaml");
+  void changesetsCarryNoComments() throws Exception {
+    // WHEN: the master changelog is parsed
+    DatabaseChangeLog changeLog = parseMasterChangelog();
 
-    int previousPosition = -1;
-    for (String include : includes) {
-      int currentPosition = master.indexOf(include);
-      assertTrue(currentPosition > previousPosition, "Missing or out-of-order include: " + include);
-      previousPosition = currentPosition;
-    }
+    // THEN: no changeset carries a comment, which the binding rules forbid in migration scripts
+    List<String> commentedIds =
+        changeLog.getChangeSets().stream()
+            .filter(changeset -> StringUtils.hasText(changeset.getComments()))
+            .map(ChangeSet::getId)
+            .toList();
+    assertEquals(List.of(), commentedIds);
+  }
+
+  @Test
+  void masterChangelogIncludesTheSchemaScript() throws IOException {
+    String master = readMasterResource();
+
+    assertTrue(master.contains("file: changes/001.yaml"), "Missing include of the schema script");
     assertTrue(master.contains("objectQuotingStrategy: QUOTE_ONLY_RESERVED_WORDS"));
   }
 
@@ -80,6 +63,13 @@ class DatabaseMigrationConfigTest {
     assertEquals("db-mariadb", mariadbProfile.value()[0]);
     assertNotNull(postgresqlProfile);
     assertEquals("db-postgresql", postgresqlProfile.value()[0]);
+  }
+
+  private static DatabaseChangeLog parseMasterChangelog() throws Exception {
+    ResourceAccessor resourceAccessor = new ClassLoaderResourceAccessor();
+    return ChangeLogParserFactory.getInstance()
+        .getParser(MASTER_CHANGELOG, resourceAccessor)
+        .parse(MASTER_CHANGELOG, new ChangeLogParameters(), resourceAccessor);
   }
 
   private static String readMasterResource() throws IOException {

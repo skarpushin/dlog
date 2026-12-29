@@ -20,7 +20,8 @@ application:
 * `login-oidc`: OAuth 2.0/OIDC browser login. Configure a client registration using the Spring Boot
   properties `spring.security.oauth2.client.registration` and
   `spring.security.oauth2.client.provider`. The login callback URL is
-  `/login/oauth2/code/{registrationId}`. A claim named `groups`, `cognito:groups` or `roles` that
+  `/login/oauth2/code/{registrationId}`. A claim named in `dlog.security.oidc.group-claims`
+  (`groups`, `cognito:groups` and `roles` in the shipped `application.properties`) that
   contains `ADMIN` or `ROLE_ADMIN` is mapped to `ROLE_ADMIN`; a claim that contains `DLOG` or
   `ROLE_DLOG` is mapped to `ROLE_DLOG`.
 
@@ -49,10 +50,11 @@ spring:
 
 ### Database profile
 
-The database schema is managed by Liquibase. Migrations are stored in
-`dlog-webapp/src/main/resources/db/changelog/db.changelog-master.yaml` and are applied automatically
-when the application starts. Do not copy the old SQL files into the database container: the
-application, rather than the database image, owns schema upgrades.
+The database schema is managed by Liquibase. The whole schema is created by one script,
+`dlog-webapp/src/main/resources/db/changelog/changes/001.yaml`, which
+`dlog-webapp/src/main/resources/db/changelog/db.changelog-master.yaml` includes and the application
+applies when it starts. Do not copy the old SQL files into the database container: the
+application, rather than the database image, owns the schema.
 
 Configure the database with the normal Spring Boot datasource properties. The JDBC URL selects the
 database used by Liquibase; the application includes MariaDB and PostgreSQL JDBC drivers. Activate
@@ -75,11 +77,13 @@ A MariaDB or MySQL deployment uses the `db-mariadb` profile and a `jdbc:mariadb:
 `jdbc:mysql://...` URL; the bundled MariaDB driver understands both forms.
 
 For a fresh installation, create an empty database and grant the application user permission to
-create tables, indexes, constraints, and Liquibase's `DATABASECHANGELOG` tables. The initial
-changelog creates the complete schema and all indexes and constraints when the application starts.
-A database that DLog 1.9.0 or 1.10.0 migrated already has this schema and is kept with its data. A
-database migrated by an older version is not migrated by this changelog: the application stops at
-startup with a message. Start DLog 1.10.0 against such a database once, then start this version.
+create tables, indexes, constraints and Liquibase's `DATABASECHANGELOG` tables (on PostgreSQL also
+the `pg_trgm` extension). The script creates the complete schema, with all indexes and constraints,
+when the application starts. It runs on an empty database only: DLog 3.0.0 does not upgrade the
+database of an earlier version, and the application stops at startup with a message when the
+database holds the tables of one. Start DLog 3.0.0 on a new database and on a new
+`logdata.storage.base-path` folder instead; it cannot read the log files which earlier versions
+stored.
 
 With the `login-database` profile, create the first user after the application has started for the
 first time:
@@ -91,40 +95,55 @@ INSERT INTO authorities (username, authority) VALUES ('admin', 'ROLE_ADMIN');
 
 ### Logs storage, clean-up and retention
 
-Log message text is stored as one gzip-compressed JSONL file per trace under
+Log message text is stored as gzip-compressed JSONL lines in file shards under
 `logdata.storage.base-path` (default `log-data`), at the path
-`<base path>/<yyyy-MM-dd>/<first two characters of the trace ID>/<trace ID>`; the database keeps the
-span rows and exception tables that the Web UI queries.
+`<base path>/<yyyy-MM-dd>/<xy>/<index>.log`: the UTC date, then a folder named after the first two
+digits of the index, then the file named after the index, which carries a leading zero when it has a
+single digit. The index 5 gives `2026-12-24/05/05.log` and the index 123 gives `2026-12-24/12/123.log`.
+A file shard holds the lines of many traces: each of the `logs-persist.shards` persist workers writes
+its own file shard and closes it when it reaches `logdata.storage.shard-max-size` or the UTC date
+changes, so a trace whose lines keep arriving after that spans several file shards. Lines are written
+in blocks: a block grows in memory until it holds `logdata.storage.block-raw-size` bytes of lines or
+its oldest line is `logdata.storage.block-max-pending-age-seconds` seconds old, then it is compressed
+into one gzip member and appended to the file shard. A line can be read as soon as it is persisted,
+also while it is still in memory.
 
-A scheduled task runs every `maintenance.cleanup.interval-seconds` seconds (code default `60`,
-shipped `application.properties` sets the same value) and applies two clean-up passes:
+The database keeps the span rows and exception tables that the Web UI queries, and the table
+`file_shard_blocks`, the block directory: one row per trace and block which holds lines of the
+trace, with the position and the compressed size of the block, so that reading a trace decompresses
+only the blocks which hold its lines.
+
+A scheduled task runs every `maintenance.cleanup.interval-seconds` seconds (`60` in the shipped
+`application.properties`) and applies two clean-up passes:
 
 * **Size pass**: while the stored log files sum up to more than `maintenance.max-logs-size`, the
-  oldest traces are deleted until they are back under the limit. File sizes are summed as the
-  filesystem reports them; blocks allocated around small files are not counted, so a folder of many
-  small files can occupy more disk than this limit. The value is a human-readable size: a plain
-  byte count or `<n> KB`/`MB`/`GB` with a space before the unit (1024-based), for example `50 GB`
-  and not `50GB`. The property is required (no code default); the shipped `application.properties`
-  sets `10 GB`.
+  oldest closed file shards are deleted until the size is back under the limit. The file shard which
+  is still written to is never deleted. Together with a file shard go the span rows and exception
+  instances of every trace whose lines were stored only in that shard; a trace which also has lines
+  in a newer file shard keeps its rows, and its page shows the lines which are left. File sizes are
+  summed as the filesystem reports them. The value is a human-readable size: a plain byte count or
+  `<n> KB`/`MB`/`GB` with a space before the unit (1024-based), for example `50 GB` and not
+  `50GB`. The property is required (no code default); the shipped `application.properties` sets
+  `10 GB`.
 * **Age pass**: traces whose root span finished more than `maintenance.cleanup.maxage-days` days
-  ago are deleted. The code default is 45 days; the startup check rejects values of one day or
+  ago are deleted, and so is every file shard of a date which ended more than that long ago. The
+  shipped `application.properties` sets 45 days; the startup check rejects values of one day or
   less, so the smallest usable value is 2.
 
-Both passes delete whole traces: all span rows of the trace, its exception instance rows and its
-stored log file(s). The task is built to keep up with ingestion:
+Deleting a trace removes all its span rows, its exception instance rows and its rows of further
+file shards. The task is built to keep up with ingestion:
 
-* Traces are deleted in batched pages of 500, with a single `DELETE` query per table per page.
+* Index rows are deleted in batched pages of 500 traces, with a single `DELETE` query per table
+  per page; a file shard is deleted with one file operation.
 * The size pass starts from the cached folder size instead of re-scanning the folder on every run.
-  The cache is seeded once at startup and updated as files close or are deleted (see the
-  `GET /metrics` endpoint), and every run reports the bytes it freed back to that cache, so the
+  The cache is seeded once at startup and updated as blocks are written and files are deleted (see
+  the `GET /metrics` endpoint), and every run reports the bytes it freed back to that cache, so the
   next run does not delete the same over-the-limit amount again.
 * A short `fixedDelay` between runs (they never overlap) bounds how far the backlog can grow.
-* Every run logs the deleted traces/sec and freed bytes/sec rates.
+* Every run which deleted something logs the freed bytes/sec rate.
 
-Clean-up failures are logged as warnings and never stop the application. A failure to delete the
-log file(s) of one trace does not affect the other traces of the run; files of traces that are
-already gone from the database are removed by an orphan sweep (aged files whose trace IDs have no
-rows left, bounded per run), so the size cap stays enforceable.
+Clean-up failures are logged as warnings and never stop the application. A failure to delete one
+file shard does not affect the others of the run.
 
 The clean-up task and startup folder-size seed share Spring's scheduler:
 `spring.task.scheduling.pool.size` (the shipped `application.properties` sets `2`) keeps the seed
@@ -204,14 +223,14 @@ Trace model:
 * Each trace has one root span whose ID equals the trace ID and which has no parent span; child
   spans reference their parent span ID and form a tree. The number and nesting depth of child spans
   per trace is not limited by DLog.
-* Events per trace are not limited either: they are appended to the trace's log file. The practical
-  bounds are disk space and the retention settings above.
+* Events per trace are not limited either: they are appended to the stored lines of the trace. The
+  practical bounds are disk space and the retention settings above.
 * One event travels as a single zlib-compressed, length-prefixed frame: at most 64 KiB compressed
   and at most 640 KiB after decompression (10x cap). Larger events are rejected by the server's
   frame decoder and are not stored (a warning is logged).
 
 Stored fields are truncated to the database column widths before insert (the log message itself is
-never truncated: it lives in the trace's file):
+never truncated: it lives in the stored lines of the trace):
 
 | Field | Kept characters |
 |---|---|
@@ -231,12 +250,12 @@ Server ingestion and persistence:
   at least 1 000 permits are free again. The server never discards events to shed load; slow
   clients are slowed down instead. An event whose persistence fails is logged with its cause chain
   and dropped, while the other events of its batch are still persisted.
-* `logs-persist.shards` (default `4`): number of persist workers, each with its own lock; the same
-  number is also used to shard the trace file streams by trace ID.
+* `logs-persist.shards` (default `4`): number of persist workers, each with its own lock; the trace
+  ID decides which worker stores the lines of a trace, and every worker writes its own file shard.
 * `logs-persist.max-batch` (default `100`): maximum number of events one shard worker persists in
   a single batch.
-* Newly persisted events become visible to queries within about 2 seconds: span index updates and
-  file flushes are deferred to amortize writes.
+* Newly persisted events become visible to queries within about 2 seconds: span index updates are
+  deferred to amortize writes.
 
 Client-side tunables (appender pending-queue threshold and batching, sender retry pacing,
 reconnection behavior) are public fields of the client appenders and are documented in
@@ -315,7 +334,9 @@ Notes:
 * Published image tags are never overwritten, so rolling back means deploying a previous tag: point
   the `app` service of your compose file at `skarpushin/dlog:<previous-version>` and run
   `docker compose up -d`. Stored log data lives in the `log-data` volume and survives the
-  redeploy.
+  redeploy. Moving to 3.0.0 is the exception, because it needs an empty database and an empty
+  `log-data` volume: keep the previous database and volume until the data of the earlier version is
+  no longer needed (see [Database profile](#database-profile)).
 * [DEVOPS-DOCKERHUB.md](DEVOPS-dockerhub.md) describes how the image is built and published.
 
 ### Customizing the log ingestion config (netty-config.json)
@@ -362,7 +383,7 @@ file is missing or malformed.
 ### Adjusting log clean-up and retention
 
 Application properties control how much log data a deployment keeps (the size cap, the age limit
-and how often the clean-up task runs); they are described in
+and how often the clean-up task runs) and how its lines are stored; they are described in
 [Logs storage, clean-up and retention](#logs-storage-clean-up-and-retention). None of them is baked
 into the image in a fixed form: like any Spring Boot property they can be overridden from the
 environment, which is how you tune them when running the published image. The environment names are
@@ -374,6 +395,9 @@ the property names with dots and dashes turned into underscores (Spring Boot rel
 | `MAINTENANCE_CLEANUP_MAXAGE_DAYS` | `maintenance.cleanup.maxage-days` | `45` |
 | `MAINTENANCE_CLEANUP_INTERVAL_SECONDS` | `maintenance.cleanup.interval-seconds` | `60` |
 | `LOGDATA_STORAGE_BASE_PATH` | `logdata.storage.base-path` | `log-data` (`/home/java/log-data`, the `log_data` volume) |
+| `LOGDATA_STORAGE_SHARD_MAX_SIZE` | `logdata.storage.shard-max-size` | `5 MB` |
+| `LOGDATA_STORAGE_BLOCK_RAW_SIZE` | `logdata.storage.block-raw-size` | `1 MB` |
+| `LOGDATA_STORAGE_BLOCK_MAX_PENDING_AGE_SECONDS` | `logdata.storage.block-max-pending-age-seconds` | `60` |
 
 For example, to keep at most `50 GB` of stored logs, delete traces older than 30 days and check
 every 30 seconds:
@@ -392,17 +416,20 @@ Notes:
 
 * The values are read once at startup, so recreate the container after changing them
   (`docker compose up -d --force-recreate app`).
-* `MAINTENANCE_MAX_LOGS_SIZE` is a human-readable size: a plain byte count or `<n> KB`/`MB`/`GB`
-  with a space before the unit (`"50 GB"`, not `50GB`), and it must be greater than zero; the age
-  limit must be more than one day (the application refuses values of one day or less).
+* `MAINTENANCE_MAX_LOGS_SIZE`, `LOGDATA_STORAGE_SHARD_MAX_SIZE` and `LOGDATA_STORAGE_BLOCK_RAW_SIZE`
+  are human-readable sizes: a plain byte count or `<n> KB`/`MB`/`GB` with a space before the unit
+  (`"50 GB"`, not `50GB`), and they must be greater than zero; the age limit must be more than one
+  day (the application refuses values of one day or less), and
+  `LOGDATA_STORAGE_BLOCK_MAX_PENDING_AGE_SECONDS` must be greater than zero.
 * Changing `LOGDATA_STORAGE_BASE_PATH` moves where inside the container stored logs are written. If
   you point it away from `/home/java/log-data`, move the volume mount with it; otherwise the logs
   land in the container's writable layer and are lost when the container is recreated.
 * The clean-up task and the start-up calculation of the folder size share Spring's scheduler; if a
   running clean-up pass delays the calculation, raise `SPRING_TASK_SCHEDULING_POOL_SIZE` (the
   shipped value is `2`).
-* Each run that deletes something logs a line like `Cleanup deleted 12 traces, freed up 1 GB, ...`;
-  check `docker compose logs app` to confirm the settings took effect.
+* Each run that deletes something logs a line like
+  `Cleanup deleted 12 traces and 3 file shards, freed up 1 GB, ...`; check `docker compose logs app`
+  to confirm the settings took effect.
 
 ### Sizing the deployment for the expected workload
 
@@ -420,7 +447,6 @@ Input variables:
 | `S` | average spans per trace (span rows in the DB) | 1.03 | 4.36 |
 | `E` | average events per trace | 2 | 35.6 |
 | `J` | average stored JSON bytes per event (message text + ~400 B metadata) | 600 | 600 |
-| `D` | average trace duration, seconds | 0.02 | 0.15 |
 | `R` | retention, days | 45 | 45 |
 | `C` | concurrent ingestion connections (producer nodes * DLog appenders per node) | 150 | 150 |
 
@@ -429,10 +455,8 @@ Derived variables (all resource formulas below reference only these and the inpu
 | Variable | Formula | Example 1 | Example 2 |
 |---|---|---|---|
 | `EPS` | events per second = `T * E` | 6.4 | 706 |
-| `F` | allocated bytes per trace file = `4,096 * ceil(max(400, E * J / 8) / 4,096)` | 4,096 | 4,096 |
-| `N` | concurrently open log-file streams = `T * (D + 4)` (a stream closes 2-4 s after its last write) | 13 | 83 |
 | `H` | Java heap, GB = `0.75 + EPS / 10,000` | 0.75 | 0.82 |
-| `L` | stored logs over retention, GB = `T * 86,400 * R * F / (1024 * 1024 * 1024)` | ~48 | ~295 |
+| `L` | stored logs over retention, GB = `EPS * 86,400 * R * J / (8 * 1024 * 1024 * 1024)` (the lines of all traces are compressed together, assumed 8:1) | ~1.7 | ~192 |
 | `DB` | index DB size over retention, GB = `T * S * 86,400 * 700 * R / (1024 * 1024 * 1024)` | ~8.4 | ~220 |
 | `DB_DAY` | index DB growth per day, GB = `DB / R` | ~0.19 | ~4.9 |
 
@@ -441,15 +465,15 @@ Resource formulas:
 | Resource | Formula | Example 1 | Example 2 |
 |---|---|---|---|
 | app vCPU | `max(2, ceil(EPS / 3,000))`; +1 if "Log contains" search is used frequently | 2 | 2 |
-| `RAM_APP`, GB | `1.25 * (H + 0.0003 * (N + C) + 0.55)` | 1.69, round up to 2 | 1.80, round up to 2 |
+| `RAM_APP`, GB | `1.25 * (H + 0.0003 * C + 0.55)` | 1.68, round up to 2 | 1.77, round up to 2 |
 | `MaxRAMPercentage` | `H / RAM_APP * 100` | ~38% (of 2 GB) | ~41% (of 2 GB) |
 | `MaxDirectMemorySize`, MiB | `max(256, 8 * app vCPU + C / 8 + 64)` | 256 | 256 |
 | Postgres vCPU | `max(1, ceil(T * S / 250))` (each span costs ~4-5 statements: lookups, an insert and a deferred update) | 1 | 1 |
 | `RAM_DB`, GB | `max(2, 1 + 0.25 * DB_DAY)`, round up to the next instance size (keeps the newest ~6 hours of rows and indexes cached) | 2 | 2.2, round up to 4 |
-| `MAINTENANCE_MAX_LOGS_SIZE` | at least `L`, otherwise the size pass, not `R`, limits retention (shipped default `10 GB`) | `48 GB` | `295 GB` |
-| log-data volume, GB | `L * 1.5` | ~71 | ~442 |
+| `MAINTENANCE_MAX_LOGS_SIZE` | at least `L`, otherwise the size pass, not `R`, limits retention (shipped default `10 GB`) | `10 GB` (above `L`) | `192 GB` |
+| log-data volume, GB | `L * 1.5` | ~2.6 | ~288 |
 | DB volume, GB | `DB * 1.5 + 2` (`+ 2` for WAL; SSD-class IOPS) | ~15 | ~331 |
-| log-data inodes | `(T * 86,400 + 3,722) * R` (one file per trace plus the per-day folders; verify the filesystem supports it) | ~12.6M | ~77.4M |
+| log-data inodes | `L * 1024 / 5 + R` (one file per 5 MB file shard plus one folder per day) | ~400 | ~39,000 |
 
 The image sets both JVM options through the `JAVA_TOOL_OPTIONS` environment variable
 (`-XX:MaxRAMPercentage=40 -XX:MaxDirectMemorySize=256m`); override the variable to apply the values

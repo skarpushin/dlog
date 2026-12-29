@@ -321,7 +321,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
   <p class="lead">
     This page is an interactive map of the path that a log event takes: from a log call in a client application,
     through the open span and its context, the client library, the TCP connection and the DLog server, to the
-    trace file on disk and to the index in the database. Click any box to read what happens there.
+    file shards on disk and to the index in the database. Click any box to read what happens there.
   </p>
   <nav class="toc" aria-label="Page sections">
     <a href="#flow">Diagram</a>
@@ -416,7 +416,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
   <div class="sec-head">
     <h2 id="wire-title">Wire format</h2>
     <p>
-      One event is one frame on the TCP connection and, a moment later, one line in the trace file. Both carry
+      One event is one frame on the TCP connection and, a moment later, one line in a file shard on disk. Both carry
       the same JSON, with long fields cut to the width of their columns.
     </p>
   </div>
@@ -493,23 +493,23 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
   <div class="sec-head">
     <h2 id="storage-title">On disk and in the database</h2>
     <p>
-      The text of the logs lives on disk, in one compressed file per trace. The database keeps only what the Web
-      UI searches and lists: one row per span and the exception tables.
+      The text of the logs lives on disk, in file shards which many traces share. The database keeps only what the
+      Web UI searches and lists: one row per span, the exception tables and the directory of the blocks on disk.
     </p>
   </div>
   <div class="two-col">
     <div>
       <h3>Disk: <code>logdata.storage.base-path</code> (default <code>log-data</code>)</h3>
 <pre class="tree-pre" style="margin-top:8px"><code>log-data/
-└── <span class="hl">2026-12-24</span>/          <span class="dim">UTC date of the trace's bucket</span>
-    ├── Kd/
-    │   ├── <span class="hl">Kd7Q_2mA</span>      <span class="dim">gzip · one JSON line per event</span>
-    │   └── Kd7Q_2mA_1    <span class="dim">used only if that name is taken</span>
-    └── hT/
-        └── hT6n_0Bq</code></pre>
+└── <span class="hl">2026-12-24</span>/          <span class="dim">UTC date</span>
+    ├── <span class="hl">05</span>/
+    │   └── <span class="hl">05.log</span>      <span class="dim">gzip members · one JSON line per event</span>
+    └── <span class="hl">12</span>/
+        └── <span class="hl">123.log</span>    <span class="dim">each shard worker writes its own file</span></code></pre>
       <p style="margin-top:10px; font-size:13.5px">
-        The name of the folder is the first two characters of the trace id, and the name of the file is the trace
-        id. The stream of a trace stays open for 2 to 4 seconds after its last line. Then it is flushed and closed.
+        Each of the four shard workers writes its own file shard, which holds the lines of many traces. The folder under
+        the date carries the first two digits of the index of the file, so that no folder holds too many files. A file
+        shard is closed when it reaches 5 MB or when the UTC date changes, and the next one gets the next index.
       </p>
     </div>
     <div>
@@ -529,7 +529,15 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
             <li>action · user_id · ip</li>
             <li>tenant_id</li>
             <li>has_exception · no_trace_id</li>
-            <li>bucket <span>locates the file</span></li>
+          </ul>
+        </div>
+        <div class="tcard">
+          <h4>file_shard_blocks</h4>
+          <p>Each trace which has lines in a block written to disk has one row for that block. This table is the block directory.</p>
+          <ul>
+            <li>trace_id</li>
+            <li>file_shard_date · file_shard_index</li>
+            <li>block_offset · compressed_size</li>
           </ul>
         </div>
         <div class="tcard">
@@ -570,10 +578,10 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     <table class="tbl">
       <thead><tr><th></th><th>In the database</th><th>On disk</th></tr></thead>
       <tbody>
-        <tr><td>One event</td><td>It has no row of its own. It creates or adjusts the row of its span, which is written about 2 seconds later.</td><td>One JSON line is appended to the file of its trace.</td></tr>
-        <tr><td>A span, which the server derives from its events</td><td>It has one row in <code>spans</code>.</td><td>Its lines are part of the file of the trace.</td></tr>
+        <tr><td>One event</td><td>It has no row of its own. It creates or adjusts the row of its span, which is written about 2 seconds later.</td><td>One JSON line is appended to the lines which the shard worker of the trace writes to its file shard.</td></tr>
+        <tr><td>A span, which the server derives from its events</td><td>It has one row in <code>spans</code>.</td><td>Its lines are among the lines of the file shards of the trace.</td></tr>
         <tr><td>An exception</td><td>It has one row in <code>exception_instances</code>. Each distinct stack trace has one row in <code>exception_hashes</code>.</td><td>The whole chain, with its stack traces, is inside the line of the event.</td></tr>
-        <tr><td>A trace</td><td>It has no row of its own. A trace is the set of spans that share a trace id.</td><td>It has one gzip file.</td></tr>
+        <tr><td>A trace</td><td>It has no row of its own. A trace is the set of spans that share a trace id. The rows of its spans name the file shard of its lines.</td><td>Its lines are in one file shard, or in several when they kept arriving after a file shard was closed.</td></tr>
       </tbody>
     </table>
   </div>
@@ -626,8 +634,8 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     { id: 'shards', cls: 'n-server', x: 464, y: 516, w: 176, h: 72, title: 'Shard workers', lines: ['four, one per trace shard', 'in batches of up to 100'] },
     { id: 'persist', cls: 'n-server', x: 664, y: 516, w: 392, h: 72, title: 'Persist one event' },
     { id: 'ownlogs', cls: 'n-server n-ext', x: 40, y: 616, w: 260, h: 72, title: "DLog's own logs", lines: ['the server sends its own logs to itself', 'by a method call, without TCP or permits'] },
-    { id: 'disk', cls: 'n-store', x: 664, y: 616, w: 188, h: 72, title: 'Disk', lines: ['one gzip file per trace', 'one JSON line per event'] },
-    { id: 'db', cls: 'n-store', x: 876, y: 616, w: 180, h: 72, title: 'Database', lines: ['spans, exception_hashes,', 'exception_instances'] },
+    { id: 'disk', cls: 'n-store', x: 664, y: 616, w: 188, h: 72, title: 'Disk', lines: ['file shards of 5 MB,', 'one JSON line per event'] },
+    { id: 'db', cls: 'n-store', x: 876, y: 616, w: 180, h: 72, title: 'Database', lines: ['spans, file_shard_blocks,', 'exception tables'] },
     { id: 'webui', cls: 'n-server', x: 664, y: 716, w: 188, h: 56, title: 'Web UI', lines: ['lists traces and reads lines'] },
     { id: 'cleanup', cls: 'n-server', x: 876, y: 716, w: 180, h: 56, title: 'Clean-up', lines: ['applies age and size limits'] }
   ];
@@ -641,8 +649,8 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     { id: 'persist-file', parent: 'persist', x: 958, y: 548, w: 86, h: 28, title: 'file line' }
   ];
   const NOTES = [
-    { id: 'note-vis', x: 324, y: 616, w: 316, h: 72, title: 'Events appear within about 2 seconds', lines: ['Span-row updates and file closes wait up to', '2 seconds, so that many writes become few.'] },
-    { id: 'note-ret', x: 40, y: 716, w: 600, h: 56, title: 'Retention deletes whole traces', lines: ['when the root span is older than 45 days, or the stored files outgrow the size cap (10 GB by default)'] }
+    { id: 'note-vis', x: 324, y: 616, w: 316, h: 72, title: 'Events appear within about 2 seconds', lines: ['Span-row updates wait up to 2 seconds,', 'so that many writes become few.'] },
+    { id: 'note-ret', x: 40, y: 716, w: 600, h: 56, title: 'Retention deletes whole file shards and traces', lines: ['when the root span is older than 45 days, or the stored files outgrow the size cap (10 GB by default)'] }
   ];
   const SCOPE_IDS = ['scope-manual', 'scope-scheduled', 'scope-aop', 'scope-http'];
   const EDGES = [
@@ -1084,7 +1092,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       list: [
         'The shard is <code>floorMod(traceId.hashCode(), shards)</code>. <code>logs-persist.shards</code> defaults to 4.',
         'Each shard has a queue and a worker thread named <code>dlog-persist-shard-N</code>. A worker takes one event, adds up to <code>logs-persist.max-batch</code> more (default 100) and hands the batch to <code>LogsPersistService.persistAll</code>.',
-        'Each shard owns its own lock, span cache and file streams, so traces of different shards are persisted concurrently.',
+        'Each shard owns its own lock, span cache and file shard, so traces of different shards are persisted concurrently.',
         'A batch is validated before any of its events is stored. One invalid event drops the whole batch, and a log line names the number of events affected. An event that fails while it is stored is logged with its cause chain and skipped. The other events of the batch are still persisted.'
       ],
       see: ['ingest-permits', 'persist', 'ownlogs']
@@ -1093,11 +1101,12 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     'persist': {
       short: 'Persist one event',
       kicker: 'LogsPersistServiceImpl · org.dlog.webapp.logs_persister',
-      summary: 'The persistence of one event has three parts: it registers the exception of the event, if there is one; it creates or refreshes the row of its span; and it appends a line to the file of its trace.',
+      summary: 'The persistence of one event has three parts: it registers the exception of the event, if there is one; it creates or refreshes the row of its span; and it appends a line to the stored lines of its trace.',
       list: [
         '<code>LogsPersistServiceImpl</code> is not transactional on purpose, because the updates of span rows are delayed.',
+        'The events of a batch are stored in three steps together: their exception hashes are looked up and registered, their new span rows are inserted with one statement batch, and then the lines are appended one event after the other.',
         'A worker of a shard hands the events of its batch to <code>persistAll</code>. The batch is validated first, and one invalid event drops the whole batch. An event that fails later, while it is stored, is logged and skipped on its own.',
-        'The text of the log message is never stored in the database. It goes to the file in full.'
+        'The text of the log message is never stored in the database. It goes to the file shard in full.'
       ],
       see: ['persist-validate', 'persist-exceptions', 'persist-span', 'persist-file', 'disk', 'db']
     },
@@ -1124,8 +1133,8 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       list: [
         'The hash is a SHA-256 over the classes of the exception chain and their stack frames, each with its source location. Messages are left out, because a message carries data of one particular run. The frames through which the JDK calls a method by reflection are left out too, and generated class names (proxies, lambdas) lose their run-specific counters, so that the same exception gets the same hash in every run of the application.',
         'The own code packages, configured on the page <em>Own code packages</em>, take no part in the hash. They decide which frames the filtered stack trace shows, so an exception with another root cause stays a separate exception even when it passes through the same frames of the own code.',
-        '<code>exception_hashes</code> gets one row per hash, inserted the first time it is seen. <code>last_seen_at</code> is refreshed at most once per 2 seconds.',
-        '<code>exception_instances</code> gets one row per occurrence, with the trace, the span, the user, the service, the version, the action and the time.'
+        '<code>exception_hashes</code> gets one row per hash, inserted the first time it is seen. A batch looks up the hashes which it does not know yet with one query. <code>last_seen_at</code> is refreshed at most once per 2 seconds.',
+        '<code>exception_instances</code> gets one row per occurrence, with the trace, the span, the user, the service, the version, the action and the time. The occurrences of a batch are inserted with one statement batch.'
       ],
       see: ['db', 'webui']
     },
@@ -1137,22 +1146,23 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       summary: 'The first event of a span inserts the row of that span. Later events adjust the row. They update the earliest and the latest time, and they fill in the fields that were still empty.',
       list: [
         '<code>spans.id</code> is the span id. The row stores the trace id, the parent span id, service name and version, node IP and name, action, user, IP, tenant, and the times of the first and the last event.',
+        'A batch looks up the span rows which it does not know yet with one query, and it inserts the rows which are missing with one statement batch.',
         '<code>has_exception</code> becomes true as soon as an event of the span carries an exception. <code>no_trace_id</code> marks the spans of the fallback trace id.',
-        '<code>bucket</code> is the time anchor of the trace, and it decides the folder of the trace file. The server takes the bucket of the parent span if that span already has a row. Otherwise it takes the bucket of the trace, and if the trace has no bucket yet, it takes the time of this event.',
-        'Updates are debounced: a changed row is written about 2 seconds after its last change, and after one minute at the latest. A busy span then costs one UPDATE per period instead of one per line. DLog accepts that a crash can lose such an update.',
+        'Updates are debounced: a changed row is written about 2 seconds after its last change, and after one minute at the latest. A busy span then costs one UPDATE per period instead of one per line. The updates which fall due at the same time are written with one statement batch. DLog accepts that a crash can lose such an update.',
         'Span rows are cached per shard for 2 seconds to save SELECTs.'
       ],
       see: ['db', 'disk', 'webui']
     },
 
     'persist-file': {
-      title: 'Append the line to the trace file',
+      title: 'Append the line to the file shard',
       short: 'File line',
-      kicker: 'LogLinesIoServiceFileBasedImpl.persistLogEvent',
-      summary: 'The whole event is appended as one JSON line to the file of its trace.',
+      kicker: 'LogLinesIoServiceShardFilesImpl.persistLogEvent',
+      summary: 'The whole event is appended as one JSON line to the pending lines of the shard worker of its trace.',
       list: [
         'The write happens under the lock of the shard, so the lines of a trace are written in the order the events arrived.',
-        'The stream is not flushed per line. Writes are deferred so that a busy trace costs one flush and one close instead of one per line. The reader therefore expects a file that is still open to end early. The <em>Disk</em> box describes the layout and the close.'
+        'The pending lines stay in memory until they hold 1 MB or their oldest line is 60 seconds old. Then they are compressed into one gzip member and appended to the file shard of the worker, together with one row per trace in <code>file_shard_blocks</code>.',
+        'A reader gets the lines which are still pending from memory, so a line can be read as soon as it is persisted. The <em>Disk</em> box describes the layout and the blocks.'
       ],
       see: ['disk']
     },
@@ -1174,19 +1184,21 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
 
     'disk': {
       short: 'Disk',
-      kicker: 'LogLinesIoServiceFileBasedImpl',
-      summary: 'The text of the logs lives on disk only: one gzip-compressed file per trace with one JSON line per event.',
+      kicker: 'LogLinesIoServiceShardFilesImpl',
+      summary: 'The text of the logs lives on disk only: file shards with one JSON line per event, and the lines of many traces in one file.',
       facts: [
         ['Base path', 'The base path is <code>logdata.storage.base-path</code>, <code>log-data</code> by default.'],
-        ['Path', '<code>&lt;base-path&gt;/&lt;yyyy-MM-dd&gt;/&lt;first two characters of the trace id&gt;/&lt;trace id&gt;</code>.'],
-        ['Date', 'The UTC date of the bucket of the trace.'],
-        ['Content', 'A gzip stream. Each line is one <code>LogEventData</code> as JSON.'],
-        ['File name', 'The file is named after the trace id. If that name is taken, the next free name <code>&lt;trace id&gt;_1</code>, <code>_2</code>, ... is used.']
+        ['Path', '<code>&lt;base-path&gt;/&lt;yyyy-MM-dd&gt;/&lt;xy&gt;/&lt;index&gt;.log</code>, where <code>xy</code> is the index with a leading zero when it has a single digit, cut to its first two digits: <code>2026-12-24/05/05.log</code> and <code>2026-12-24/12/123.log</code>.'],
+        ['Date', 'The UTC date on which the file shard was opened. The file shard is closed when the UTC date changes.'],
+        ['Content', 'Gzip members, one per block of lines. Each line is one <code>LogEventData</code> as JSON.'],
+        ['File name', 'Each shard worker writes its own file shard and takes the next free number of the date. A file shard is closed when it reaches <code>logdata.storage.shard-max-size</code> (5 MB).']
       ],
       list: [
-        'The stream of a trace stays open for 2 to 4 seconds after its last line and is then flushed and closed, so a busy trace costs one open and one close instead of one per line.',
-        'A file that is still being written ends without the gzip trailer. Readers expect that and serve the lines they can read.',
-        'Nothing is indexed here. The <em>Log contains</em> search reads files, so narrow the filters first.'
+        'The lines of a worker are kept in memory as one pending block until it holds <code>logdata.storage.block-raw-size</code> (1 MB) or its oldest line is <code>logdata.storage.block-max-pending-age-seconds</code> (60) old. Then the block is compressed into one gzip member and appended to the file shard.',
+        'Each block is recorded in <code>file_shard_blocks</code> with one row per trace which has lines in it, naming the file shard, the position and the compressed size of the block. Reading a trace decompresses only the blocks of that trace, and it reads the pending lines from memory.',
+        'A trace whose lines keep arriving after its file shard was closed continues in a newer file shard. Every block of the trace has its rows in the block directory, so every line of the trace is found.',
+        'A file shard which the clean-up deleted is skipped, and the page of the trace shows the lines which are left.',
+        'The <em>Log contains</em> search reads each file shard once, so narrow the filters first.'
       ],
       see: ['db', 'webui', 'cleanup']
     },
@@ -1194,17 +1206,18 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     'db': {
       short: 'Database',
       kicker: 'MariaDB or PostgreSQL · schema created by Liquibase',
-      summary: 'The database keeps what the Web UI searches and lists: one row per span, and the exception tables.',
+      summary: 'The database keeps what the Web UI searches and lists: one row per span, the exception tables and the directory of the blocks on disk.',
       factsTitle: 'Tables',
       facts: [
         ['spans', 'Each span has one row. This table is the logs index.'],
+        ['file_shard_blocks', 'Each trace which has lines in a block written to disk has one row for that block, with the file shard, the position and the size of the block.'],
         ['exception_hashes', 'Each distinct exception has one row, with the hash, the examples and <code>last_seen_at</code>.'],
         ['exception_instances', 'Each logged exception has one row, with <code>exception_id</code>, <code>seen_at</code>, trace, span, user, service, version and action.'],
         ['own_code_packages', 'The base packages of the own code of the services.'],
         ['users · authorities', 'These tables hold the logins of the Web UI when the <code>login-database</code> profile is active.']
       ],
       list: [
-        'The log message text is never stored here. It is only in the trace file.',
+        'The log message text is never stored here. It is only in the file shards.',
         'A span row is about 700 bytes. <code>README-server.md</code> has the formulas to size a deployment.'
       ],
       see: ['disk', 'webui', 'persist-span']
@@ -1213,12 +1226,12 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     'webui': {
       short: 'Web UI',
       kicker: 'IndexController · TraceController · TraceLogsController · ExceptionsController',
-      summary: 'The Web UI combines both stores: the list and the filters come from the database, and the lines come from the files.',
+      summary: 'The Web UI combines both stores: the list and the filters come from the database, and the lines come from the file shards.',
       list: [
         'The traces list reads <code>spans</code>, by default the root spans only, and it is filtered by time, service, action, tenant and user. The user filter matches the user name or the IP address. <em>Only exceptions</em> keeps the traces that have exceptions.',
-        'The trace page shows the span rows of the trace as a tree that follows the parent span ids, and it shows the events that it reads line by line from the trace file.',
+        'The trace page shows the span rows of the trace as a tree that follows the parent span ids, and it shows the events that it reads line by line from the file shards of the trace, block by block.',
         'The exceptions pages show <code>exception_hashes</code> together with <code>exception_instances</code>. The backend computes the frames of the own code from <code>own_code_packages</code>.',
-        'Fresh events appear within about 2 seconds, because span updates and file closes are deferred.'
+        'Fresh events appear within about 2 seconds, because span updates are deferred. Their lines are readable at once.'
       ],
       see: ['db', 'disk', 'persist-span']
     },
@@ -1226,15 +1239,17 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     'cleanup': {
       short: 'Clean-up',
       kicker: 'LogsCleanUpScheduledTaskImpl',
-      summary: 'A scheduled task keeps the storage within two limits. It deletes whole traces.',
+      summary: 'A scheduled task keeps the storage within two limits. It deletes whole file shards and whole traces.',
       facts: [
         ['Runs', 'The task runs every <code>maintenance.cleanup.interval-seconds</code>, 60 by default.'],
-        ['Size pass', 'While the stored files exceed <code>maintenance.max-logs-size</code> (10 GB in the shipped configuration), the task deletes the oldest traces.'],
-        ['Age pass', 'The task deletes the traces whose root span finished more than <code>maintenance.cleanup.maxage-days</code> (45) ago.']
+        ['Size pass', 'While the stored files exceed <code>maintenance.max-logs-size</code> (10 GB in the shipped configuration), the task deletes the oldest closed file shards.'],
+        ['Age pass', 'The task deletes the traces whose root span finished more than <code>maintenance.cleanup.maxage-days</code> (45) ago, and the file shards of the dates which ended more than that long ago.']
       ],
       list: [
-        'A deleted trace loses its span rows, its exception instance rows and its files. Exception hashes are shared and stay.',
-        'Traces are deleted in pages of 500, with one DELETE per table per page.',
+        'The file shard which is still written to is never deleted.',
+        'A deleted file shard takes the span rows and the exception instance rows of every trace whose lines were stored only in it. A trace which also has lines in a newer file shard keeps its rows, and its page shows the lines which are left. Exception hashes are shared and stay.',
+        'A deleted trace loses its span rows, its exception instance rows and its rows of further file shards.',
+        'Index rows are deleted in pages of 500 traces, with one DELETE per table per page.',
         'A failed clean-up is logged as a warning and never stops the application.'
       ],
       see: ['disk', 'db']
@@ -1249,7 +1264,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     'mdc': 'Context in the SLF4J MDC',
     'queue': 'Queue and sender thread',
     'mapper': 'Mapper: the wire event',
-    'disk': 'Disk: one file per trace',
+    'disk': 'Disk: file shards of many traces',
     'db': 'Database: the index'
   };
   /* ================================================================== *
@@ -1347,27 +1362,27 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         },
         {
           where: 'Server · persist', lit: ['shards', 'persist', 'persist-validate', 'persist-span', 'persist-file', 'disk', 'db'], via: [['shards', 'persist'], ['persist-span', 'db'], ['persist-file', 'disk']],
-          caption: '<strong>The worker persists the event.</strong> Validation passes. There is no exception, so the exception tables are skipped. This is the first event of span <code>x8Tb_5Nc</code>, so the row of that span is inserted. The whole event is appended to the trace file. The permit is returned.',
+          caption: '<strong>The worker persists the event.</strong> Validation passes. There is no exception, so the exception tables are skipped. This is the first event of span <code>x8Tb_5Nc</code>, so the row of that span is inserted. The whole event is appended to the pending lines of the worker, which go to its file shard. The permit is returned.',
           state: st.code('Database · spans', "INSERT INTO spans (id, parent_span_id, trace_id,\n  started_at, finished_at, service_name, …)\nVALUES ('x8Tb_5Nc', 'Kd7Q_2mA', 'Kd7Q_2mA',\n  1798106400004, 1798106400004, 'orders-service', …)") +
-            st.code('Disk · append', 'log-data/2026-12-24/Kd/Kd7Q_2mA\n{"traceId":"Kd7Q_2mA","spanId":"x8Tb_5Nc",…,"message":"Order 42 loaded"}') +
+            st.code('Disk · pending lines of dlog-persist-shard-2', '→ log-data/2026-12-24/01/01.log\n{"traceId":"Kd7Q_2mA","spanId":"x8Tb_5Nc",…,"message":"Order 42 loaded"}') +
             st.kv('Permit', [['returned', '2 314 of 10 000 taken']])
         },
         {
           where: 'Server · 2 seconds later', lit: ['persist-span', 'persist-file', 'disk', 'db'],
-          caption: '<strong>About two seconds pass.</strong> The WARN event of the same span, logged 5 ms later, moved <code>finished_at</code> and raised <code>has_exception</code>. That row update was held back and is written now. The trace file, silent for 2 seconds, is flushed and closed.',
+          caption: '<strong>About two seconds pass.</strong> The WARN event of the same span, logged 5 ms later, moved <code>finished_at</code> and raised <code>has_exception</code>. That row update was held back and is written now. The lines of the trace were readable all along: the reader gets the lines which are still pending from memory.',
           state: st.code('Database · spans', "UPDATE spans\nSET finished_at = 1798106400009, has_exception = true\nWHERE id = 'x8Tb_5Nc'") +
-            st.code('Disk', 'log-data/2026-12-24/Kd/Kd7Q_2mA\n5 lines · gzip trailer written · stream closed')
+            st.code('Disk', 'log-data/2026-12-24/01/01.log\n5 lines of the trace, still pending · written within 60 s')
         },
         {
           where: 'Server · Web UI', lit: ['webui', 'db', 'disk'], via: [['db', 'webui'], ['disk', 'webui']],
-          caption: '<strong>A developer opens the trace.</strong> The page lists the spans from the database as a tree and reads the lines from the file.',
+          caption: '<strong>A developer opens the trace.</strong> The page lists the spans from the database as a tree. The block directory names the blocks which hold the lines of the trace, and the page reads those lines.',
           state: st.code('Trace Kd7Q_2mA', 'Kd7Q_2mA  GET /api/orders/42        .000 → .040\n├─ x8Tb_5Nc  load order             .004 → .009  ⚠\n│  ├─ m3Zp_9Qr  GET /api/payments/…  .006  payments-service\n│  └─ q1Wc_7Ld  send receipt email   .062  thread mail-1\n└─ p9Rt_2Ks  audit order view        .011')
         },
         {
           where: 'Server · clean-up', lit: ['cleanup', 'db', 'disk'], via: [['db', 'cleanup'], ['disk', 'cleanup']],
-          caption: '<strong>45 days pass.</strong> The root span finished more than <code>maxage-days</code> ago. The clean-up task deletes the span rows, the exception rows and the file of the trace.',
+          caption: '<strong>45 days pass.</strong> The root span finished more than <code>maxage-days</code> ago. The clean-up task deletes the span rows and the exception rows of the trace, and the file shards which nobody wrote to for that long.',
           state: st.kv('Clean-up task', [
-            ['spans', '5 rows deleted'], ['exception_instances', '1 row deleted'], ['file', 'Kd/Kd7Q_2mA deleted'], ['exception_hashes', 'kept, it is shared']
+            ['spans', '5 rows deleted'], ['exception_instances', '1 row deleted'], ['file shard', '2026-12-24/01/01.log deleted'], ['exception_hashes', 'kept, it is shared']
           ])
         }
       ]
@@ -1399,9 +1414,9 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
           state: st.code('spans', "id          finished_at      has_exception\nx8Tb_5Nc    1798106400009   true")
         },
         {
-          where: 'Server · file', lit: ['persist-file', 'disk'], via: [['persist-file', 'disk']],
-          caption: '<strong>The full chain goes to the file.</strong> The line of the event carries every cause with every stack trace row. The database keeps only the hash and the examples.',
-          state: st.code('Disk · line 5 of Kd/Kd7Q_2mA', '{"traceId":"Kd7Q_2mA","spanId":"x8Tb_5Nc",…,\n "severity":"WARN","message":"Stock check timed out",\n "exceptionsChain":[{"exceptionClass":"com.acme.orders.StockCheckException",…}]}')
+          where: 'Server · file shard', lit: ['persist-file', 'disk'], via: [['persist-file', 'disk']],
+          caption: '<strong>The full chain goes to the file shard.</strong> The line of the event carries every cause with every stack trace row. The database keeps only the hash and the examples.',
+          state: st.code('Disk · line 5 of the trace in 2026-12-24/01/01.log', '{"traceId":"Kd7Q_2mA","spanId":"x8Tb_5Nc",…,\n "severity":"WARN","message":"Stock check timed out",\n "exceptionsChain":[{"exceptionClass":"com.acme.orders.StockCheckException",…}]}')
         },
         {
           where: 'Server · Web UI', lit: ['webui', 'db', 'disk'], via: [['db', 'webui'], ['disk', 'webui']],
@@ -1555,7 +1570,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       ['', 'The context of the thread: the current span and the MDC', 'var(--c-ctx)'],
       ['', 'The network', 'var(--c-net)'],
       ['', 'The DLog server', 'var(--c-server)'],
-      ['', 'Storage: the trace files and the database', 'var(--c-store)'],
+      ['', 'Storage: the file shards and the database', 'var(--c-store)'],
       ['dashed', 'Outside DLog: the request, another service, or an entry that skips the network', 'var(--c-ext)']
     ];
     panel.innerHTML =
@@ -1678,7 +1693,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       '<h3>Context carried by every event of the span</h3><div class="chips">' +
       chip('action', s.action) + chip('user', s.user) + chip('IP', s.ip) + chip('tenant', s.tenant) + '</div>' +
       (s.note ? '<p class="note-p" style="border-color:var(--c-ctx);margin-top:8px">' + s.note + '</p>' : '') +
-      '<h3>Events of the span, one line each in the trace file</h3><table class="ev">' +
+      '<h3>Events of the span, one line each in the file shard</h3><table class="ev">' +
       s.events.map(e => '<tr><td class="tm">+' + e.t + ' ms</td><td><span class="sev ' + e.sev + '">' + e.sev + '</span></td>' +
         '<td>' + esc(e.msg) + '<span class="lg"> · ' + esc(e.logger) + '</span>' +
         (e.exc ? '<span class="exc">⚠ ' + esc(e.exc) + '</span>' : '') + '</td></tr>').join('') +

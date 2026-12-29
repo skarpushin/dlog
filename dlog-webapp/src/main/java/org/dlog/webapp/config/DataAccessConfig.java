@@ -3,7 +3,12 @@ package org.dlog.webapp.config;
 import javax.sql.DataSource;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.dao.ExceptionHashRowService;
+import org.dlog.webapp.db.dao.ExceptionInstanceRowDao;
+import org.dlog.webapp.db.dao.ExceptionInstanceRowDaoImpl;
 import org.dlog.webapp.db.dao.ExceptionInstanceRowService;
+import org.dlog.webapp.db.dao.FileShardBlockRowDao;
+import org.dlog.webapp.db.dao.FileShardBlockRowDaoImpl;
+import org.dlog.webapp.db.dao.FileShardBlockRowService;
 import org.dlog.webapp.db.dao.OwnCodePackageRowService;
 import org.dlog.webapp.db.dao.SpanRowDao;
 import org.dlog.webapp.db.dao.SpanRowDaoImpl;
@@ -11,10 +16,11 @@ import org.dlog.webapp.db.dao.SpanRowParameterSourceBuilder;
 import org.dlog.webapp.db.validation.OwnCodePackageRowValidation;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.summerb.easycrud.scaffold.EasyCrudScaffold;
 import org.summerb.validation.ValidationContextFactory;
 
-/** Provides the row services and the DAO of the logs index tables. */
+/** Provides the row services and the DAOs of the logs index tables. */
 @Configuration
 public class DataAccessConfig {
 
@@ -31,8 +37,19 @@ public class DataAccessConfig {
   }
 
   @Bean
-  SpanRowDao spanRowDao(DataSource dataSource) {
-    return new SpanRowDaoImpl(dataSource, new SpanRowParameterSourceBuilder());
+  SpanRowDao spanRowDao(DataSource dataSource, PlatformTransactionManager transactionManager) {
+    return new SpanRowDaoImpl(dataSource, new SpanRowParameterSourceBuilder(), transactionManager);
+  }
+
+  @Bean
+  FileShardBlockRowDao fileShardBlockRowDao(DataSource dataSource) {
+    return new FileShardBlockRowDaoImpl(dataSource);
+  }
+
+  @Bean
+  ExceptionInstanceRowDao exceptionInstanceRowDao(
+      DataSource dataSource, PlatformTransactionManager transactionManager) {
+    return new ExceptionInstanceRowDaoImpl(dataSource, transactionManager);
   }
 
   @Bean
@@ -55,5 +72,11 @@ public class DataAccessConfig {
         OwnCodePackageRowService.TERM,
         "own_code_packages",
         new OwnCodePackageRowValidation(validationContextFactory));
+  }
+
+  @Bean
+  FileShardBlockRowService fileShardBlockRowService() {
+    return easyCrudScaffold.fromService(
+        FileShardBlockRowService.class, FileShardBlockRowService.TERM, "file_shard_blocks");
   }
 }

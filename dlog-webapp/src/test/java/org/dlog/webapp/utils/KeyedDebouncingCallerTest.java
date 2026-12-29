@@ -3,10 +3,14 @@ package org.dlog.webapp.utils;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -18,6 +22,9 @@ import org.junit.jupiter.api.Test;
  *
  * <p>A persistently failing flush must be retried with backoff and eventually given up on,
  * otherwise the pending items map grows without bounds under a long outage.
+ *
+ * <p>A batch handler must receive the values which are ready at the same flush together, and when
+ * it fails, every one of them must be handed to its own handler, with the retries kept.
  */
 class KeyedDebouncingCallerTest {
 
@@ -253,5 +260,93 @@ class KeyedDebouncingCallerTest {
     Thread.sleep(1_050);
     keyedDebouncingCaller.flushExpired();
     assertEquals(List.of("value-5", "fresh"), handled);
+  }
+
+  @Test
+  void readyValuesGoToTheBatchHandlerTogetherAndLeaveTheQueue() throws Exception {
+    // GIVEN a coalescer with a batch handler and three keys, of which the first was postponed twice
+    List<Map<String, String>> batches = new CopyOnWriteArrayList<>();
+    List<String> handledOneByOne = new CopyOnWriteArrayList<>();
+    KeyedDebouncingCaller<String, String> keyedDebouncingCaller =
+        new KeyedDebouncingCaller<>(
+            batch -> batches.add(new LinkedHashMap<>(batch)),
+            (key, subject) -> handledOneByOne.add(subject),
+            Duration.ofMillis(10),
+            Duration.ofMillis(10));
+    keyedDebouncingCaller.postpone("a", "a1");
+    keyedDebouncingCaller.postpone("b", "b1");
+    keyedDebouncingCaller.postpone("c", "c1");
+    keyedDebouncingCaller.postpone("a", "a2");
+    Thread.sleep(50); // let the values expire
+
+    // WHEN the expired values are flushed
+    keyedDebouncingCaller.flushExpired();
+
+    // THEN the batch handler got every key once, in the order of the first postponing, with the
+    // latest value of "a", and no value was handed to the per-key handler
+    assertEquals(1, batches.size(), "the ready values must go to the batch handler in one batch");
+    assertEquals(List.of("a", "b", "c"), new ArrayList<>(batches.get(0).keySet()));
+    assertEquals("a2", batches.get(0).get("a"));
+    assertEquals("b1", batches.get(0).get("b"));
+    assertEquals("c1", batches.get(0).get("c"));
+    assertEquals(List.of(), handledOneByOne, "no value needs its own handler");
+
+    // and the next flush finds nothing pending
+    keyedDebouncingCaller.flushExpired();
+    assertEquals(1, batches.size(), "a handled value must leave the queue");
+  }
+
+  @Test
+  void failingBatchHandsEveryValueToItsOwnHandler() throws Exception {
+    // GIVEN a batch handler which fails, and a per-key handler which fails for "bad" only
+    AtomicInteger batchAttempts = new AtomicInteger();
+    List<String> attempted = new CopyOnWriteArrayList<>();
+    List<String> handled = new CopyOnWriteArrayList<>();
+    KeyedDebouncingCaller<String, String> keyedDebouncingCaller =
+        new KeyedDebouncingCaller<>(
+            batch -> {
+              batchAttempts.incrementAndGet();
+              throw new IllegalStateException("simulated batch failure");
+            },
+            (key, subject) -> {
+              attempted.add(key);
+              if ("bad".equals(key)) {
+                throw new IllegalStateException("simulated flush failure");
+              }
+              handled.add(subject);
+            },
+            Duration.ofMillis(10),
+            Duration.ofMillis(10));
+    keyedDebouncingCaller.postpone("bad", "bad-value");
+    keyedDebouncingCaller.postpone("good-1", "value-1");
+    keyedDebouncingCaller.postpone("good-2", "value-2");
+    Thread.sleep(50); // let the values expire
+
+    // WHEN the batch fails on two passes, the second one after the retry delay
+    assertDoesNotThrow(keyedDebouncingCaller::flushExpired);
+    Thread.sleep(15);
+    assertDoesNotThrow(keyedDebouncingCaller::flushExpired);
+
+    // THEN every value reached its own handler, the good ones are done, and "bad" keeps its retry
+    assertEquals(2, batchAttempts.get(), "a later pass must try the batch handler again");
+    assertEquals(List.of("value-1", "value-2"), handled);
+    assertEquals(2, attempted.stream().filter(key -> key.equals("bad")).count());
+    assertEquals(1, attempted.stream().filter(key -> key.equals("good-1")).count());
+  }
+
+  @Test
+  void nullBatchHandlerIsRejected() {
+    // GIVEN a coalescer which is created without a batch handler
+    // WHEN it is created with a null batch handler
+    NullPointerException ret =
+        assertThrows(
+            NullPointerException.class,
+            () ->
+                new KeyedDebouncingCaller<>(
+                    null, (key, subject) -> {}, Duration.ofMillis(10), Duration.ofMillis(10)));
+
+    // THEN the constructor rejects it, because only the constructor without a batch handler leaves
+    // the values to the per-key handler
+    assertEquals("batchActionHandler must not be null", ret.getMessage());
   }
 }

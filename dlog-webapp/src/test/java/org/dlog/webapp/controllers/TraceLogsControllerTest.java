@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -12,7 +11,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -22,9 +21,9 @@ import java.util.function.Function;
 import org.dlog.shared.dto.ExceptionDescription;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.dto.StackTraceRow;
-import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.dao.OwnCodePackageRowService;
 import org.dlog.webapp.db.rows.OwnCodePackageRow;
+import org.dlog.webapp.logs_persister.FileShard;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.logs_persister.OwnCodePackages;
 import org.dlog.webapp.logs_persister.impl.ExceptionHashCalculatorImpl;
@@ -36,16 +35,13 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 class TraceLogsControllerTest {
 
-  private static final long BUCKET_MILLIS = Instant.parse("2025-01-02T03:04:05Z").toEpochMilli();
   private final Gson gson = new Gson();
-  private final SpanRowService spanRowService = mock(SpanRowService.class);
   private final StubLogLinesIoService logLinesIoService = new StubLogLinesIoService();
   private final OwnCodePackageRowService ownCodePackageRowService =
       mock(OwnCodePackageRowService.class);
   private final TraceLogsController controller =
       new TraceLogsController(
           logLinesIoService,
-          spanRowService,
           new TraceEventsEnricherImpl(
               new ExceptionHashCalculatorImpl(),
               new OwnCodePackagesImpl(
@@ -57,42 +53,21 @@ class TraceLogsControllerTest {
 
   @BeforeEach
   void setUp() {
-    when(spanRowService.findTraceBucket(anyString())).thenReturn(BUCKET_MILLIS);
     OwnCodePackageRow ownCodePackage = new OwnCodePackageRow();
     ownCodePackage.setBasePackage("com.acme.");
     when(ownCodePackageRowService.findAll()).thenReturn(List.of(ownCodePackage));
   }
 
-  /**
-   * Serves stored JSON lines from an in-memory map; unknown ids pump nothing, like the file impl.
-   */
+  /** Serves stored JSON lines from an in-memory map; unknown ids pump nothing, like the storage. */
   private static final class StubLogLinesIoService implements LogLinesIoService {
     private final Gson gson = new Gson();
-    final Map<TraceBucket, List<String>> traces = new LinkedHashMap<>();
-    final List<TraceBucket> pumpRequests = new ArrayList<>();
-
-    private record TraceBucket(String traceId, long bucketMillis) {}
+    final Map<String, List<String>> traces = new LinkedHashMap<>();
+    final List<String> pumpRequests = new ArrayList<>();
 
     @Override
-    public void persistLogEvent(LogEventData dto, long bucketMillis) {
-      throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public void persistLogEvents(Collection<LogEventData> events, long bucketMillis) {
-      throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public long delete(String traceId, long bucketMillis) {
-      throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public void pumpJson(String traceId, long bucketMillis, Function<String, Boolean> consumer) {
-      TraceBucket key = new TraceBucket(traceId, bucketMillis);
-      pumpRequests.add(key);
-      List<String> lines = traces.get(key);
+    public void pumpJson(String traceId, Function<String, Boolean> consumer) {
+      pumpRequests.add(traceId);
+      List<String> lines = traces.get(traceId);
       if (lines == null) {
         return;
       }
@@ -104,19 +79,63 @@ class TraceLogsControllerTest {
     }
 
     @Override
-    public void pump(String traceId, long bucketMillis, Function<LogEventData, Boolean> consumer) {
-      // not used by the controller; implemented like the file impl - on top of pumpJson
-      pumpJson(
-          traceId, bucketMillis, line -> consumer.apply(gson.fromJson(line, LogEventData.class)));
+    public void pump(String traceId, Function<LogEventData, Boolean> consumer) {
+      // not used by the controller; implemented like the storage does - on top of pumpJson
+      pumpJson(traceId, line -> consumer.apply(gson.fromJson(line, LogEventData.class)));
+    }
+
+    @Override
+    public void persistLogEvent(LogEventData dto) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void persistLogEvents(Collection<LogEventData> events) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public long deleteFileShard(FileShard fileShard) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public boolean isFileShardOpen(FileShard fileShard) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public List<LocalDate> findFileShardDates() {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public List<FileShard> findFileShards(LocalDate date) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public Map<String, List<FileShard>> findFileShardsOfTraces(Collection<String> traceIds) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void pumpFileShardJson(FileShard fileShard, Function<String, Boolean> consumer) {
+      throw new UnsupportedOperationException();
     }
 
     @Override
     public void deleteAll() {
       throw new UnsupportedOperationException();
     }
+
+    @Override
+    public void close() {
+      throw new UnsupportedOperationException();
+    }
   }
 
-  /** Builds a stored line the way the file impl persists it: Gson-serialized event. */
+  /** Builds a stored line the way the storage persists it: Gson-serialized event. */
   private String storedLine(String traceId, String message) {
     LogEventData event = new LogEventData();
     event.setTraceId(traceId);
@@ -150,13 +169,8 @@ class TraceLogsControllerTest {
     return ret;
   }
 
-  /** The bucket of the trace in this test: every stored line belongs to {@link #BUCKET_MILLIS}. */
-  private static StubLogLinesIoService.TraceBucket bucket(String traceId) {
-    return new StubLogLinesIoService.TraceBucket(traceId, BUCKET_MILLIS);
-  }
-
   private void stored(String traceId, List<String> lines) {
-    logLinesIoService.traces.put(bucket(traceId), lines);
+    logLinesIoService.traces.put(traceId, lines);
   }
 
   private static List<String> linesOf(MockHttpServletResponse response) throws Exception {
@@ -243,7 +257,7 @@ class TraceLogsControllerTest {
     assertEquals(404, response.getStatus());
     assertTrue(response.getContentAsString(StandardCharsets.UTF_8).contains("error"));
     // only the probe pump ran - no streaming pass
-    assertEquals(List.of(bucket("nosuchtrace")), logLinesIoService.pumpRequests);
+    assertEquals(List.of("nosuchtrace"), logLinesIoService.pumpRequests);
   }
 
   @Test
@@ -256,7 +270,7 @@ class TraceLogsControllerTest {
   @Test
   void streamsEventsAsNdjson() throws Exception {
     List<String> stored = List.of(storedLine("trace1", "first"), storedLine("trace1", "second"));
-    logLinesIoService.traces.put(bucket("trace1"), stored);
+    logLinesIoService.traces.put("trace1", stored);
     MockHttpServletResponse response = new MockHttpServletResponse();
 
     controller.getTraceLogs("trace1", response);
@@ -277,7 +291,7 @@ class TraceLogsControllerTest {
     // Field order and spacing deliberately differ from what Gson would produce
     String stored =
         "{\"severity\":\"INFO\" ,  \"message\":\"first\",\"traceId\":\"trace9\",\"timeStamp\":42}";
-    logLinesIoService.traces.put(bucket("trace9"), List.of(stored));
+    logLinesIoService.traces.put("trace9", List.of(stored));
     MockHttpServletResponse response = new MockHttpServletResponse();
 
     controller.getTraceLogs("trace9", response);
@@ -297,12 +311,12 @@ class TraceLogsControllerTest {
     assertTrue(body.contains("nosuchtrace"));
     assertTrue(body.contains("error"));
     // only the probe pump ran - no streaming pass
-    assertEquals(List.of(bucket("nosuchtrace")), logLinesIoService.pumpRequests);
+    assertEquals(List.of("nosuchtrace"), logLinesIoService.pumpRequests);
   }
 
   @Test
   void traceWithoutEventsYields404() throws Exception {
-    logLinesIoService.traces.put(bucket("empty1"), List.of());
+    logLinesIoService.traces.put("empty1", List.of());
     MockHttpServletResponse response = new MockHttpServletResponse();
 
     controller.getTraceLogs("empty1", response);
@@ -311,9 +325,9 @@ class TraceLogsControllerTest {
   }
 
   @Test
-  void readsSingleBucketForProbeAndStreaming() throws Exception {
-    String stored = storedLine("trace-single", "single bucket");
-    logLinesIoService.traces.put(bucket("trace-single"), List.of(stored));
+  void readsTheLinesOnceForTheProbeAndOnceForStreaming() throws Exception {
+    String stored = storedLine("trace-single", "single line");
+    logLinesIoService.traces.put("trace-single", List.of(stored));
     MockHttpServletResponse response = new MockHttpServletResponse();
 
     controller.getTraceLogs("trace-single", response);
@@ -321,19 +335,17 @@ class TraceLogsControllerTest {
     assertEquals(200, response.getStatus());
     assertEquals(
         List.of(stored), response.getContentAsString(StandardCharsets.UTF_8).lines().toList());
-    assertEquals(
-        List.of(bucket("trace-single"), bucket("trace-single")), logLinesIoService.pumpRequests);
+    assertEquals(List.of("trace-single", "trace-single"), logLinesIoService.pumpRequests);
   }
 
   @Test
-  void missingBucketYields404WithoutPumping() throws Exception {
-    when(spanRowService.findTraceBucket("trace-without-bucket")).thenReturn(null);
+  void traceWithoutStoredLinesYields404AfterTheProbe() throws Exception {
     MockHttpServletResponse response = new MockHttpServletResponse();
 
-    controller.getTraceLogs("trace-without-bucket", response);
+    controller.getTraceLogs("trace-without-location", response);
 
     assertEquals(404, response.getStatus());
-    assertTrue(logLinesIoService.pumpRequests.isEmpty());
+    assertEquals(List.of("trace-without-location"), logLinesIoService.pumpRequests);
   }
 
   @Test

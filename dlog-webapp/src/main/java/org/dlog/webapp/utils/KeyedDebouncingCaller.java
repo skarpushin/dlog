@@ -2,10 +2,12 @@ package org.dlog.webapp.utils;
 
 import com.google.common.base.Preconditions;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -15,6 +17,9 @@ import org.slf4j.LoggerFactory;
  * the key keeps receiving updates. Callers queue or replace a value with {@link #postpone(Object,
  * Object)}, then flush ready values with {@link #flushIfDue()} or schedule {@link #flushExpired()}
  * with {@link IdleTrigger}.
+ *
+ * <p>A caller may hand over a batch handler as well: the values which are ready at the same flush
+ * go to it together, and only when it throws is every one of them handed to its own handler.
  *
  * <p>A value whose handler throws is handled again after a backoff delay, up to {@link
  * #MAX_ATTEMPTS} times in total. The oldest pending value is evicted if the queue reaches {@link
@@ -69,6 +74,13 @@ public class KeyedDebouncingCaller<TKey, TSubject> {
   private final long maxWaitMillis;
 
   private final BiConsumer<TKey, TSubject> actionHandler;
+
+  /**
+   * Handles the values which are ready at the same flush together, or is {@code null} when every
+   * ready value is handed to {@link #actionHandler} on its own.
+   */
+  private final Consumer<Map<TKey, TSubject>> batchActionHandler;
+
   private final long processingIntervalMillis;
   private final int maxPendingItems;
   private long lastProcessedAt = 0;
@@ -85,6 +97,32 @@ public class KeyedDebouncingCaller<TKey, TSubject> {
   public KeyedDebouncingCaller(
       BiConsumer<TKey, TSubject> actionHandler, Duration quietPeriod, Duration processingInterval) {
     this(
+        null,
+        actionHandler,
+        quietPeriod,
+        processingInterval,
+        DEFAULT_MAX_PENDING_ITEMS,
+        DEFAULT_MAX_WAIT);
+  }
+
+  /**
+   * Creates the same coalescer as the primary constructor, with a handler for the values which are
+   * ready at the same flush.
+   *
+   * @param batchActionHandler handles the ready values together, as a map which lists them in the
+   *     order in which they were postponed and must not be modified; when it throws, every ready
+   *     value is handed to {@code actionHandler} on its own
+   * @param actionHandler handles a key and its latest value when ready
+   * @param quietPeriod time without updates after which a key's latest value is ready
+   * @param processingInterval minimum time between checks made by {@link #flushIfDue()}
+   */
+  public KeyedDebouncingCaller(
+      Consumer<Map<TKey, TSubject>> batchActionHandler,
+      BiConsumer<TKey, TSubject> actionHandler,
+      Duration quietPeriod,
+      Duration processingInterval) {
+    this(
+        Preconditions.checkNotNull(batchActionHandler, "batchActionHandler must not be null"),
         actionHandler,
         quietPeriod,
         processingInterval,
@@ -114,10 +152,22 @@ public class KeyedDebouncingCaller<TKey, TSubject> {
       Duration processingInterval,
       int maxPendingItems,
       Duration maxWait) {
+    this(null, actionHandler, quietPeriod, processingInterval, maxPendingItems, maxWait);
+  }
+
+  private KeyedDebouncingCaller(
+      Consumer<Map<TKey, TSubject>> batchActionHandler,
+      BiConsumer<TKey, TSubject> actionHandler,
+      Duration quietPeriod,
+      Duration processingInterval,
+      int maxPendingItems,
+      Duration maxWait) {
+    Preconditions.checkNotNull(actionHandler, "actionHandler must not be null");
     Preconditions.checkArgument(maxPendingItems > 0, "maxPendingItems > 0");
     this.quietPeriodMillis = quietPeriod.toMillis();
     this.maxWaitMillis = maxWait.toMillis();
     this.actionHandler = actionHandler;
+    this.batchActionHandler = batchActionHandler;
     this.processingIntervalMillis = processingInterval.toMillis();
     this.maxPendingItems = maxPendingItems;
   }
@@ -168,19 +218,58 @@ public class KeyedDebouncingCaller<TKey, TSubject> {
    */
   public void flushExpired() {
     long now = System.currentTimeMillis();
+    Map<TKey, DelayedItem<TSubject>> readyItems = readyItems(now);
+    if (readyItems.isEmpty()) {
+      return;
+    }
+    if (batchActionHandler == null || !handleInOneBatch(readyItems)) {
+      handleOneByOne(readyItems, now);
+    }
+  }
 
-    for (Iterator<Map.Entry<TKey, DelayedItem<TSubject>>> iter = items.entrySet().iterator();
-        iter.hasNext(); ) {
-      Map.Entry<TKey, DelayedItem<TSubject>> entry = iter.next();
-      DelayedItem<TSubject> value = entry.getValue();
-      if (!value.isExpired(now)) {
-        continue;
+  /** Collects the values which are ready, in the order in which they were postponed. */
+  private Map<TKey, DelayedItem<TSubject>> readyItems(long now) {
+    Map<TKey, DelayedItem<TSubject>> ret = new LinkedHashMap<>();
+    for (Map.Entry<TKey, DelayedItem<TSubject>> entry : items.entrySet()) {
+      if (entry.getValue().isExpired(now)) {
+        ret.put(entry.getKey(), entry.getValue());
       }
+    }
+    return ret;
+  }
+
+  /**
+   * Hands the ready values to the batch handler.
+   *
+   * @return {@code false} when the batch handler threw; the values stay pending then and are
+   *     handled one by one
+   */
+  private boolean handleInOneBatch(Map<TKey, DelayedItem<TSubject>> readyItems) {
+    Map<TKey, TSubject> batch = new LinkedHashMap<>();
+    for (Map.Entry<TKey, DelayedItem<TSubject>> entry : readyItems.entrySet()) {
+      batch.put(entry.getKey(), entry.getValue().subject);
+    }
+    try {
+      batchActionHandler.accept(Collections.unmodifiableMap(batch));
+    } catch (Exception e) {
+      log.warn(
+          "Handling {} deferred values in one batch failed, they will be handled one by one",
+          batch.size(),
+          e);
+      return false;
+    }
+    items.keySet().removeAll(readyItems.keySet());
+    return true;
+  }
+
+  /** Hands every ready value to its handler on its own. */
+  private void handleOneByOne(Map<TKey, DelayedItem<TSubject>> readyItems, long now) {
+    for (Map.Entry<TKey, DelayedItem<TSubject>> entry : readyItems.entrySet()) {
       try {
-        actionHandler.accept(entry.getKey(), value.subject);
-        iter.remove();
+        actionHandler.accept(entry.getKey(), entry.getValue().subject);
+        items.remove(entry.getKey());
       } catch (Exception e) {
-        rescheduleAfterFailure(entry.getKey(), value, now, e, iter);
+        rescheduleAfterFailure(entry.getKey(), entry.getValue(), now, e);
       }
     }
   }
@@ -190,14 +279,10 @@ public class KeyedDebouncingCaller<TKey, TSubject> {
    * all its {@link #MAX_ATTEMPTS} attempts.
    */
   private void rescheduleAfterFailure(
-      TKey key,
-      DelayedItem<TSubject> value,
-      long now,
-      Exception e,
-      Iterator<Map.Entry<TKey, DelayedItem<TSubject>>> iter) {
+      TKey key, DelayedItem<TSubject> value, long now, Exception e) {
     value.attempts++;
     if (value.attempts >= MAX_ATTEMPTS) {
-      iter.remove();
+      items.remove(key);
       log.error(
           "Deferred action for key \"{}\" failed {} times, giving up on it",
           key,

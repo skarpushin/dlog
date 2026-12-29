@@ -1,6 +1,8 @@
 package org.dlog.webapp.traces_index.impl;
 
 import com.google.common.base.Preconditions;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
@@ -8,13 +10,17 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.dlog.shared.dto.ExceptionDescription;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.dto.StackTraceRow;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.rows.SpanRow;
+import org.dlog.webapp.logs_persister.FileShard;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.traces_index.IndexFilters;
 import org.dlog.webapp.traces_index.LogSearchProgress;
@@ -31,10 +37,13 @@ import org.summerb.utils.easycrud.api.dto.Top;
 
 /**
  * Reads the traces index database for the pages of the traces index and, when the log contents are
- * searched, the log files of the candidate traces.
+ * searched, the stored log lines of the candidate traces.
  */
 public class TracesIndexServiceImpl implements TracesIndexService {
   private final Logger log = LoggerFactory.getLogger(getClass());
+
+  /** Deserializes the stored lines of the candidates of a log-contents search. */
+  private static final Gson gson = new GsonBuilder().create();
 
   /** Holds the minute-precision pattern of the date-time filters of the traces index page. */
   private static final DateTimeFormatter DATE_TIME_FORMAT =
@@ -87,8 +96,8 @@ public class TracesIndexServiceImpl implements TracesIndexService {
     Preconditions.checkArgument(pageSize >= 1, "pageSize must be >= 1: " + pageSize);
     Preconditions.checkArgument(scanLimit >= 1, "scanLimit must be >= 1: " + scanLimit);
     Preconditions.checkNotNull(searchProgress, "searchProgress must not be null");
-    // The log-contents filter scans the log files of every candidate span -- expensive, so the
-    // scan stops as soon as a full page of matches is collected, at the boundary of the
+    // The log-contents filter scans the stored log lines of the candidate traces -- expensive, so
+    // the scan stops as soon as a full page of matches is collected, at the boundary of the
     // user-selected window or when nobody watches the search anymore, whichever comes first. The
     // covered time span is reported and the next page continues strictly behind the oldest
     // scanned candidate (even a non-matching one), so older traces stay reachable page by page
@@ -281,19 +290,27 @@ public class TracesIndexServiceImpl implements TracesIndexService {
 
   /**
    * One run of the log-contents scan, see {@link #searchLogContents}. It analyzes the candidates
-   * newest first, reports its progress and stops as soon as nobody watches the search anymore.
+   * newest first and reports its progress. The lines of the candidates live in file shards which
+   * hold many traces each, so every file shard is read once as a whole: before a candidate is
+   * analyzed, each file shard of its trace which was not read yet is scanned for the text, and the
+   * candidate matches when the text was found in the lines of its trace. The scan stops as soon as
+   * nobody watches the search anymore.
    */
   private final class LogContentsScan {
-    private final String needleLower;
+    private final LogSearchNeedle needle;
     private final int pageSize;
     private final LogSearchProgress searchProgress;
     private final List<SpanRow> matchedSpans = new ArrayList<>();
+    private final Set<FileShard> scannedFileShards = new HashSet<>();
+    private final Set<String> matchedTraceIds = new HashSet<>();
+    private Set<String> candidateTraceIds = Set.of();
+    private Map<String, List<FileShard>> fileShardsByTraceId = Map.of();
     private int scannedCount;
     private boolean stopped;
 
     private LogContentsScan(
         String filterByLogContains, int pageSize, LogSearchProgress searchProgress) {
-      this.needleLower = filterByLogContains.toLowerCase();
+      this.needle = new LogSearchNeedle(filterByLogContains);
       this.pageSize = pageSize;
       this.searchProgress = searchProgress;
     }
@@ -303,6 +320,8 @@ public class TracesIndexServiceImpl implements TracesIndexService {
      * exhausted or nobody watches the search anymore.
      */
     private void analyzeCandidates(List<SpanRow> candidates) {
+      candidateTraceIds = candidates.stream().map(SpanRow::getTraceId).collect(Collectors.toSet());
+      fileShardsByTraceId = logLinesIoService.findFileShardsOfTraces(candidateTraceIds);
       while (scannedCount < candidates.size() && matchedSpans.size() < pageSize) {
         if (!searchProgress.isWatched()) {
           stopped = true;
@@ -333,30 +352,55 @@ public class TracesIndexServiceImpl implements TracesIndexService {
       return scannedCount;
     }
 
-    private boolean traceContains(SpanRow spanRow) {
-      AtomicBoolean found = new AtomicBoolean(false);
-      try {
-        logLinesIoService.pump(
-            spanRow.getTraceId(), spanRow.getBucket(), event -> scanEvent(event, found));
-      } catch (Exception e) {
-        log.warn("Failed to pump logs for trace {}", spanRow.getTraceId(), e);
+    /**
+     * Tells whether the log contents of the candidate contain the text. The file shards of the
+     * trace are each scanned once as a whole when the candidate needs them first.
+     */
+    private boolean traceContains(SpanRow candidate) {
+      for (FileShard fileShard :
+          fileShardsByTraceId.getOrDefault(candidate.getTraceId(), List.of())) {
+        if (scannedFileShards.add(fileShard)) {
+          scanFileShard(fileShard);
+        }
+        if (stopped) {
+          return false;
+        }
       }
-      return found.get();
+      return matchedTraceIds.contains(candidate.getTraceId());
     }
 
     /**
-     * Scans one event of the trace for the text and remembers the first match. Returns {@code
-     * false} to stop the scan once the text is found or nobody watches the search anymore; an event
-     * that cannot be scanned is skipped.
+     * Scans every line of the file shard for the text and remembers each candidate trace whose
+     * lines contain it.
      */
-    private boolean scanEvent(LogEventData event, AtomicBoolean found) {
+    private void scanFileShard(FileShard fileShard) {
+      try {
+        logLinesIoService.pumpFileShardJson(fileShard, this::scanLine);
+      } catch (Exception e) {
+        log.warn("Failed to scan the lines of file shard {}", fileShard, e);
+      }
+      stopped = !searchProgress.isWatched();
+    }
+
+    /**
+     * Scans one stored line for the text. Returns {@code false} to stop the scan once nobody
+     * watches the search anymore; a line which cannot be scanned is skipped.
+     */
+    private boolean scanLine(String line) {
       if (!searchProgress.isWatched()) {
         return false;
       }
+      // A line whose text has neither the text nor its escaped form cannot have it in any field,
+      // so it does not have to be deserialized
+      if (!needle.mayBeIn(line)) {
+        return true;
+      }
       try {
-        if (eventContains(event, needleLower)) {
-          found.set(true);
-          return false;
+        LogEventData event = gson.fromJson(line, LogEventData.class);
+        if (event != null
+            && candidateTraceIds.contains(event.getTraceId())
+            && eventContains(event, needle.textLower())) {
+          matchedTraceIds.add(event.getTraceId());
         }
       } catch (Exception e) {
         log.warn("Error during log content scan", e);
@@ -409,6 +453,36 @@ public class TracesIndexServiceImpl implements TracesIndexService {
         }
       }
       return false;
+    }
+  }
+
+  /**
+   * The text a log-contents search looks for, prepared for the two checks a stored line has to
+   * pass: a cheap one against the raw text of the line and the exact one against its fields.
+   */
+  private record LogSearchNeedle(String textLower, String jsonEscapedTextLower) {
+    private LogSearchNeedle(String text) {
+      this(text.toLowerCase(), jsonEscapedFormOf(text.toLowerCase()));
+    }
+
+    /**
+     * Returns the text the way the storage writes it inside a JSON string. The storage serializes
+     * with a {@code Gson} created by the plain builder, so the same one is used here.
+     */
+    private static String jsonEscapedFormOf(String textLower) {
+      String json = new GsonBuilder().create().toJson(textLower);
+      return json.substring(1, json.length() - 1);
+    }
+
+    /**
+     * Tells whether the stored line can contain the text in one of its fields. The line is written
+     * as JSON, where some characters of a field are escaped, so a field contains the text when the
+     * line contains the text or its JSON-escaped form, ignoring case. A line which has neither does
+     * not have to be deserialized.
+     */
+    private boolean mayBeIn(String storedLine) {
+      String storedLineLower = storedLine.toLowerCase();
+      return storedLineLower.contains(textLower) || storedLineLower.contains(jsonEscapedTextLower);
     }
   }
 

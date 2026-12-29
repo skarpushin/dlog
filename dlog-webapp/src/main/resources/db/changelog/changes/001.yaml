@@ -1,7 +1,15 @@
 databaseChangeLog:
   - changeSet:
       id: 001-create-schema
-      author: dlog
+      author: sergeyk
+      preConditions:
+        - onFail: HALT
+        - onFailMessage: >-
+            DLog 3.0.0 creates its schema on an empty database only, but this database holds the
+            tables of an earlier version already.
+        - not:
+            - tableExists:
+                tableName: spans
       changes:
         - createTable:
             tableName: spans
@@ -16,9 +24,6 @@ databaseChangeLog:
               - column:
                   name: parent_span_id
                   type: varchar(10)
-                  defaultValue: ''
-                  constraints:
-                    nullable: false
               - column:
                   name: trace_id
                   type: varchar(10)
@@ -65,19 +70,15 @@ databaseChangeLog:
                   defaultValueBoolean: false
                   constraints:
                     nullable: false
-        - createIndex:
-            tableName: spans
-            indexName: id_UNIQUE
-            unique: true
-            columns:
               - column:
-                  name: id
-        - createIndex:
-            tableName: spans
-            indexName: idx_parent_span_id
-            columns:
+                  name: no_trace_id
+                  type: boolean
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
               - column:
-                  name: parent_span_id
+                  name: tenant_id
+                  type: varchar(36)
         - createIndex:
             tableName: spans
             indexName: idx_trace_id
@@ -98,34 +99,6 @@ databaseChangeLog:
                   name: finished_at
         - createIndex:
             tableName: spans
-            indexName: idx_service
-            columns:
-              - column:
-                  name: service_name
-              - column:
-                  name: service_version
-              - column:
-                  name: started_at
-        - createIndex:
-            tableName: spans
-            indexName: idx_node
-            columns:
-              - column:
-                  name: node_ip
-              - column:
-                  name: node_name
-              - column:
-                  name: started_at
-        - createIndex:
-            tableName: spans
-            indexName: idx_user
-            columns:
-              - column:
-                  name: user_id
-              - column:
-                  name: started_at
-        - createIndex:
-            tableName: spans
             indexName: spans_parent_span_id_finished_at_index
             columns:
               - column:
@@ -133,6 +106,77 @@ databaseChangeLog:
               - column:
                   name: finished_at
                   descending: true
+        - createIndex:
+            tableName: spans
+            indexName: idx_ip
+            columns:
+              - column:
+                  name: ip
+              - column:
+                  name: finished_at
+                  descending: true
+        - createIndex:
+            tableName: spans
+            indexName: idx_service_finished_at
+            columns:
+              - column:
+                  name: service_name
+              - column:
+                  name: finished_at
+                  descending: true
+        - createIndex:
+            tableName: spans
+            indexName: idx_tenant_id
+            columns:
+              - column:
+                  name: tenant_id
+              - column:
+                  name: finished_at
+                  descending: true
+        - createIndex:
+            tableName: spans
+            indexName: idx_user_finished_at
+            columns:
+              - column:
+                  name: user_id
+              - column:
+                  name: finished_at
+                  descending: true
+        - sql:
+            dbms: postgresql
+            sql: CREATE EXTENSION IF NOT EXISTS pg_trgm
+        - sql:
+            dbms: postgresql
+            sql: >-
+              CREATE INDEX idx_action_trgm ON spans USING gin (action gin_trgm_ops)
+        - sql:
+            dbms: postgresql
+            sql: >-
+              CREATE INDEX idx_exception_roots ON spans
+              (finished_at DESC, id DESC) WHERE has_exception AND parent_span_id IS NULL
+        - sql:
+            dbms: postgresql
+            sql: >-
+              CREATE INDEX idx_exception_roots_with_user ON spans
+              (finished_at DESC, id DESC)
+              WHERE has_exception AND parent_span_id IS NULL AND user_id IS NOT NULL
+        - sql:
+            dbms: postgresql
+            sql: >-
+              CREATE INDEX idx_exception_roots_user ON spans
+              (user_id, finished_at DESC, id DESC)
+              WHERE has_exception AND parent_span_id IS NULL
+        - sql:
+            dbms: postgresql
+            sql: >-
+              CREATE INDEX idx_exception_roots_ip ON spans
+              (ip, finished_at DESC, id DESC)
+              WHERE has_exception AND parent_span_id IS NULL
+        - sql:
+            dbms: mariadb,mysql
+            sql: >-
+              CREATE INDEX idx_exception_roots ON spans
+              (has_exception, parent_span_id, finished_at DESC, id DESC, user_id, ip)
         - createTable:
             tableName: exception_hashes
             columns:
@@ -153,17 +197,14 @@ databaseChangeLog:
                   name: stack_trace_example
                   type: clob
               - column:
+                  name: filtered_stack_trace_example
+                  type: clob
+              - column:
                   name: message_chain_example
                   type: clob
               - column:
                   name: last_seen_at
                   type: bigint
-                  constraints:
-                    nullable: false
-              - column:
-                  name: snooze_alerts
-                  type: boolean
-                  defaultValueBoolean: false
                   constraints:
                     nullable: false
         - createIndex:
@@ -249,6 +290,84 @@ databaseChangeLog:
         - createIndex:
             tableName: exception_instances
             indexName: idx_exception_instances_trace_id
+            columns:
+              - column:
+                  name: trace_id
+        - createTable:
+            tableName: own_code_packages
+            columns:
+              - column:
+                  name: id
+                  type: bigint
+                  autoIncrement: true
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+                    primaryKeyName: pk_own_code_packages
+              - column:
+                  name: base_package
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: own_code_packages
+            indexName: ux_own_code_packages_base_package
+            unique: true
+            columns:
+              - column:
+                  name: base_package
+        - createTable:
+            tableName: file_shard_blocks
+            columns:
+              - column:
+                  name: id
+                  type: bigint
+                  autoIncrement: true
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+                    primaryKeyName: pk_file_shard_blocks
+              - column:
+                  name: file_shard_date
+                  type: date
+                  constraints:
+                    nullable: false
+              - column:
+                  name: file_shard_index
+                  type: int
+                  constraints:
+                    nullable: false
+              - column:
+                  name: block_offset
+                  type: bigint
+                  constraints:
+                    nullable: false
+              - column:
+                  name: compressed_size
+                  type: int
+                  constraints:
+                    nullable: false
+              - column:
+                  name: trace_id
+                  type: varchar(10)
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: file_shard_blocks
+            indexName: ux_file_shard_blocks_block
+            unique: true
+            columns:
+              - column:
+                  name: file_shard_date
+              - column:
+                  name: file_shard_index
+              - column:
+                  name: block_offset
+              - column:
+                  name: trace_id
+        - createIndex:
+            tableName: file_shard_blocks
+            indexName: idx_file_shard_blocks_trace_id
             columns:
               - column:
                   name: trace_id

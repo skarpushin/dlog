@@ -1,38 +1,5 @@
 databaseChangeLog:
   - objectQuotingStrategy: QUOTE_ONLY_RESERVED_WORDS
   - include:
-      file: changes/001-create-schema.yaml
-      relativeToChangelogFile: true
-  - include:
-      file: changes/002-add-no-trace-id.yaml
-      relativeToChangelogFile: true
-  - include:
-      file: changes/003-add-search-indexes.yaml
-      relativeToChangelogFile: true
-  - include:
-      file: changes/004-add-tenant-id.yaml
-      relativeToChangelogFile: true
-  - include:
-      file: changes/005-prune-spans-indexes.yaml
-      relativeToChangelogFile: true
-  - include:
-      file: changes/006-nullable-parent-span-id.yaml
-      relativeToChangelogFile: true
-  - include:
-      file: changes/007-add-bucket.yaml
-      relativeToChangelogFile: true
-  - include:
-      file: changes/008-add-exception-roots-index.yaml
-      relativeToChangelogFile: true
-  - include:
-      file: changes/009-add-exception-user-indexes.yaml
-      relativeToChangelogFile: true
-  - include:
-      file: changes/010-add-filtered-stack-trace-example.yaml
-      relativeToChangelogFile: true
-  - include:
-      file: changes/011-create-own-code-packages.yaml
-      relativeToChangelogFile: true
-  - include:
-      file: changes/012-drop-snooze-alerts.yaml
+      file: changes/001.yaml
       relativeToChangelogFile: true

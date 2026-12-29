@@ -12,10 +12,12 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.Timer;
 import java.util.concurrent.TimeUnit;
@@ -41,6 +43,7 @@ import org.dlog.shared.io.LogEventDataIoGsonImpl;
 import org.dlog.shared.netty.DLogCredentialsMapper;
 import org.dlog.webapp.DLogWebApp;
 import org.dlog.webapp.inbound.via_own_server.DLogNettyServer;
+import org.dlog.webapp.logs_persister.FileShard;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.junit.jupiter.api.Test;
 import org.openqa.selenium.By;
@@ -91,13 +94,14 @@ class DLogWebUiE2ETest {
   private static final String TEXT_NOBODY_LOGGED = "e2e-text-nobody-logged";
 
   /**
-   * Holds how many traces the test of the log contents search inserts without log files. Together
-   * with the slowed-down reading of a trace log file they make a search which runs long enough to
-   * be observed while it runs.
+   * Holds how many traces the test of the log contents search inserts without stored lines. Each of
+   * their rows names a file shard of its own which does not exist, so the search reads every one on
+   * its own, which the slowed-down reading makes long enough for a search to be observed while it
+   * runs.
    */
   private static final int QUIET_TRACES_COUNT = 300;
 
-  /** Holds how long the server takes to read one trace log file, in milliseconds. */
+  /** Holds how long the server takes to read the stored lines of one trace, in milliseconds. */
   private static final long LOG_READ_MILLIS = 20;
 
   /** Holds the default scan window of the "Log contains" search, see IndexPreferences. */
@@ -106,7 +110,7 @@ class DLogWebUiE2ETest {
   /** Finds the number of analyzed traces in the progress message of the page. */
   private static final Pattern ANALYZED_TRACES = Pattern.compile("(\\d+) of at most");
 
-  /** Counts the trace log files the server read since the counter was last reset. */
+  /** Counts the reads of stored log lines the server made since the counter was last reset. */
   private static final AtomicInteger LOG_READS = new AtomicInteger();
 
   @Container
@@ -183,8 +187,8 @@ class DLogWebUiE2ETest {
         try {
           String traceId = logClientEvent(nettyPort, app.jdbcTemplate());
           openUiAndLogin(driver, app.port(), "e2e-admin");
-          // The traces without a log file make every search run long enough to be observed while
-          // it runs
+          // The traces without stored lines make every search run long enough to be observed
+          // while it runs
           insertQuietTraces(app.jdbcTemplate());
           searchFromThePageShowsTheTraceWhichCarriesTheNeedleWhileTheSearchRuns(
               driver, app.port(), traceId);
@@ -209,9 +213,9 @@ class DLogWebUiE2ETest {
     long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
     String lastPage = "";
     boolean found = false;
-    // The log file of the trace becomes readable a few seconds after the event was logged: until
-    // then the search analyzes the trace, which is the newest one, without finding the needle, and
-    // the search is started again
+    // The lines of the trace become readable a few seconds after the event was logged: until then
+    // the search analyzes the trace, which is the newest one, without finding the needle, and the
+    // search is started again
     while (!found && System.nanoTime() < deadline) {
       driver.get("http://" + UI_HOST + ":" + appPort + "/");
       driver.findElement(By.id("log-contains")).sendKeys(LOGGED_EVENT_MARKER);
@@ -287,11 +291,13 @@ class DLogWebUiE2ETest {
         showsTrace(driver, traceId),
         "The page must keep the trace the search found before it was stopped: " + page);
 
-    // AND: the server stops the search instead of reading every trace log file
+    // AND: the server stops the search instead of reading the lines of every trace
     int readsWhenStopped = logReadsOnceTheyStop();
     assertTrue(
         readsWhenStopped < QUIET_TRACES_COUNT,
-        "The server must stop the search, but it read " + readsWhenStopped + " trace log files");
+        "The server must stop the search, but it read the lines of "
+            + readsWhenStopped
+            + " traces");
   }
 
   private static void closingThePageStopsTheSearch(WebDriver driver, int appPort) throws Exception {
@@ -332,13 +338,13 @@ class DLogWebUiE2ETest {
     driver.close();
     driver.switchTo().window(otherTab);
 
-    // THEN: the server stops the search instead of reading every trace log file
+    // THEN: the server stops the search instead of reading the lines of every trace
     int readsWhenStopped = logReadsOnceTheyStop();
     assertTrue(
         readsWhenStopped < QUIET_TRACES_COUNT,
-        "The search must stop soon after the page was closed, but the server read "
+        "The search must stop soon after the page was closed, but the server read the lines of "
             + readsWhenStopped
-            + " trace log files ("
+            + " traces ("
             + readsWhenClosed
             + " of them before the page was closed)");
   }
@@ -372,39 +378,42 @@ class DLogWebUiE2ETest {
   }
 
   /**
-   * Inserts traces without a log file, an hour old so that they do not push the traces of the other
-   * tests out of the first page of the index. Their ids are as long as the id columns of a span,
-   * which take ten characters.
+   * Inserts traces without stored lines, an hour old so that they do not push the traces of the
+   * other tests out of the first page of the index. Their ids are as long as the id columns of a
+   * span, which take ten characters. Each trace gets a row in the block directory which names a
+   * file shard of its own, which does not exist, so that a log-contents search reads once for it.
    */
   private static void insertQuietTraces(JdbcTemplate jdbcTemplate) {
     long finishedAt = System.currentTimeMillis() - Duration.ofHours(1).toMillis();
-    List<Object[]> rows = new ArrayList<>(QUIET_TRACES_COUNT);
+    List<Object[]> spanRows = new ArrayList<>(QUIET_TRACES_COUNT);
+    List<Object[]> blockRows = new ArrayList<>(QUIET_TRACES_COUNT);
     for (int i = 0; i < QUIET_TRACES_COUNT; i++) {
       String id = "e2eq" + String.format("%06d", i);
-      rows.add(
+      spanRows.add(
           new Object[] {
-            id,
-            null,
-            id,
-            finishedAt,
-            finishedAt,
-            finishedAt,
-            "e2e-quiet-service",
-            "1.0",
-            Boolean.FALSE
+            id, null, id, finishedAt, finishedAt, "e2e-quiet-service", "1.0", Boolean.FALSE
           });
+      blockRows.add(new Object[] {1000 + i, id});
     }
     jdbcTemplate.batchUpdate(
         """
-            INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at, bucket,
-                service_name, service_version, has_exception)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-        rows);
+        INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at,
+            service_name, service_version, has_exception)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        spanRows);
+    jdbcTemplate.batchUpdate(
+        """
+        INSERT INTO file_shard_blocks (file_shard_date, file_shard_index, block_offset,
+            compressed_size, trace_id)
+        VALUES (CURRENT_DATE, ?, 0, 1, ?)
+        """,
+        blockRows);
   }
 
   /**
-   * Waits until the server stops reading trace log files and returns how many it read meanwhile.
+   * Waits until the server stops reading the stored lines and returns how many reads it made
+   * meanwhile.
    */
   private static int logReadsOnceTheyStop() throws InterruptedException {
     int lastReads = LOG_READS.get();
@@ -807,7 +816,7 @@ class DLogWebUiE2ETest {
     }
   }
 
-  /** Makes the server count and slow down its reads of trace log files, see {@link #LOG_READS}. */
+  /** Makes the server count and slow down its reads of stored log lines, see {@link #LOG_READS}. */
   @Configuration(proxyBeanMethods = false)
   static class SlowLogReadsConfig {
 
@@ -826,7 +835,9 @@ class DLogWebUiE2ETest {
   }
 
   /**
-   * The log file storage of the server with every read of a trace log file counted and slowed down.
+   * The storage of the log lines of the server with every read counted and slowed down. A read is
+   * either the lines of one trace or the lines of a whole file shard, the two kinds the
+   * log-contents search reads.
    */
   static class SlowLogLinesIoService implements LogLinesIoService {
     private final LogLinesIoService delegate;
@@ -836,39 +847,74 @@ class DLogWebUiE2ETest {
     }
 
     @Override
-    public void pump(String traceId, long bucketMillis, Function<LogEventData, Boolean> consumer) {
+    public void pump(String traceId, Function<LogEventData, Boolean> consumer) {
+      countAndSlowDownRead();
+      delegate.pump(traceId, consumer);
+    }
+
+    @Override
+    public void pumpFileShardJson(FileShard fileShard, Function<String, Boolean> consumer) {
+      countAndSlowDownRead();
+      delegate.pumpFileShardJson(fileShard, consumer);
+    }
+
+    private static void countAndSlowDownRead() {
       LOG_READS.incrementAndGet();
       try {
         TimeUnit.MILLISECONDS.sleep(LOG_READ_MILLIS);
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
       }
-      delegate.pump(traceId, bucketMillis, consumer);
     }
 
     @Override
-    public void persistLogEvent(LogEventData dto, long bucketMillis) {
-      delegate.persistLogEvent(dto, bucketMillis);
+    public void persistLogEvent(LogEventData dto) {
+      delegate.persistLogEvent(dto);
     }
 
     @Override
-    public void persistLogEvents(Collection<LogEventData> events, long bucketMillis) {
-      delegate.persistLogEvents(events, bucketMillis);
+    public void persistLogEvents(Collection<LogEventData> events) {
+      delegate.persistLogEvents(events);
     }
 
     @Override
-    public long delete(String traceId, long bucketMillis) {
-      return delegate.delete(traceId, bucketMillis);
+    public long deleteFileShard(FileShard fileShard) {
+      return delegate.deleteFileShard(fileShard);
     }
 
     @Override
-    public void pumpJson(String traceId, long bucketMillis, Function<String, Boolean> consumer) {
-      delegate.pumpJson(traceId, bucketMillis, consumer);
+    public boolean isFileShardOpen(FileShard fileShard) {
+      return delegate.isFileShardOpen(fileShard);
+    }
+
+    @Override
+    public List<LocalDate> findFileShardDates() {
+      return delegate.findFileShardDates();
+    }
+
+    @Override
+    public List<FileShard> findFileShards(LocalDate date) {
+      return delegate.findFileShards(date);
+    }
+
+    @Override
+    public Map<String, List<FileShard>> findFileShardsOfTraces(Collection<String> traceIds) {
+      return delegate.findFileShardsOfTraces(traceIds);
+    }
+
+    @Override
+    public void pumpJson(String traceId, Function<String, Boolean> consumer) {
+      delegate.pumpJson(traceId, consumer);
     }
 
     @Override
     public void deleteAll() {
       delegate.deleteAll();
+    }
+
+    @Override
+    public void close() {
+      delegate.close();
     }
   }
 }

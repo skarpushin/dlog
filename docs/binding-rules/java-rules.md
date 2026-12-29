@@ -238,6 +238,9 @@ IMPORTANT: Rules in this section do not apply to Controllers (MVC and REST) and 
   data access in 3rd, Service beans in forth and so on... Distinctive big areas of functionality might have own
   configuration classes (i.e. Client API for some external service might be defined in its of own configuration file),
   this is especially true if we need to turn off or replace with stubs during integration testing.
+* Do not put default values of properties into the code, like `@Value("${logdata.storage.shard-max-size:5 MB}")` or
+  `@Scheduled(fixedDelayString = "${maintenance.cleanup.interval-seconds:60}")`. A default value is provided only in
+  a property file; the code just reads the property.
 
 ## POJOs (data transfer objects, domain data classes, etc...)
 

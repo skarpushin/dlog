@@ -10,7 +10,6 @@ public class SpanRow implements HasId<String> {
   private String traceId;
   private long startedAt;
   private long finishedAt;
-  private long bucket;
   private String serviceName;
   private String serviceVersion;
   private String nodeIp;
@@ -46,14 +45,6 @@ public class SpanRow implements HasId<String> {
 
   public void setFinishedAt(long finishedAt) {
     this.finishedAt = finishedAt;
-  }
-
-  public long getBucket() {
-    return bucket;
-  }
-
-  public void setBucket(long bucket) {
-    this.bucket = bucket;
   }
 
   public String getParentSpanId() {

@@ -4,11 +4,11 @@ import org.dlog.webapp.logs_persister.PersistedBytesCounter;
 
 /**
  * Maintains an in-memory running total of the sizes of the stored log files. The total is seeded
- * with one recursive walk when the application starts, then updated when streams close and files
- * are deleted. Files still being written are not counted until their stream closes (at most about
- * one minute later); external file changes can leave the total inaccurate until the next restart.
- * Directory allocation is not included. If nobody has seeded the cache yet, the size is calculated
- * on the spot.
+ * with one recursive walk when the application starts, then updated when blocks of log lines are
+ * written and file shards are deleted. Lines which are still pending in memory are not counted
+ * until their block is written; external file changes can leave the total inaccurate until the next
+ * restart. Directory allocation is not included. If nobody has seeded the cache yet, the size is
+ * calculated on the spot.
  */
 public interface StoredLogsSizeCache extends PersistedBytesCounter {
 
