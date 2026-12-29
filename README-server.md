@@ -593,9 +593,9 @@ Each profile also activates the profiles `localdev`, `secrets`, the matching dat
 and log folder. To switch the database, activate the other profile: with
 `--spring.profiles.active=localdev-mariadb` or in the field `Active profiles` of the IDE run
 configuration. Both databases can run at the same time. The backend serves the Web UI at
-`http://localhost:9003` and listens for log ingestion on `localhost:4223` (Netty, config:
-`dlog-webapp/netty-config.json`). The path of the log folder is relative to the working directory,
-so the run configuration has to use the `dlog-webapp` folder as its working directory.
+`http://localhost:9003` and listens for log ingestion on `localhost:4223`. The path of the log folder
+is relative to the working directory of the run configuration, which IntelliJ IDEA leaves at the
+project root unless you set another one, so the project root has to stay the working directory.
 
 A fresh database receives its schema from Liquibase on the first startup; create the first user as
 described in [Database profile](#database-profile). Run `docker compose down` inside a folder to
