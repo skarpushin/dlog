@@ -8,18 +8,21 @@ import static org.dlog.webapp.MvcActions.withCsrf;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import org.dlog.webapp.MvcActions;
 import org.dlog.webapp.controllers.ExceptionsController;
 import org.dlog.webapp.controllers.IndexController;
+import org.dlog.webapp.controllers.IngestionCredentialsController;
 import org.dlog.webapp.controllers.MaintenanceRestController;
 import org.dlog.webapp.controllers.MetricsController;
 import org.dlog.webapp.controllers.OwnCodePackagesController;
 import org.dlog.webapp.controllers.TraceController;
 import org.dlog.webapp.controllers.TraceLogsController;
+import org.dlog.webapp.db.rest.TraceExceptionsRestController;
+import org.dlog.webapp.db.rest.TraceSpansRestController;
 import org.dlog.webapp.security.DLogRoles;
 import org.dlog.webapp.traces_index.LogSearchProgressRestController;
 import org.junit.jupiter.api.AfterAll;
@@ -47,10 +50,13 @@ import org.springframework.web.servlet.handler.HandlerMappingIntrospector;
 import org.summerb.security.api.Roles;
 
 /**
- * Verifies the real {@link SecurityConfig} filter chain: both {@code ROLE_ADMIN} and {@code
- * ROLE_DLOG} are allowed to access the WebUI, while regular users and anonymous requests are
- * rejected. Probe controller stands in for the actuator endpoints which are not registered in this
- * minimal context, but their paths are guarded by the same {@code requestMatchers} rules.
+ * Verifies the real {@link SecurityConfig} filter chain: {@code ROLE_ADMIN} and {@code
+ * ROLE_DLOG_READ} are allowed to access the actuator endpoints of the WebUI, while users who may
+ * only configure, regular users and anonymous requests are rejected. Probe controller stands in for
+ * the actuator endpoints which are not registered in this minimal context, but their paths are
+ * guarded by the same {@code requestMatchers} rules. It also verifies that every controller of the
+ * WebUI grants access to exactly the roles of its kind: reading ones to {@code ROLE_ADMIN} and
+ * {@code ROLE_DLOG_READ}, configuring ones to {@code ROLE_ADMIN} and {@code ROLE_DLOG_CONFIGURE}.
  */
 class SecurityConfigTest {
 
@@ -94,12 +100,21 @@ class SecurityConfigTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"ADMIN", "DLOG"})
-  void actuatorEndpointsAreAccessibleForAdminAndDlogRoles(String role) throws Exception {
+  @ValueSource(strings = {"ADMIN", "DLOG_READ"})
+  void actuatorEndpointsAreAccessibleForAdminAndDlogReadRoles(String role) throws Exception {
     for (String actuatorPath : ACTUATOR_PATHS) {
       mvc.get(actuatorPath, asUser("probe-user", role));
 
       assertEquals(200, mvc.status(), actuatorPath);
+    }
+  }
+
+  @Test
+  void actuatorEndpointsAreForbiddenForUsersWhoMayOnlyConfigure() throws Exception {
+    for (String actuatorPath : ACTUATOR_PATHS) {
+      mvc.get(actuatorPath, asUser("probe-user", "DLOG_CONFIGURE"));
+
+      assertEquals(403, mvc.status(), actuatorPath);
     }
   }
 
@@ -122,34 +137,49 @@ class SecurityConfigTest {
   }
 
   @Test
-  void otherAuthenticatedEndpointsAreAccessibleForDlogRole() throws Exception {
-    mvc.get("/probe/any-authenticated", asUser("probe-user", "DLOG"));
+  void otherAuthenticatedEndpointsAreAccessibleForDlogReadRole() throws Exception {
+    mvc.get("/probe/any-authenticated", asUser("probe-user", "DLOG_READ"));
 
     assertEquals(200, mvc.status());
   }
 
   @Test
-  void allWebUiControllersGrantAccessToBothAdminAndDlogRoles() {
+  void readingControllersGrantAccessToAdminAndDlogReadRolesOnly() {
     for (Class<?> controller :
         List.of(
-            MaintenanceRestController.class,
             ExceptionsController.class,
             IndexController.class,
             LogSearchProgressRestController.class,
             MetricsController.class,
-            OwnCodePackagesController.class,
             TraceController.class,
-            TraceLogsController.class)) {
-      Secured secured = controller.getAnnotation(Secured.class);
-      assertNotNull(secured, controller.getSimpleName() + " has no @Secured annotation");
-      List<String> roles = Arrays.asList(secured.value());
-      assertTrue(
-          roles.contains(Roles.ROLE_ADMIN),
-          controller.getSimpleName() + " does not grant access to " + Roles.ROLE_ADMIN);
-      assertTrue(
-          roles.contains(DLogRoles.ROLE_DLOG),
-          controller.getSimpleName() + " does not grant access to " + DLogRoles.ROLE_DLOG);
+            TraceLogsController.class,
+            TraceExceptionsRestController.class,
+            TraceSpansRestController.class)) {
+      assertRolesGranted(controller, Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG_READ);
     }
+  }
+
+  @Test
+  void configuringControllersGrantAccessToAdminAndDlogConfigureRolesOnly() {
+    for (Class<?> controller :
+        List.of(
+            IngestionCredentialsController.class,
+            MaintenanceRestController.class,
+            OwnCodePackagesController.class)) {
+      assertRolesGranted(controller, Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG_CONFIGURE);
+    }
+  }
+
+  /** Verifies that the controller grants access to exactly the given roles. */
+  private static void assertRolesGranted(Class<?> controller, String... grantedRoles) {
+    Secured secured = controller.getAnnotation(Secured.class);
+    assertNotNull(secured, controller.getSimpleName() + " has no @Secured annotation");
+    assertEquals(
+        Set.copyOf(Arrays.asList(grantedRoles)),
+        Set.copyOf(Arrays.asList(secured.value())),
+        controller.getSimpleName()
+            + " grants access to other roles than "
+            + Arrays.asList(grantedRoles));
   }
 
   // Request cache: redirects after a successful login must lead back to the page the user

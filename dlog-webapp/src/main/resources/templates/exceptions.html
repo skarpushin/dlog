@@ -87,10 +87,10 @@
 <body>
 <div class="menu">
     <div>
-        <a th:href="@{/}">Traces</a>
-        <a th:href="@{/exceptions}" class="active">Exceptions</a>
-        <a th:href="@{/metrics}">Metrics</a>
-        <a th:href="@{/ingestion-credentials}">Credentials</a>
+        <a th:if="${canRead}" th:href="@{/}">Traces</a>
+        <a th:if="${canRead}" th:href="@{/exceptions}" class="active">Exceptions</a>
+        <a th:if="${canRead}" th:href="@{/metrics}">Metrics</a>
+        <a th:if="${canConfigure}" th:href="@{/ingestion-credentials}">Credentials</a>
     </div>
     <div th:if="${currentUserName}" th:text="${currentUserName}" style="font-size: 0.9em; opacity: 0.8;"></div>
 </div>
@@ -100,7 +100,7 @@
     <a th:classappend="${tf}=='today' ? ' active'" th:href="@{/exceptions(tf='today', sort=${sort})}">Today</a>
     <a th:classappend="${tf}=='7d' ? ' active'" th:href="@{/exceptions(tf='7d', sort=${sort})}">Last 7 days</a>
     <a th:classappend="${tf}=='30d' ? ' active'" th:href="@{/exceptions(tf='30d', sort=${sort})}">Last 30 days</a>
-    <a th:href="@{/own-code-packages}" class="right" title="Base packages of your services' own code, shown as the filtered stack trace of an exception">Own code packages</a>
+    <a th:if="${canConfigure}" th:href="@{/own-code-packages}" class="right" title="Base packages of your services' own code, shown as the filtered stack trace of an exception">Own code packages</a>
 </div>
 
 <table>

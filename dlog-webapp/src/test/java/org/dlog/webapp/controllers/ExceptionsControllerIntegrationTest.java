@@ -10,6 +10,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.dlog.webapp.LogsIndexTestContext;
+import org.dlog.webapp.MenuLinks;
 import org.dlog.webapp.MvcActions;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.dao.ExceptionHashRowService;
@@ -179,14 +180,18 @@ class ExceptionsControllerIntegrationTest {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("databases")
-  void exceptionsPageLinksToOwnCodePackages(String db, String profile) throws Exception {
+  void pagesOfferAUserWhoMayOnlyReadThePagesWhichReadAndNoConfigurationPage(
+      String db, String profile) throws Exception {
     try (AnnotationConfigApplicationContext ctx = emptyIndex(profile)) {
+      ExceptionHashRow hash = ctx.getBean(ExceptionHashRowService.class).create(hashRow("menu"));
       MvcActions mvc = MvcActions.renderingPages(exceptionsController(ctx));
-      String html = mvc.get("/exceptions").body();
+
+      String exceptionsPage = mvc.pageOfUser("/exceptions", "DLOG_READ");
+      String exceptionPage = mvc.pageOfUser("/exception/" + hash.getId(), "DLOG_READ");
 
       assertEquals(200, mvc.status());
-      assertTrue(html.contains("href=\"/own-code-packages\" class=\"right\""), html);
-      assertTrue(html.contains(">Own code packages</a>"), html);
+      MenuLinks.assertMenuOfReader(exceptionsPage);
+      MenuLinks.assertMenuOfReader(exceptionPage);
     }
   }
 

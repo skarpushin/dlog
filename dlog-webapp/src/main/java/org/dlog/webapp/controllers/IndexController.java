@@ -30,7 +30,7 @@ import org.summerb.security.api.Roles;
  * TraceController}.
  */
 @Controller
-@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
+@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG_READ})
 public class IndexController {
   private final TracesIndexService tracesIndexService;
 

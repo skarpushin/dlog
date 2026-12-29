@@ -27,7 +27,7 @@ import org.summerb.security.api.Roles;
  * it reads the timezone, the page size and the scan window from the same cookies.
  */
 @RestController
-@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
+@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG_READ})
 public class LogSearchProgressRestController {
 
   /**

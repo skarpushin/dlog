@@ -67,7 +67,8 @@
       "lastName": "Dlog",
       "attributes": {
         "roles": [
-          "DLOG"
+          "DLOG_READ",
+          "DLOG_CONFIGURE"
         ]
       },
       "credentials": [

@@ -54,3 +54,12 @@ changes its password and deletes it. A change applies to every connection which 
 installation stores no credential, so no application can submit logs until one is added; the Docker image no longer
 carries the demo user `client` / `123`. The properties of the client (`dlog.server.user` and `dlog.server.password`)
 are unchanged.
+
+### The Web UI role `ROLE_DLOG` is split into `ROLE_DLOG_READ` and `ROLE_DLOG_CONFIGURE`
+
+`ROLE_DLOG` is gone. `ROLE_DLOG_READ` opens the pages which read the stored logs, and `ROLE_DLOG_CONFIGURE` opens the **Own
+code packages** and **Credentials** pages and allows `DELETE /api/traces`. The two roles are independent: grant both to a
+user who reads and configures. `ROLE_ADMIN` still grants everything. With `login-database`, replace the `authorities` row
+of each DLog user accordingly. With `login-oidc`, a claim which contains `DLOG_READ` or `ROLE_DLOG_READ` is mapped to
+`ROLE_DLOG_READ`, and one which contains `DLOG_CONFIGURE` or `ROLE_DLOG_CONFIGURE` to `ROLE_DLOG_CONFIGURE`; the former
+value `DLOG` is mapped to no role anymore. The menu of a page offers only the pages which the roles of the user open.

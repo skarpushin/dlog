@@ -19,7 +19,7 @@ import org.summerb.validation.ValidationException;
  * the filtered stack trace the UI shows.
  */
 @Controller
-@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
+@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG_CONFIGURE})
 public class OwnCodePackagesController {
   private final OwnCodePackages ownCodePackages;
   private final MessageSource messageSource;

@@ -29,7 +29,7 @@ import org.summerb.security.api.Roles;
 import org.summerb.utils.easycrud.api.dto.Top;
 
 @Controller
-@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
+@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG_READ})
 public class ExceptionsController {
   private final ExceptionHashRowService exceptionHashRowService;
   private final ExceptionInstanceRowService exceptionInstanceRowService;

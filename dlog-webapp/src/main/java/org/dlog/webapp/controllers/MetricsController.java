@@ -11,7 +11,7 @@ import org.summerb.security.api.Roles;
 
 /** Displays application metrics, namely traces, storage sizes and the real-time log events rate. */
 @Controller
-@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
+@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG_READ})
 public class MetricsController {
   private final MetricsService metricsService;
 

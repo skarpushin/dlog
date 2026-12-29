@@ -42,6 +42,7 @@ import org.dlog.shared.Actions;
 import org.dlog.shared.dto.ExceptionDescription;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.dto.StackTraceRow;
+import org.dlog.webapp.MenuLinks;
 import org.dlog.webapp.MvcActions;
 import org.dlog.webapp.config.EasyCrudConfigMariaDB;
 import org.dlog.webapp.config.EasyCrudConfigPostgres;
@@ -435,6 +436,38 @@ class IndexControllerIntegrationTest {
         assertTrue(
             page.contains("filtered ? 'Showing filtered results' : 'Showing raw results'"), page);
       }
+    }
+  }
+
+  /**
+   * The index page and the trace page offer a user who may only read every page which reads the
+   * stored logs and no page which configures the WebUI, and link to the configuration pages only
+   * for a user who may configure.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void indexAndTracePagesOfferOnlyTheMenuItemsWhichLeadToAPageOfTheUser(
+      String db, String profile, String dbCode) throws Exception {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      LogsPersistService persister = ctx.getBean(LogsPersistService.class);
+      cleanLogDataTables(jdbcTemplate(ctx));
+      String traceId = "menu" + dbCode;
+      persister.persist(event(traceId, "menu" + dbCode, "menu action", "hey"));
+      MvcActions mvc =
+          MvcActions.renderingPages(
+              ctx.getBean(IndexController.class), ctx.getBean(TraceController.class));
+
+      String indexPage = mvc.pageOfUser("/", "DLOG_READ");
+      String tracePage = mvc.pageOfUser("/trace/" + traceId, "DLOG_READ");
+      String indexPageOfAdmin = mvc.pageOfUser("/", "ADMIN");
+
+      assertEquals(200, mvc.status());
+      MenuLinks.assertMenuOfReader(indexPage);
+      MenuLinks.assertMenuOfReader(tracePage);
+      // The index page links to the Credentials page, and to Own code packages only the
+      // own-code-packages page itself does
+      MenuLinks.assertLinksTo(indexPageOfAdmin, MenuLinks.READING_PAGES);
+      MenuLinks.assertLinksTo(indexPageOfAdmin, List.of("/ingestion-credentials"));
     }
   }
 

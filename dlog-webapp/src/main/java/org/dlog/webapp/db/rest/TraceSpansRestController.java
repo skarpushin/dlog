@@ -22,7 +22,7 @@ import org.summerb.security.api.Roles;
  * an empty list.
  */
 @RestController
-@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
+@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG_READ})
 public class TraceSpansRestController {
   private final SpanRowService spanRowService;
   private final OrderBy orderByStartedAt;

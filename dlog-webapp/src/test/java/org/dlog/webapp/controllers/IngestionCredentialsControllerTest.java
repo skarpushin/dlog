@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -16,6 +17,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Locale;
+import org.dlog.webapp.MenuLinks;
 import org.dlog.webapp.MvcActions;
 import org.dlog.webapp.config.CommonBeansConfig;
 import org.dlog.webapp.config.SecurityConfig;
@@ -41,7 +43,7 @@ import org.summerb.validation.errors.MustHaveText;
 
 /**
  * Verifies the ingestion credentials page behind the real {@link SecurityConfig} filter chain,
- * where every form is CSRF protected and both WebUI roles may use it, as on every other page. The
+ * where every form is CSRF protected and only the users who may configure the WebUI may use it. The
  * credentials service is mocked, and how a credential is stored, validated and verified is covered
  * by {@code IngestionCredentialsIntegrationTest}.
  */
@@ -79,7 +81,7 @@ class IngestionCredentialsControllerTest {
     when(ingestionCredentials.findAll())
         .thenReturn(List.of(credential(7L, "client"), credential(8L, "billing")));
 
-    String html = mvc.get("/ingestion-credentials", asUser("probe-user", "DLOG")).body();
+    String html = mvc.get("/ingestion-credentials", asUser("probe-user", "DLOG_CONFIGURE")).body();
 
     assertEquals(200, mvc.status());
     assertTrue(html.contains("<td>client</td>"), html);
@@ -120,7 +122,7 @@ class IngestionCredentialsControllerTest {
   void addingACredentialStoresItAndRedirects() throws Exception {
     mvc.post(
         "/ingestion-credentials",
-        asUser("probe-user", "DLOG"),
+        asUser("probe-user", "DLOG_CONFIGURE"),
         withCsrf(),
         parameter("username", "client"),
         parameter("password", "123"));
@@ -222,6 +224,24 @@ class IngestionCredentialsControllerTest {
   }
 
   @Test
+  void menuOffersOnlyThePagesWhichTheUserMayOpen() throws Exception {
+    when(ingestionCredentials.findAll()).thenReturn(List.of());
+
+    // A user who may only configure sees the Credentials page and no page which reads
+    String pageOfConfigurer =
+        mvc.get("/ingestion-credentials", asUser("probe-user", "DLOG_CONFIGURE")).body();
+    MenuLinks.assertLinksTo(pageOfConfigurer, List.of("/ingestion-credentials"));
+    MenuLinks.assertLinksToNoneOf(pageOfConfigurer, MenuLinks.READING_PAGES);
+
+    // A user who may read as well sees every page the page links to
+    String pageOfReaderAndConfigurer =
+        mvc.get("/ingestion-credentials", asUser("probe-user", "DLOG_READ", "DLOG_CONFIGURE"))
+            .body();
+    MenuLinks.assertLinksTo(pageOfReaderAndConfigurer, List.of("/ingestion-credentials"));
+    MenuLinks.assertLinksTo(pageOfReaderAndConfigurer, MenuLinks.READING_PAGES);
+  }
+
+  @Test
   void pageIsForbiddenForOtherRolesAndForAnonymousRequests() throws Exception {
     mvc.get("/ingestion-credentials", asUser("probe-user", "USER"));
     assertEquals(403, mvc.status());
@@ -238,6 +258,34 @@ class IngestionCredentialsControllerTest {
     assertEquals(403, mvc.status());
 
     verify(ingestionCredentials, never()).add(any(), any());
+  }
+
+  @Test
+  void pageIsForbiddenForUsersWhoMayOnlyRead() throws Exception {
+    mvc.get("/ingestion-credentials", asUser("probe-user", "DLOG_READ"));
+    assertEquals(403, mvc.status());
+
+    mvc.post(
+        "/ingestion-credentials",
+        asUser("probe-user", "DLOG_READ"),
+        withCsrf(),
+        parameter("username", "client"),
+        parameter("password", "123"));
+    assertEquals(403, mvc.status());
+
+    mvc.post(
+        "/ingestion-credentials/7/password",
+        asUser("probe-user", "DLOG_READ"),
+        withCsrf(),
+        parameter("password", "new-secret"));
+    assertEquals(403, mvc.status());
+
+    mvc.post("/ingestion-credentials/7/delete", asUser("probe-user", "DLOG_READ"), withCsrf());
+    assertEquals(403, mvc.status());
+
+    verify(ingestionCredentials, never()).add(any(), any());
+    verify(ingestionCredentials, never()).changePassword(anyLong(), any());
+    verify(ingestionCredentials, never()).delete(anyLong());
   }
 
   private static IngestionCredentialRow credential(long id, String username) {

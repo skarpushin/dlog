@@ -21,7 +21,7 @@ import org.summerb.validation.ValidationException;
  * the password of one and delete one.
  */
 @Controller
-@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
+@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG_CONFIGURE})
 public class IngestionCredentialsController {
   private final IngestionCredentials ingestionCredentials;
   private final MessageSource messageSource;

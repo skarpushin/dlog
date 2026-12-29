@@ -62,9 +62,9 @@
 <body>
 <div class="menu">
     <div>
-        <a th:href="@{/}">Traces</a>
-        <a th:href="@{/exceptions}" class="active">Exceptions</a>
-        <a th:href="@{/metrics}">Metrics</a>
+        <a th:if="${canRead}" th:href="@{/}">Traces</a>
+        <a th:if="${canRead}" th:href="@{/exceptions}" class="active">Exceptions</a>
+        <a th:if="${canRead}" th:href="@{/metrics}">Metrics</a>
     </div>
     <div style="display: flex; align-items: center;">
         <details class="settings-menu">

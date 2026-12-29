@@ -7,25 +7,29 @@ Web UI for navigating and reading them.
 ### Login profile
 
 The DLog server keeps authorization independent from the authentication provider. The whole Web UI
-is accessible to users granted either `ROLE_ADMIN` or `ROLE_DLOG`. Prefer the dedicated `ROLE_DLOG`
-when the authentication provider allows granular permissions configuration and the wide admin role
-would be inappropriate. Activate exactly one of the following Spring profiles when running the
+is accessible to users granted `ROLE_ADMIN`. Two independent roles grant parts of it:
+`ROLE_DLOG_READ` opens the pages which read the stored logs, and `ROLE_DLOG_CONFIGURE` opens the
+pages which configure the own code packages and the ingestion credentials, and allows
+`DELETE /api/traces`. A user who reads and configures needs both roles, and the menu of a page
+offers only the pages which the roles of the user open. Prefer the DLog roles when the
+authentication provider allows granular permissions configuration and the wide admin role would be
+inappropriate. Activate exactly one of the following Spring profiles when running the
 application:
 
 * `login-database`: Spring Security form login backed by the DLog database. The database migration
   creates the standard `users` and `authorities` tables used by `JdbcUserDetailsManager`. Store
   passwords in the delegating password encoder format (for example, `{bcrypt}...`) and grant access
-  by inserting `ROLE_ADMIN` (or the more granular `ROLE_DLOG`) into `authorities`. The first user
-  has to be created by hand; see [Database profile](#database-profile). Only the profiles of a local
-  developer machine create an account themselves; see
+  by inserting `ROLE_ADMIN`, `ROLE_DLOG_READ` or `ROLE_DLOG_CONFIGURE` into `authorities`. The
+  first user has to be created by hand; see [Database profile](#database-profile). Only the
+  profiles of a local developer machine create an account themselves; see
   [Running the backend from an IDE](#running-the-backend-from-an-ide).
 * `login-oidc`: OAuth 2.0/OIDC browser login. Configure a client registration using the Spring Boot
   properties `spring.security.oauth2.client.registration` and
   `spring.security.oauth2.client.provider`. The login callback URL is
   `/login/oauth2/code/{registrationId}`. A claim named in `dlog.security.oidc.group-claims`
   (`groups`, `cognito:groups` and `roles` in the shipped `application.properties`) that
-  contains `ADMIN` or `ROLE_ADMIN` is mapped to `ROLE_ADMIN`; a claim that contains `DLOG` or
-  `ROLE_DLOG` is mapped to `ROLE_DLOG`.
+  contains `ADMIN` or `ROLE_ADMIN` is mapped to `ROLE_ADMIN`, `DLOG_READ` or `ROLE_DLOG_READ` to
+  `ROLE_DLOG_READ`, and `DLOG_CONFIGURE` or `ROLE_DLOG_CONFIGURE` to `ROLE_DLOG_CONFIGURE`.
 
 Do not activate both login profiles. The application fails during security-chain construction if
 more than one login configuration is active.

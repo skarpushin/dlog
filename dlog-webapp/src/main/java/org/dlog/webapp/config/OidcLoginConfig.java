@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.dlog.webapp.security.DLogRoles;
@@ -21,6 +22,19 @@ import org.summerb.security.api.Roles;
 @Configuration
 @Profile("login-oidc")
 public class OidcLoginConfig {
+
+  /**
+   * Maps a group of the authentication provider, as its name appears in a claim, to the application
+   * role it grants. A group is looked up ignoring case and surrounding whitespace.
+   */
+  private static final Map<String, String> APPLICATION_ROLE_BY_GROUP =
+      Map.of(
+          "ADMIN", Roles.ROLE_ADMIN,
+          "ROLE_ADMIN", Roles.ROLE_ADMIN,
+          "DLOG_READ", DLogRoles.ROLE_DLOG_READ,
+          "ROLE_DLOG_READ", DLogRoles.ROLE_DLOG_READ,
+          "DLOG_CONFIGURE", DLogRoles.ROLE_DLOG_CONFIGURE,
+          "ROLE_DLOG_CONFIGURE", DLogRoles.ROLE_DLOG_CONFIGURE);
 
   @Bean
   GrantedAuthoritiesMapper oidcAuthoritiesMapper(
@@ -65,11 +79,9 @@ public class OidcLoginConfig {
     List<GrantedAuthority> ret = new ArrayList<>();
     for (String claim : groupClaims) {
       for (Object value : asValues(attributes.get(claim))) {
-        if (isAdminRole(value)) {
-          ret.add(new SimpleGrantedAuthority(Roles.ROLE_ADMIN));
-        }
-        if (isDlogRole(value)) {
-          ret.add(new SimpleGrantedAuthority(DLogRoles.ROLE_DLOG));
+        String applicationRole = APPLICATION_ROLE_BY_GROUP.get(groupNameOf(value));
+        if (applicationRole != null) {
+          ret.add(new SimpleGrantedAuthority(applicationRole));
         }
       }
     }
@@ -86,21 +98,7 @@ public class OidcLoginConfig {
     return value == null ? List.of() : List.of(value);
   }
 
-  private static boolean isAdminRole(Object role) {
-    return matchesAnyOf(role, Roles.ROLE_ADMIN, "ADMIN", "ROLE_ADMIN");
-  }
-
-  private static boolean isDlogRole(Object role) {
-    return matchesAnyOf(role, DLogRoles.ROLE_DLOG, "DLOG", "ROLE_DLOG");
-  }
-
-  private static boolean matchesAnyOf(Object role, String... expectedValues) {
-    String normalizedRole = String.valueOf(role).trim();
-    for (String expectedValue : expectedValues) {
-      if (normalizedRole.equalsIgnoreCase(expectedValue)) {
-        return true;
-      }
-    }
-    return false;
+  private static String groupNameOf(Object value) {
+    return String.valueOf(value).trim().toUpperCase(Locale.ROOT);
   }
 }

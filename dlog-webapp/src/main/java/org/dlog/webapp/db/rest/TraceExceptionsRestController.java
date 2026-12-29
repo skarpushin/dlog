@@ -35,7 +35,7 @@ import org.summerb.utils.easycrud.api.dto.Top;
  * resolves the timezone cookie.
  */
 @RestController
-@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
+@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG_READ})
 public class TraceExceptionsRestController {
   private final ExceptionInstanceRowService exceptionInstanceRowService;
   private final ExceptionHashRowService exceptionHashRowService;

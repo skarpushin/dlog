@@ -11,6 +11,7 @@ import jakarta.servlet.AsyncListener;
 import jakarta.servlet.http.Cookie;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.function.Consumer;
 import org.dlog.webapp.controllers.BaseControllerAdvice;
 import org.dlog.webapp.controllers.ExceptionLoggingControllerAdvice;
@@ -18,6 +19,8 @@ import org.springframework.mock.web.MockAsyncContext;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -97,6 +100,23 @@ public final class MvcActions {
   /** Sends the request as a user who has the given roles. */
   public static RequestDetail asUser(String name, String... roles) {
     return new RequestDetail(request -> request.with(user(name).roles(roles)));
+  }
+
+  /**
+   * Returns the page at the given path as a user who has the given roles sees it. The controllers
+   * learn the user from the current thread, which is authenticated as that user only while the
+   * request runs, so the method serves controllers which stand alone, without a security filter
+   * chain; behind one {@link #asUser(String, String...)} reaches them through the chain.
+   */
+  public String pageOfUser(String path, String... roles) throws Exception {
+    String[] authorities = Arrays.stream(roles).map(role -> "ROLE_" + role).toArray(String[]::new);
+    SecurityContextHolder.getContext()
+        .setAuthentication(new TestingAuthenticationToken("probe-user", "password", authorities));
+    try {
+      return get(path).body();
+    } finally {
+      SecurityContextHolder.clearContext();
+    }
   }
 
   /** Adds a valid CSRF token to the request. */

@@ -44,7 +44,7 @@ public class SecurityConfig {
                     .requestMatchers("/actuator/health", "/favicon.ico", "/error")
                     .permitAll()
                     .requestMatchers("/actuator/env", "/actuator/scheduledtasks")
-                    .hasAnyAuthority(Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG)
+                    .hasAnyAuthority(Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG_READ)
                     .anyRequest()
                     .authenticated())
         .httpBasic(AbstractHttpConfigurer::disable)

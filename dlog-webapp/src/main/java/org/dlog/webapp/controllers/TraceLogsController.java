@@ -39,7 +39,7 @@ import org.summerb.security.api.Roles;
  * error body. Emptiness is detected with a cheap probe pass before the response body is streamed.
  */
 @Controller
-@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
+@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG_READ})
 public class TraceLogsController {
   private final Logger log = LoggerFactory.getLogger(getClass());
 

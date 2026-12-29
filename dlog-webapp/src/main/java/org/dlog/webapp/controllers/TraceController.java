@@ -26,7 +26,7 @@ import org.summerb.security.api.Roles;
  * and the {@code raw} pages carry the same trace as plain text, see {@link RawTraceRenderer}.
  */
 @Controller
-@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
+@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG_READ})
 public class TraceController {
   private final SpanRowService spanRowService;
   private final RawTraceRenderer rawTraceRenderer;

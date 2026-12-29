@@ -9,7 +9,7 @@ import org.summerb.security.api.Roles;
 
 /** Exposes the maintenance actions on the stored logs as a JSON API. */
 @RestController
-@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG})
+@Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG_CONFIGURE})
 public class MaintenanceRestController {
   private final StoredLogsService storedLogsService;
 
