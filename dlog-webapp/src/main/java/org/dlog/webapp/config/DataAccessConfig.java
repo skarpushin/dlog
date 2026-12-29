@@ -77,13 +77,29 @@ public class DataAccessConfig {
   }
 
   @Bean
+  IngestionCredentialRowValidation ingestionCredentialRowValidation(
+      ValidationContextFactory validationContextFactory,
+      IngestionCredentialRowService ingestionCredentialRowServiceInsecure) {
+    return new IngestionCredentialRowValidation(
+        validationContextFactory, ingestionCredentialRowServiceInsecure);
+  }
+
+  @Bean
   IngestionCredentialRowService ingestionCredentialRowService(
-      ValidationContextFactory validationContextFactory, DataSource dataSource) {
+      IngestionCredentialRowValidation ingestionCredentialRowValidation) {
     return easyCrudScaffold.fromService(
         IngestionCredentialRowService.class,
         IngestionCredentialRowService.TERM,
         "ingestion_credentials",
-        new IngestionCredentialRowValidation(validationContextFactory, dataSource));
+        ingestionCredentialRowValidation);
+  }
+
+  @Bean
+  IngestionCredentialRowService ingestionCredentialRowServiceInsecure() {
+    return easyCrudScaffold.fromService(
+        IngestionCredentialRowService.class,
+        IngestionCredentialRowService.TERM,
+        "ingestion_credentials");
   }
 
   @Bean

@@ -1,20 +1,23 @@
 package org.dlog.webapp.db.validation;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Objects;
 import java.util.regex.Pattern;
-import javax.sql.DataSource;
+import org.dlog.webapp.db.dao.IngestionCredentialRowService;
 import org.dlog.webapp.db.rows.IngestionCredentialRow;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.dlog.webapp.security.PasswordHasher;
 import org.summerb.easycrud.validation.EasyCrudValidationStrategyAbstract;
 import org.summerb.validation.ValidationContext;
 import org.summerb.validation.ValidationContextFactory;
+import org.summerb.validation.ValidationException;
 import org.summerb.validation.errors.DuplicateRecord;
-import org.summerb.validation.errors.LengthMustBeLessOrEqual;
 import org.summerb.validation.errors.MustMatchPattern;
 
 /**
  * Validates an ingestion credential before it is stored. Its username must be one word without
  * whitespace, which no other credential uses, and its password hash must be set. Both must fit
- * their database columns.
+ * their database columns. The plain password is validated by {@link #validatePlainPassword} before
+ * it is hashed.
  */
 public class IngestionCredentialRowValidation
     extends EasyCrudValidationStrategyAbstract<IngestionCredentialRow> {
@@ -27,27 +30,36 @@ public class IngestionCredentialRowValidation
 
   private static final Pattern SINGLE_WORD = Pattern.compile("\\S+");
 
-  private static final String USERNAME_IN_USE =
-      """
-      SELECT COUNT(*)
-      FROM ingestion_credentials
-      WHERE username = ?
-      """;
+  /** Holds the name of the field which the errors of {@link #validatePlainPassword} refer to. */
+  private static final String PASSWORD_FIELD = "password";
 
-  private static final String USERNAME_IN_USE_BY_ANOTHER_CREDENTIAL =
-      """
-      SELECT COUNT(*)
-      FROM ingestion_credentials
-      WHERE username = ?
-        AND id <> ?
-      """;
-
-  private final JdbcTemplate jdbcTemplate;
+  private final IngestionCredentialRowService credentialRowService;
 
   public IngestionCredentialRowValidation(
-      ValidationContextFactory validationContextFactory, DataSource dataSource) {
+      ValidationContextFactory validationContextFactory,
+      IngestionCredentialRowService credentialRowService) {
     this.validationContextFactory = validationContextFactory;
-    this.jdbcTemplate = new JdbcTemplate(dataSource);
+    this.credentialRowService = credentialRowService;
+  }
+
+  /**
+   * Validates the plain password of a credential before it is hashed. Its length cannot be
+   * validated through the hash, which has the same length whatever the password is.
+   *
+   * @param password the password as it was entered; {@code null} is rejected like a blank password
+   * @throws ValidationException when the password is blank or longer than {@link
+   *     PasswordHasher#MAX_PASSWORD_BYTES} UTF-8 bytes
+   */
+  public void validatePlainPassword(String password) {
+    ValidationContext<IngestionCredentialRowValidation> ctx =
+        validationContextFactory.buildFor(this);
+    if (ctx.hasText(password, PASSWORD_FIELD)) {
+      ctx.le(
+          password.getBytes(StandardCharsets.UTF_8).length,
+          PasswordHasher.MAX_PASSWORD_BYTES,
+          PASSWORD_FIELD);
+    }
+    ctx.throwIfHasErrors();
   }
 
   @Override
@@ -58,26 +70,13 @@ public class IngestionCredentialRowValidation
           IngestionCredentialRow::getUsername,
           SINGLE_WORD.asMatchPredicate(),
           MustMatchPattern.MESSAGE_CODE);
-      if (row.getUsername().length() > MAX_USERNAME_LENGTH) {
-        // TODO: Use ctx.lengthLe() instead
-        ctx.add(
-            IngestionCredentialRow::getUsername,
-            LengthMustBeLessOrEqual.MESSAGE_CODE,
-            MAX_USERNAME_LENGTH);
-      }
+      ctx.lengthLe(IngestionCredentialRow::getUsername, MAX_USERNAME_LENGTH);
       if (isUsernameInUseByAnotherCredential(row)) {
-        // TODO: Add DuplicateRecord validation error itself
-        ctx.add(IngestionCredentialRow::getUsername, DuplicateRecord.MESSAGE_CODE);
+        ctx.add(new DuplicateRecord(ctx.getPropertyName(IngestionCredentialRow::getUsername)));
       }
     }
-    if (ctx.hasText(IngestionCredentialRow::getPasswordHash)
-        // TODO: Use ctx.lengthLe() instead
-        && row.getPasswordHash().length() > MAX_PASSWORD_HASH_LENGTH) {
-      ctx.add(
-          IngestionCredentialRow::getPasswordHash,
-          LengthMustBeLessOrEqual.MESSAGE_CODE,
-          MAX_PASSWORD_HASH_LENGTH);
-    }
+    ctx.hasText(IngestionCredentialRow::getPasswordHash);
+    ctx.lengthLe(IngestionCredentialRow::getPasswordHash, MAX_PASSWORD_HASH_LENGTH);
   }
 
   /**
@@ -85,16 +84,7 @@ public class IngestionCredentialRowValidation
    * does not count, so that an update of a credential passes.
    */
   private boolean isUsernameInUseByAnotherCredential(IngestionCredentialRow row) {
-    // TODO: Why manual SQL queries? Use @SqlQuery on the IngestionCredentialRowService, register
-    //  insecure bean (does not have any other injections) and inject it into this validator
-    Long others;
-    if (row.getId() == null) {
-      others = jdbcTemplate.queryForObject(USERNAME_IN_USE, Long.class, row.getUsername());
-    } else {
-      others =
-          jdbcTemplate.queryForObject(
-              USERNAME_IN_USE_BY_ANOTHER_CREDENTIAL, Long.class, row.getUsername(), row.getId());
-    }
-    return others != null && others > 0;
+    IngestionCredentialRow existing = credentialRowService.findByUsername(row.getUsername());
+    return existing != null && !Objects.equals(existing.getId(), row.getId());
   }
 }

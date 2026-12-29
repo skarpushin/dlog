@@ -18,8 +18,8 @@ public class OwnNetworkServerConfig {
 
   @Bean
   UserAuthCheck userAuthCheck(
-      IngestionCredentialRowService credentialRowService, PasswordHasher passwordHasher) {
-    return new UserAuthCheckImpl(credentialRowService, passwordHasher);
+      IngestionCredentialRowService ingestionCredentialRowService, PasswordHasher passwordHasher) {
+    return new UserAuthCheckImpl(ingestionCredentialRowService, passwordHasher);
   }
 
   @Bean

@@ -1,6 +1,7 @@
 package org.dlog.webapp.config;
 
 import org.dlog.webapp.db.dao.IngestionCredentialRowService;
+import org.dlog.webapp.db.validation.IngestionCredentialRowValidation;
 import org.dlog.webapp.inbound.via_own_server.IngestionCredentials;
 import org.dlog.webapp.inbound.via_own_server.impl.IngestionCredentialsImpl;
 import org.dlog.webapp.security.PasswordHasher;
@@ -8,7 +9,6 @@ import org.dlog.webapp.security.impl.PasswordHasherImpl;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
-import org.summerb.validation.ValidationContextFactory;
 
 /**
  * Provides the credentials which allow a client to submit logs to the server, together with the
@@ -24,10 +24,10 @@ public class IngestionCredentialsConfig {
 
   @Bean
   IngestionCredentials ingestionCredentials(
-      IngestionCredentialRowService credentialRowService,
+      IngestionCredentialRowService ingestionCredentialRowService,
       PasswordHasher passwordHasher,
-      ValidationContextFactory validationContextFactory) {
+      IngestionCredentialRowValidation credentialValidation) {
     return new IngestionCredentialsImpl(
-        credentialRowService, passwordHasher, validationContextFactory);
+        ingestionCredentialRowService, passwordHasher, credentialValidation);
   }
 }

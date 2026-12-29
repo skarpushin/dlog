@@ -16,7 +16,9 @@ application:
   creates the standard `users` and `authorities` tables used by `JdbcUserDetailsManager`. Store
   passwords in the delegating password encoder format (for example, `{bcrypt}...`) and grant access
   by inserting `ROLE_ADMIN` (or the more granular `ROLE_DLOG`) into `authorities`. The first user
-  has to be created by hand; see [Database profile](#database-profile).
+  has to be created by hand; see [Database profile](#database-profile). Only the profiles of a local
+  developer machine create an account themselves; see
+  [Running the backend from an IDE](#running-the-backend-from-an-ide).
 * `login-oidc`: OAuth 2.0/OIDC browser login. Configure a client registration using the Spring Boot
   properties `spring.security.oauth2.client.registration` and
   `spring.security.oauth2.client.provider`. The login callback URL is
@@ -585,9 +587,13 @@ configuration. Both databases can run at the same time. The backend serves the W
 is relative to the working directory of the run configuration, which IntelliJ IDEA leaves at the
 project root unless you set another one, so the project root has to stay the working directory.
 
-A fresh database receives its schema from Liquibase on the first startup; create the first user as
-described in [Database profile](#database-profile). Run `docker compose down` inside a folder to
-stop its database (the data is kept) and `docker compose down -v` to wipe it.
+A fresh database receives its schema from Liquibase on the first startup, and the backend creates
+the Web UI account `admin` with the password `pwd1`, granted `ROLE_ADMIN`, at the same time, so you
+can log in at `http://localhost:9003` right away. An account which exists already is left as it is.
+The name and the password of the account are the properties `dlog.localdev.admin.username` and
+`dlog.localdev.admin.password` of
+`dlog-webapp/src/main/resources/application-localdev.properties`. Run `docker compose down` inside
+a folder to stop its database (the data is kept) and `docker compose down -v` to wipe it.
 
 No application can submit logs to this backend until you add an ingestion credential on the
 **Credentials** page of the Web UI (see

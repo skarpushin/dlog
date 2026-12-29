@@ -2,6 +2,7 @@ package org.dlog.webapp.inbound.via_own_server.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -32,6 +33,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.summerb.easycrud.exceptions.EntityNotFoundException;
 import org.summerb.validation.ValidationError;
 import org.summerb.validation.ValidationException;
+import org.summerb.validation.errors.DuplicateRecord;
+import org.summerb.validation.errors.LengthMustBeLessOrEqual;
+import org.summerb.validation.errors.MustBeLessOrEqual;
+import org.summerb.validation.errors.MustHaveText;
+import org.summerb.validation.errors.MustMatchPattern;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
@@ -124,21 +130,26 @@ class IngestionCredentialsIntegrationTest {
 
       // GIVEN: stored credentials
       // WHEN: a credential is added which breaks one rule
-      // THEN: the error names the field of the rule and nothing is stored
-      assertAddRejected(ctx, "client", "any", "username");
-      assertAddRejected(ctx, "", "pw", "username");
-      assertAddRejected(ctx, "with space", "pw", "username");
+      // THEN: the error of the rule names the field of the rule and nothing is stored
+      assertAddRejected(ctx, "client", "any", DuplicateRecord.class, "username");
+      assertAddRejected(ctx, "", "pw", MustHaveText.class, "username");
+      assertAddRejected(ctx, "with space", "pw", MustMatchPattern.class, "username");
       assertAddRejected(
           ctx,
           "a".repeat(IngestionCredentialRowValidation.MAX_USERNAME_LENGTH + 1),
           "pw",
+          LengthMustBeLessOrEqual.class,
           "username");
-      assertAddRejected(ctx, "new-client", "", "password");
-      assertAddRejected(ctx, "new-client", " ", "password");
+      assertAddRejected(ctx, "new-client", "", MustHaveText.class, "password");
+      assertAddRejected(ctx, "new-client", " ", MustHaveText.class, "password");
       assertAddRejected(
-          ctx, "new-client", "p".repeat(PasswordHasher.MAX_PASSWORD_BYTES + 1), "password");
+          ctx,
+          "new-client",
+          "p".repeat(PasswordHasher.MAX_PASSWORD_BYTES + 1),
+          MustBeLessOrEqual.class,
+          "password");
       // 37 two-byte characters are 74 bytes
-      assertAddRejected(ctx, "new-client", "é".repeat(37), "password");
+      assertAddRejected(ctx, "new-client", "é".repeat(37), MustBeLessOrEqual.class, "password");
       assertEquals(stored, usernames(credentials));
 
       // GIVEN: the longest username and the longest password which fit
@@ -155,19 +166,20 @@ class IngestionCredentialsIntegrationTest {
           List.of(longestUsername, "client", "second", "z-multibyte"), usernames(credentials));
       assertTrue(userAuthCheck(ctx).isCredentialsOk(client("z-multibyte", "é".repeat(36))));
 
-      // WHEN: the password of a stored credential is changed to a blank one
+      // WHEN: the password of a stored credential is changed to a blank one or to a too long one
       IngestionCredentialRow clientCredential =
           credentials.findAll().stream()
               .filter(credential -> "client".equals(credential.getUsername()))
               .findFirst()
               .orElseThrow();
 
-      // THEN: the change is rejected and the old password still works
-      ValidationException rejected =
-          assertThrows(
-              ValidationException.class,
-              () -> credentials.changePassword(clientCredential.getId(), ""));
-      assertEquals(List.of("password"), rejectedFields(rejected));
+      // THEN: every change is rejected on the password field and the old password still works
+      assertPasswordChangeRejected(ctx, clientCredential.getId(), "", MustHaveText.class);
+      assertPasswordChangeRejected(
+          ctx,
+          clientCredential.getId(),
+          "p".repeat(PasswordHasher.MAX_PASSWORD_BYTES + 1),
+          MustBeLessOrEqual.class);
       assertTrue(userAuthCheck(ctx).isCredentialsOk(client("client", "123")));
     }
   }
@@ -208,15 +220,33 @@ class IngestionCredentialsIntegrationTest {
   }
 
   private void assertAddRejected(
-      AnnotationConfigApplicationContext ctx, String username, String password, String field) {
-    ValidationException rejected =
-        assertThrows(
-            ValidationException.class, () -> credentials(ctx).add(username, password), username);
-    assertEquals(List.of(field), rejectedFields(rejected), username);
+      AnnotationConfigApplicationContext ctx,
+      String username,
+      String password,
+      Class<? extends ValidationError> error,
+      String field) {
+    ValidationError rejected =
+        onlyErrorOfRejection(() -> credentials(ctx).add(username, password), username);
+    assertInstanceOf(error, rejected, username);
+    assertEquals(field, rejected.getPropertyName(), username);
   }
 
-  private static List<String> rejectedFields(ValidationException rejected) {
-    return rejected.getErrors().stream().map(ValidationError::getPropertyName).toList();
+  private void assertPasswordChangeRejected(
+      AnnotationConfigApplicationContext ctx,
+      long id,
+      String password,
+      Class<? extends ValidationError> error) {
+    ValidationError rejected =
+        onlyErrorOfRejection(() -> credentials(ctx).changePassword(id, password), password);
+    assertInstanceOf(error, rejected, password);
+    assertEquals("password", rejected.getPropertyName(), password);
+  }
+
+  /** Runs the rejected change and returns the only error which rejects it. */
+  private static ValidationError onlyErrorOfRejection(Runnable change, String subject) {
+    ValidationException rejected = assertThrows(ValidationException.class, change::run, subject);
+    assertEquals(1, rejected.getErrors().size(), subject);
+    return rejected.getErrors().get(0);
   }
 
   private static List<String> usernames(IngestionCredentials credentials) {
@@ -259,6 +289,7 @@ class IngestionCredentialsIntegrationTest {
   /** Builds the check the way the application registers it, on the context of the database. */
   private static UserAuthCheck userAuthCheck(ApplicationContext ctx) {
     return new UserAuthCheckImpl(
-        ctx.getBean(IngestionCredentialRowService.class), ctx.getBean(PasswordHasher.class));
+        ctx.getBean("ingestionCredentialRowService", IngestionCredentialRowService.class),
+        ctx.getBean(PasswordHasher.class));
   }
 }
