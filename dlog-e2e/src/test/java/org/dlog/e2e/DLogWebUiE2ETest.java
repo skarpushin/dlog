@@ -2,6 +2,7 @@ package org.dlog.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.testcontainers.utility.MountableFile.forClasspathResource;
 
 import java.io.IOException;
@@ -11,12 +12,18 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.Timer;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LoggerContext;
@@ -29,18 +36,22 @@ import org.dlog.client.appender.sender.netty.LogEventSenderNettyImpl;
 import org.dlog.client.code.DLogContextHolder;
 import org.dlog.client.code.api.LogSpan;
 import org.dlog.shared.dto.DLogCredentials;
+import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.io.LogEventDataIoGsonImpl;
 import org.dlog.shared.netty.DLogCredentialsMapper;
 import org.dlog.webapp.DLogWebApp;
 import org.dlog.webapp.inbound.via_own_server.DLogNettyServer;
+import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.junit.jupiter.api.Test;
 import org.openqa.selenium.By;
 import org.openqa.selenium.TimeoutException;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebElement;
+import org.openqa.selenium.WindowType;
 import org.openqa.selenium.chrome.ChromeOptions;
 import org.openqa.selenium.remote.RemoteWebDriver;
 import org.openqa.selenium.support.ui.WebDriverWait;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -70,6 +81,33 @@ class DLogWebUiE2ETest {
    * #openOwnTracePageAndVerify}.
    */
   private static final String MALFORMED_DATE_TIME_FILTER = "e2e-malformed-date-time";
+
+  /** Holds the beginning of the message of the event which {@link #logClientEvent} logs. */
+  private static final String LOGGED_EVENT_MARKER = "e2e-logged-event-marker";
+
+  /**
+   * Holds a text which no logged event contains, so that a search for it analyzes every candidate.
+   */
+  private static final String TEXT_NOBODY_LOGGED = "e2e-text-nobody-logged";
+
+  /**
+   * Holds how many traces the test of the log contents search inserts without log files. Together
+   * with the slowed-down reading of a trace log file they make a search which runs long enough to
+   * be observed while it runs.
+   */
+  private static final int QUIET_TRACES_COUNT = 300;
+
+  /** Holds how long the server takes to read one trace log file, in milliseconds. */
+  private static final long LOG_READ_MILLIS = 20;
+
+  /** Holds the default scan window of the "Log contains" search, see IndexPreferences. */
+  private static final int DEFAULT_SCAN_LIMIT = 1000;
+
+  /** Finds the number of analyzed traces in the progress message of the page. */
+  private static final Pattern ANALYZED_TRACES = Pattern.compile("(\\d+) of at most");
+
+  /** Counts the trace log files the server read since the counter was last reset. */
+  private static final AtomicInteger LOG_READS = new AtomicInteger();
 
   @Container
   private static final MariaDBContainer<?> MARIADB =
@@ -122,6 +160,267 @@ class DLogWebUiE2ETest {
         true);
   }
 
+  /**
+   * The "Log contains" search shows the traces it finds and its progress in the page while it runs.
+   * "Stop search" keeps the traces found until then, and the server stops the search when the page
+   * is closed before the search is over.
+   */
+  @Test
+  void logContentsSearchShowsFoundTracesAndProgressAndStopsWhenThePageIsClosed() throws Exception {
+    int nettyPort = findFreePort();
+    Path nettyConfig = createNettyConfig(nettyPort);
+    try (RunningDLog app =
+        startApplication(
+            "db-mariadb,login-database",
+            MARIADB.getJdbcUrl(),
+            MARIADB.getUsername(),
+            MARIADB.getPassword(),
+            false,
+            nettyConfig)) {
+      org.testcontainers.Testcontainers.exposeHostPorts(app.port(), KEYCLOAK.getMappedPort(8080));
+      try (GenericContainer<?> selenium = startBrowserContainer()) {
+        WebDriver driver = createWebDriver(selenium);
+        try {
+          String traceId = logClientEvent(nettyPort, app.jdbcTemplate());
+          openUiAndLogin(driver, app.port(), "e2e-admin");
+          // The traces without a log file make every search run long enough to be observed while
+          // it runs
+          insertQuietTraces(app.jdbcTemplate());
+          searchFromThePageShowsTheTraceWhichCarriesTheNeedleWhileTheSearchRuns(
+              driver, app.port(), traceId);
+          stoppingTheSearchKeepsTheTracesFound(driver, app.port(), traceId);
+          closingThePageStopsTheSearch(driver, app.port());
+        } finally {
+          driver.quit();
+        }
+      }
+    } finally {
+      Files.deleteIfExists(nettyConfig);
+    }
+  }
+
+  /**
+   * Searches for the needle from the filter form of the page and expects the page to show the trace
+   * which carries it as soon as the search finds it, while the search still runs, and to keep it
+   * once the search is over.
+   */
+  private static void searchFromThePageShowsTheTraceWhichCarriesTheNeedleWhileTheSearchRuns(
+      WebDriver driver, int appPort, String traceId) {
+    long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+    String lastPage = "";
+    boolean found = false;
+    // The log file of the trace becomes readable a few seconds after the event was logged: until
+    // then the search analyzes the trace, which is the newest one, without finding the needle, and
+    // the search is started again
+    while (!found && System.nanoTime() < deadline) {
+      driver.get("http://" + UI_HOST + ":" + appPort + "/");
+      driver.findElement(By.id("log-contains")).sendKeys(LOGGED_EVENT_MARKER);
+      driver.findElement(By.cssSelector("#filter input[type='submit']")).click();
+      // The page arrives before the search ran: it watches the search through its stream
+      assertTrue(
+          driver.getCurrentUrl().contains("search-id="),
+          "The page must watch the search: " + driver.getCurrentUrl());
+      assertTrue(
+          driver.findElements(By.id("log-search-stop")).size() == 1,
+          "The page must offer to stop the search which runs: " + pageText(driver));
+      new WebDriverWait(driver, Duration.ofSeconds(10))
+          .until(
+              webDriver ->
+                  showsTrace(webDriver, traceId)
+                      || analyzedTraces(webDriver) >= 3
+                      || searchIsOver(webDriver));
+      found = showsTrace(driver, traceId);
+      lastPage = pageText(driver);
+    }
+    if (!found) {
+      fail(
+          "The log contents search started from the page did not find the trace with the needle. "
+              + "The last page says: "
+              + lastPage);
+    }
+
+    // THEN: the page shows the trace while the search still goes on behind it and reports its
+    // progress
+    new WebDriverWait(driver, Duration.ofSeconds(10))
+        .until(
+            webDriver ->
+                webDriver
+                    .findElement(By.id("log-search-message"))
+                    .getText()
+                    .matches(".*\\d+ matches? found so far.*"));
+    assertTrue(
+        !searchIsOver(driver),
+        "The search must still run while the page shows the trace it found: " + pageText(driver));
+
+    // AND: once the search is over, the page says how far the search got and keeps the trace
+    new WebDriverWait(driver, Duration.ofSeconds(30)).until(DLogWebUiE2ETest::searchIsOver);
+    String page = pageText(driver);
+    assertTrue(page.contains("Log contents were searched in"), page);
+    assertTrue(
+        showsTrace(driver, traceId), "The page must keep the trace the search found: " + page);
+  }
+
+  /**
+   * Expects "Stop search" to end the search and the page to keep the traces the search found until
+   * then.
+   */
+  private static void stoppingTheSearchKeepsTheTracesFound(
+      WebDriver driver, int appPort, String traceId) throws Exception {
+    // GIVEN: a page which searches for the needle again and found its trace as the first one
+    LOG_READS.set(0);
+    driver.get("http://" + UI_HOST + ":" + appPort + "/");
+    driver.findElement(By.id("log-contains")).sendKeys(LOGGED_EVENT_MARKER);
+    driver.findElement(By.cssSelector("#filter input[type='submit']")).click();
+    new WebDriverWait(driver, Duration.ofSeconds(30))
+        .until(webDriver -> showsTrace(webDriver, traceId));
+
+    // WHEN: the user stops the search while it goes on behind the trace found
+    assertTrue(
+        !searchIsOver(driver), "The search must still run when it is stopped: " + pageText(driver));
+    driver.findElement(By.id("log-search-stop")).click();
+
+    // THEN: the page says that the search was stopped and keeps the trace found
+    new WebDriverWait(driver, Duration.ofSeconds(10))
+        .until(webDriver -> pageText(webDriver).contains("because the search was stopped"));
+    String page = pageText(driver);
+    assertTrue(
+        showsTrace(driver, traceId),
+        "The page must keep the trace the search found before it was stopped: " + page);
+
+    // AND: the server stops the search instead of reading every trace log file
+    int readsWhenStopped = logReadsOnceTheyStop();
+    assertTrue(
+        readsWhenStopped < QUIET_TRACES_COUNT,
+        "The server must stop the search, but it read " + readsWhenStopped + " trace log files");
+  }
+
+  private static void closingThePageStopsTheSearch(WebDriver driver, int appPort) throws Exception {
+    // GIVEN: a page which searches for a text nobody logged
+    LOG_READS.set(0);
+    driver.get("http://" + UI_HOST + ":" + appPort + "/");
+    driver.findElement(By.id("log-contains")).sendKeys(TEXT_NOBODY_LOGGED);
+    String searchTab = driver.getWindowHandle();
+    // a second tab keeps the browser alive once the page of the search is closed
+    driver.switchTo().newWindow(WindowType.TAB);
+    String otherTab = driver.getWindowHandle();
+    driver.switchTo().window(searchTab);
+    driver.findElement(By.cssSelector("#filter input[type='submit']")).click();
+
+    // THEN: the page shows the progress of the search while it runs
+    String progress =
+        new WebDriverWait(driver, Duration.ofSeconds(30))
+            .until(
+                webDriver -> {
+                  int analyzed = analyzedTraces(webDriver);
+                  return analyzed > 0
+                      ? webDriver.findElement(By.id("log-search-message")).getText()
+                      : null;
+                });
+    assertTrue(
+        progress.matches(".* of at most " + DEFAULT_SCAN_LIMIT + " traces analyzed.*"),
+        "The page must show how many traces were analyzed: " + progress);
+    WebElement progressBar = driver.findElement(By.id("log-search-progress"));
+    assertTrue(progressBar.isDisplayed(), "The page must show the progress bar of the search");
+    assertEquals(
+        String.valueOf(DEFAULT_SCAN_LIMIT),
+        progressBar.getDomAttribute("max"),
+        "The progress bar must be scaled to the scan window");
+
+    // WHEN: the page is closed while the search runs
+    int readsWhenClosed = LOG_READS.get();
+    assertTrue(readsWhenClosed > 0, "The search must have started before the page is closed");
+    driver.close();
+    driver.switchTo().window(otherTab);
+
+    // THEN: the server stops the search instead of reading every trace log file
+    int readsWhenStopped = logReadsOnceTheyStop();
+    assertTrue(
+        readsWhenStopped < QUIET_TRACES_COUNT,
+        "The search must stop soon after the page was closed, but the server read "
+            + readsWhenStopped
+            + " trace log files ("
+            + readsWhenClosed
+            + " of them before the page was closed)");
+  }
+
+  /** Tells whether the page shows the link to the trace with the given id. */
+  private static boolean showsTrace(WebDriver driver, String traceId) {
+    return driver.findElements(By.linkText(traceId)).size() == 1;
+  }
+
+  /** Tells whether the log-contents search which the page watches is over. */
+  private static boolean searchIsOver(WebDriver driver) {
+    return driver.findElements(By.id("log-search-progress")).isEmpty();
+  }
+
+  /**
+   * Returns how many traces the page says its log-contents search analyzed; {@code 0} while it
+   * reports nothing but the start of the search.
+   */
+  private static int analyzedTraces(WebDriver driver) {
+    List<WebElement> messages = driver.findElements(By.id("log-search-message"));
+    if (messages.isEmpty()) {
+      return 0;
+    }
+    Matcher matcher = ANALYZED_TRACES.matcher(messages.get(0).getText());
+    return matcher.find() ? Integer.parseInt(matcher.group(1)) : 0;
+  }
+
+  /** Returns the text of the body of the page. */
+  private static String pageText(WebDriver driver) {
+    return driver.findElement(By.tagName("body")).getText();
+  }
+
+  /**
+   * Inserts traces without a log file, an hour old so that they do not push the traces of the other
+   * tests out of the first page of the index. Their ids are as long as the id columns of a span,
+   * which take ten characters.
+   */
+  private static void insertQuietTraces(JdbcTemplate jdbcTemplate) {
+    long finishedAt = System.currentTimeMillis() - Duration.ofHours(1).toMillis();
+    List<Object[]> rows = new ArrayList<>(QUIET_TRACES_COUNT);
+    for (int i = 0; i < QUIET_TRACES_COUNT; i++) {
+      String id = "e2eq" + String.format("%06d", i);
+      rows.add(
+          new Object[] {
+            id,
+            null,
+            id,
+            finishedAt,
+            finishedAt,
+            finishedAt,
+            "e2e-quiet-service",
+            "1.0",
+            Boolean.FALSE
+          });
+    }
+    jdbcTemplate.batchUpdate(
+        """
+            INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at, bucket,
+                service_name, service_version, has_exception)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+        rows);
+  }
+
+  /**
+   * Waits until the server stops reading trace log files and returns how many it read meanwhile.
+   */
+  private static int logReadsOnceTheyStop() throws InterruptedException {
+    int lastReads = LOG_READS.get();
+    long lastChangeAt = System.nanoTime();
+    long quietPeriod = Duration.ofSeconds(1).toNanos();
+    while (System.nanoTime() - lastChangeAt < quietPeriod) {
+      TimeUnit.MILLISECONDS.sleep(50);
+      int reads = LOG_READS.get();
+      if (reads != lastReads) {
+        lastReads = reads;
+        lastChangeAt = System.nanoTime();
+      }
+    }
+    return lastReads;
+  }
+
   private void runScenario(
       String profiles, String jdbcUrl, String dbUsername, String dbPassword, boolean oidc)
       throws Exception {
@@ -163,7 +462,8 @@ class DLogWebUiE2ETest {
       boolean oidc,
       Path nettyConfig) {
     SpringApplicationBuilder builder =
-        new SpringApplicationBuilder(DLogWebApp.class, OidcClientRegistrationConfig.class)
+        new SpringApplicationBuilder(
+                DLogWebApp.class, OidcClientRegistrationConfig.class, SlowLogReadsConfig.class)
             .web(WebApplicationType.SERVLET)
             .properties("spring.main.banner-mode=off");
     String[] arguments = {
@@ -179,6 +479,10 @@ class DLogWebUiE2ETest {
     JdbcTemplate jdbcTemplate = context.getBean(JdbcTemplate.class);
     int port = context.getEnvironment().getProperty("local.server.port", Integer.class);
     if (!oidc) {
+      // The databases are shared by the tests of this class, so the user of an earlier test may
+      // still exist
+      jdbcTemplate.update("delete from authorities where username = ?", "e2e-admin");
+      jdbcTemplate.update("delete from users where username = ?", "e2e-admin");
       jdbcTemplate.update(
           "insert into users (username, password, enabled) values (?, ?, ?)",
           "e2e-admin",
@@ -394,7 +698,7 @@ class DLogWebUiE2ETest {
       try (LogSpan span = DLogContextHolder.rootSpan("browser-verification")) {
         span.setUser("e2e-user");
         traceId = span.getTraceId();
-        LogManager.getLogger(loggerName).info("e2e-logged-event-marker-" + traceId);
+        LogManager.getLogger(loggerName).info(LOGGED_EVENT_MARKER + "-" + traceId);
         LogManager.getLogger(loggerName)
             .error(
                 "e2e-logged-exception-marker-" + traceId,
@@ -500,6 +804,71 @@ class DLogWebUiE2ETest {
               .clientName("DLog E2E")
               .build();
       return new InMemoryClientRegistrationRepository(registration);
+    }
+  }
+
+  /** Makes the server count and slow down its reads of trace log files, see {@link #LOG_READS}. */
+  @Configuration(proxyBeanMethods = false)
+  static class SlowLogReadsConfig {
+
+    @Bean
+    static BeanPostProcessor slowLogReadsPostProcessor() {
+      return new BeanPostProcessor() {
+        @Override
+        public Object postProcessAfterInitialization(Object bean, String beanName) {
+          if (bean instanceof LogLinesIoService logLinesIoService) {
+            return new SlowLogLinesIoService(logLinesIoService);
+          }
+          return bean;
+        }
+      };
+    }
+  }
+
+  /**
+   * The log file storage of the server with every read of a trace log file counted and slowed down.
+   */
+  static class SlowLogLinesIoService implements LogLinesIoService {
+    private final LogLinesIoService delegate;
+
+    SlowLogLinesIoService(LogLinesIoService delegate) {
+      this.delegate = delegate;
+    }
+
+    @Override
+    public void pump(String traceId, long bucketMillis, Function<LogEventData, Boolean> consumer) {
+      LOG_READS.incrementAndGet();
+      try {
+        TimeUnit.MILLISECONDS.sleep(LOG_READ_MILLIS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      delegate.pump(traceId, bucketMillis, consumer);
+    }
+
+    @Override
+    public void persistLogEvent(LogEventData dto, long bucketMillis) {
+      delegate.persistLogEvent(dto, bucketMillis);
+    }
+
+    @Override
+    public void persistLogEvents(Collection<LogEventData> events, long bucketMillis) {
+      delegate.persistLogEvents(events, bucketMillis);
+    }
+
+    @Override
+    public long delete(String traceId, long bucketMillis) {
+      return delegate.delete(traceId, bucketMillis);
+    }
+
+    @Override
+    public void pumpJson(String traceId, long bucketMillis, Function<String, Boolean> consumer) {
+      delegate.pumpJson(traceId, bucketMillis, consumer);
+    }
+
+    @Override
+    public void deleteAll() {
+      delegate.deleteAll();
     }
   }
 }

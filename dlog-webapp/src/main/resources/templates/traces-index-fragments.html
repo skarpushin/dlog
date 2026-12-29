@@ -1,0 +1,131 @@
+<!-- Fragments of the traces index page. The page includes each of them when it renders itself.
+     A log-contents search which a page watches sends the row of every trace it finds to the page
+     as it finds it and, once it is over, the summary and the footer of the finished page, see
+     LogSearchProgressRestController -->
+
+<!-- The lines above the list: what is shown and how far the log contents were searched -->
+<div class="totals" id="index-summary" th:fragment="summary"
+     th:data-search-id="${result.logSearchInProgress ? result.searchId : null}"
+     th:data-search-url="${result.logSearchInProgress} ? @{/api/log-searches/{searchId}/progress(searchId=${result.searchId})} + ${streamQuerySuffix} : null"
+     th:data-stop-url="${result.logSearchInProgress} ? @{/api/log-searches/{searchId}(searchId=${result.searchId})} : null"
+     th:data-csrf-header="${_csrf?.headerName}" th:data-csrf-token="${_csrf?.token}">
+    <!-- A page which watches a log-contents search carries no traces yet: the script streams them
+         into the list below as the search finds them and replaces these lines once it is over -->
+    <th:block th:if="${result.logSearchInProgress}">
+        <p class="log-search-status"><span id="log-search-message">Log contents are being searched.</span><a
+                href="javascript:void(0)" id="log-search-stop" class="log-search-stop"
+                title="Stop the search and keep the traces found so far">Stop search</a></p>
+        <progress id="log-search-progress"></progress>
+    </th:block>
+    <th:block th:unless="${result.logSearchInProgress}">
+        <span th:if="${#lists.isEmpty(result.items)}">No traces match the current filters</span>
+        <span th:unless="${#lists.isEmpty(result.items)}"
+              th:text="|Currently showing ${#lists.size(result.items)} traces spanning ${result.displayedTimeSpan}|">
+        </span>
+
+        <!-- The log-contents search reads trace log files, which is expensive: it stops as soon as
+             a full page of matches is collected, at the boundary of the scan window selected in the
+             top menu (see IndexPreferences.SCAN_LIMIT_COOKIE_NAME), or when nobody watches it
+             anymore. The covered time span is reported so the user knows how far back the search
+             actually reached -->
+        <span th:if="${result.logScanScannedCount gt 0 and not result.logScanTruncated and not result.logScanStopped}"
+              class="log-scan-message"
+              th:text="|Log contents were searched in ${result.logScanScannedCount} traces finished between ${result.logScanOldestFinishedAt} and ${result.logScanYoungestFinishedAt}|">
+        </span>
+        <span th:if="${result.logScanTruncated and not result.logScanStopped}" class="log-scan-message log-scan-warning"
+              th:title="|Searching log files of every matching span is too expensive, so only the newest ${scanLimit} spans matching the other filters were searched. Matches older than that are not reported.|">
+            Log contents were searched in the newest <span th:text="${result.logScanScannedCount}"></span> matching spans only (finished between <span th:text="${result.logScanOldestFinishedAt}"></span> and <span th:text="${result.logScanYoungestFinishedAt}"></span>) - refine your search (e.g. add other filters or a time range) to look further back
+            <span th:if="${result.hasMore and !#lists.isEmpty(result.items)}">or follow the "Next page" link below to search older traces</span>
+        </span>
+        <!-- The page stopped waiting for the search: it was closed or left, or the search was
+             stopped from it. Only the analyzed traces were searched for the text -->
+        <span th:if="${result.logScanStopped and result.logScanScannedCount gt 0}" class="log-scan-message log-scan-warning"
+              th:title="|The page stopped waiting for the search, so the server stopped it. Only the newest analyzed traces were searched for the text.|">
+            Log contents were searched in only <span th:text="${result.logScanScannedCount}"></span> traces (finished between <span th:text="${result.logScanOldestFinishedAt}"></span> and <span th:text="${result.logScanYoungestFinishedAt}"></span>) because the search was stopped
+            <span th:if="${result.hasMore and !#lists.isEmpty(result.items)}">- follow the "Next page" link below to search older traces</span>
+        </span>
+    </th:block>
+</div>
+
+<!-- One trace of the list -->
+<tr th:fragment="traceRow">
+    <td class="min-width" th:text="${T(org.dlog.webapp.utils.TimestampFormat).format(span.finishedAt, tz)}">
+        2023-01-01 13:13:13
+    </td>
+    <td class="min-width">
+        <a th:href="@{/trace/{traceId}/raw(traceId=${span.traceId})}" class="raw-link"
+           title="Open raw view" aria-label="Open raw view">
+            <img th:src="@{/img/raw-view.svg}" alt="">
+        </a><a th:href="@{/trace/{traceId}(traceId=${span.traceId})}" th:text="${span.traceId}">
+            1231231
+        </a>
+    </td>
+    <td class="min-width" th:if="${showNonRootSpans}">
+        <!-- root spans have no parent span (NULL parentSpanId): hide both links then -->
+        <a th:unless="7" class="raw-link"
+           th:href="@{/span/{spanId}/raw(spanId=${span.parentSpanId},recursive=true)}"
+           title="Open raw view" aria-label="Open raw view">
+            <img th:src="@{/img/raw-view.svg}" alt="">
+        </a><a th:unless="${#strings.isEmpty(span.parentSpanId)}" th:href="@{/span/{spanId}(spanId=${span.parentSpanId},recursive=true)}"
+               th:text="${span.parentSpanId}">
+            1231231
+        </a>
+    </td>
+    <td class="min-width" th:if="${showNonRootSpans}">
+        <!-- root spans have spanId equal to traceId: hide both links then -->
+        <a th:unless="${span.id == span.traceId}" class="raw-link"
+           th:href="@{/span/{spanId}/raw(spanId=${span.id})}"
+           title="Open raw view" aria-label="Open raw view">
+            <img th:src="@{/img/raw-view.svg}" alt="">
+        </a><a th:unless="${span.id == span.traceId}" th:href="@{/span/{spanId}(spanId=${span.id})}" th:text="${span.id}">
+            1231231
+        </a>
+    </td>
+    <!-- the User filter matches user id or client IP: both cells target it.
+         Only the value text is clickable: the empty part of a wide cell stays inert -->
+    <td class="min-width"
+        th:with="filterable=${!#strings.isEmpty(span.userId)}"><span
+            th:if="${filterable}" class="filter-cell" data-filter-for="user"
+            th:attr="data-filter-value=${span.userId}"
+            th:text="${span.userId}">user.user@domain.com</span></td>
+    <td class="min-width"
+        th:with="filterable=${!#strings.isEmpty(span.serviceName)}"><span
+            th:if="${filterable}" class="filter-cell" data-filter-for="service"
+            th:attr="data-filter-value=${span.serviceName}"
+            th:text="${span.serviceName}">Some App</span></td>
+    <td class="min-width">
+        <a th:if="${span.hasException}" href="javascript:void(0)" class="exc-link"
+           th:attr="data-trace-id=${span.traceId}"
+           th:text="'Yes'">Yes</a>
+    </td>
+    <td
+        th:with="filterable=${!#strings.isEmpty(span.action)}"><span
+            th:if="${filterable}" class="filter-cell" data-filter-for="action"
+            th:attr="data-filter-value=${span.action}"
+            th:text="${span.action}">bo:Presales import#117498</span></td>
+    <td class="min-width"
+        th:with="filterable=${!#strings.isEmpty(span.ip)}"><span
+            th:if="${filterable}" class="filter-cell" data-filter-for="user"
+            th:attr="data-filter-value=${span.ip}"
+            th:text="${span.ip}">123.123.123.123</span></td>
+    <td class="min-width col-tenant"
+        th:with="filterable=${!#strings.isEmpty(span.tenantId)}"><span
+            th:if="${filterable}" class="filter-cell" data-filter-for="tenant"
+            th:attr="data-filter-value=${span.tenantId}"
+            th:text="${span.tenantId}">tenant-1</span></td>
+    <td class="min-width col-node-ip" th:text="${span.nodeIp}">123.123.123.123</td>
+    <td class="min-width col-node" th:text="${span.nodeName}">user.user@domain.com</td>
+    <td class="min-width col-service-version" th:text="${span.serviceVersion}">asdasd-12312312</td>
+</tr>
+
+<!-- The lines below the list: the link which continues the search on the next page -->
+<div class="totals" id="index-footer" th:fragment="footer">
+    <!-- "Next page" is offered only when this page displays at least one trace: when the
+         log-contents search found no matching traces, there is nothing to continue from and
+         the user should refine the search instead -->
+    <span th:if="${result.hasMore and !#lists.isEmpty(result.items)}">
+        <span th:text="|Currently showing ${#lists.size(result.items)} traces spanning ${result.displayedTimeSpan}|"></span>
+        <a th:href="@{'/?older-than=' + ${result.olderThanFinishedAt} + '&older-span=' + ${result.olderThanSpanId} + ${querySuffix} + ${nextSearchId != null ? '&search-id=' + nextSearchId : ''}}"
+           th:title="${result.logScanScannedCount gt 0 ? 'Continue the log-contents search behind the oldest analyzed trace' : 'Show the next portion of older traces, continuing right after the oldest trace above'}">Next page (show older traces)</a>
+    </span>
+</div>

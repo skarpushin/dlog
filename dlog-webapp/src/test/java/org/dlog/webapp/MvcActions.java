@@ -3,22 +3,30 @@ package org.dlog.webapp;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 
+import jakarta.servlet.AsyncContext;
+import jakarta.servlet.AsyncEvent;
+import jakarta.servlet.AsyncListener;
 import jakarta.servlet.http.Cookie;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.function.Consumer;
 import org.dlog.webapp.controllers.BaseControllerAdvice;
 import org.dlog.webapp.controllers.ExceptionLoggingControllerAdvice;
+import org.springframework.mock.web.MockAsyncContext;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.test.web.servlet.setup.StandaloneMockMvcBuilder;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.ViewResolver;
+import org.springframework.web.util.WebUtils;
 import org.thymeleaf.spring6.SpringTemplateEngine;
 import org.thymeleaf.spring6.view.ThymeleafViewResolver;
 import org.thymeleaf.templatemode.TemplateMode;
@@ -131,13 +139,31 @@ public final class MvcActions {
     return send(MockMvcRequestBuilders.delete(path), details);
   }
 
-  private MvcActions send(MockHttpServletRequestBuilder request, RequestDetail[] details)
+  /**
+   * Opens the server-sent events stream served at the given path and returns it, open. The request
+   * stays pending until the stream ends.
+   */
+  public EventStream openEventStream(String path, RequestDetail... details) throws Exception {
+    MvcResult result =
+        mockMvc
+            .perform(withDetails(MockMvcRequestBuilders.get(path), details))
+            .andExpect(request().asyncStarted())
+            .andReturn();
+    return new EventStream(result);
+  }
+
+  private MvcActions send(MockHttpServletRequestBuilder builder, RequestDetail[] details)
       throws Exception {
-    for (RequestDetail detail : details) {
-      detail.applyTo(request);
-    }
-    response = mockMvc.perform(request).andReturn().getResponse();
+    response = mockMvc.perform(withDetails(builder, details)).andReturn().getResponse();
     return this;
+  }
+
+  private static MockHttpServletRequestBuilder withDetails(
+      MockHttpServletRequestBuilder builder, RequestDetail[] details) {
+    for (RequestDetail detail : details) {
+      detail.applyTo(builder);
+    }
+    return builder;
   }
 
   /** Returns the status of the answer to the last request. */
@@ -167,6 +193,46 @@ public final class MvcActions {
   /** Returns the value of the given header in the answer to the last request. */
   public String header(String name) {
     return response.getHeader(name);
+  }
+
+  /** A server-sent events stream which the test holds open. */
+  public static final class EventStream {
+    private final MvcResult result;
+
+    private EventStream(MvcResult result) {
+      this.result = result;
+    }
+
+    /** Returns the value of the given header of the stream. */
+    public String header(String name) {
+      return result.getResponse().getHeader(name);
+    }
+
+    /**
+     * Returns everything the server wrote to the stream so far.
+     *
+     * @throws IOException when the stream cannot be read as UTF-8 text
+     */
+    public String events() throws IOException {
+      return result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Does what the servlet container does when the browser which reads the stream goes away:
+     * reports the broken connection to the stream and completes the request.
+     */
+    public void browserGoesAway() throws Exception {
+      MockHttpServletRequest request =
+          WebUtils.getNativeRequest(result.getRequest(), MockHttpServletRequest.class);
+      AsyncContext asyncContext = request.getAsyncContext();
+      AsyncEvent connectionBroken =
+          new AsyncEvent(
+              asyncContext, request, result.getResponse(), new IOException("Connection reset"));
+      for (AsyncListener listener : ((MockAsyncContext) asyncContext).getListeners()) {
+        listener.onError(connectionBroken);
+      }
+      asyncContext.complete();
+    }
   }
 
   /** One detail of a request, built by the static methods of {@link MvcActions}. */

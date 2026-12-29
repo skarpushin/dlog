@@ -21,6 +21,7 @@ import org.dlog.webapp.controllers.OwnCodePackagesController;
 import org.dlog.webapp.controllers.TraceController;
 import org.dlog.webapp.controllers.TraceLogsController;
 import org.dlog.webapp.security.DLogRoles;
+import org.dlog.webapp.traces_index.LogSearchProgressRestController;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -134,6 +135,7 @@ class SecurityConfigTest {
             MaintenanceRestController.class,
             ExceptionsController.class,
             IndexController.class,
+            LogSearchProgressRestController.class,
             MetricsController.class,
             OwnCodePackagesController.class,
             TraceController.class,

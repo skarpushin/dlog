@@ -317,6 +317,31 @@
             height: 18px;
         }
 
+        /* the lines of the summary while the page watches a log-contents search: how far the
+           search got, the link which stops it, and the bar of its progress */
+        .log-search-status {
+            display: block;
+        }
+
+        .log-search-stop {
+            margin-left: 8px;
+            color: #4A4E69;
+            text-decoration: underline;
+            text-decoration-style: dashed;
+            text-decoration-color: #4A4E69;
+            text-underline-offset: 3px;
+            cursor: pointer;
+        }
+
+        .log-search-stop:hover {
+            color: #22223B;
+        }
+
+        #log-search-progress {
+            display: block;
+            width: 100%;
+        }
+
         /* show/hide switch for the optional columns (Tenant ID, Node IP, Node, Service Version).
            The JS puts a hide-col-<name> class on the table when a column is switched off */
         table.hide-col-node-ip .col-node-ip,
@@ -496,6 +521,9 @@
 
         <label for="log-contains">Log contains:</label>
         <input class="chars_16" type="text" th:value="${filterByLogContains}" id="log-contains" name="log-contains" placeholder="min 4 chars">
+        <!-- the script fills it in before the form is submitted with a "Log contains" filter: the
+             id under which the next page watches its search -->
+        <input type="hidden" id="search-id" name="search-id">
 
         <input type="submit" value="Apply Filters">
         <a class="reset-filters" th:href="@{/}" title="Clear all filters and reload the page">Reset filters</a>
@@ -551,6 +579,10 @@
                 search actually covered, and when at least one trace was found, the "Next page"
                 link continues the search behind the oldest analyzed trace, so older logs stay
                 reachable page by page.<br />
+                The page arrives before the search is over: it shows how many traces were analyzed
+                so far and lists every trace as soon as it is found. The "Stop search" link stops
+                the search and keeps the traces found so far; closing or leaving the page stops the
+                search as well.<br />
                 When adding such filter, make sure to add as many filters as possible (service, action, user, etc..)
                 because there is no full-text index, search is done via reading all logs and performing sub-string search so it is
                 better to narrow scope as much as possible before running such search.
@@ -568,28 +600,12 @@
     </div>
 </div>
 
-<div class="totals">
-    <span th:if="${#lists.isEmpty(result.items)}">No traces match the current filters</span>
-    <span th:unless="${#lists.isEmpty(result.items)}"
-          th:text="|Currently showing ${#lists.size(result.items)} traces spanning ${result.displayedTimeSpan}|">
-    </span>
-
-    <!-- The log-contents search reads trace log files, which is expensive: it stops as soon as a
-         full page of matches is collected or at the boundary of the scan window selected in the
-         top menu (see IndexPreferences.SCAN_LIMIT_COOKIE_NAME). The covered time span is reported
-         so the user knows how far back the search actually reached -->
-    <span th:if="${result.logScanScannedCount gt 0 and not result.logScanTruncated}"
-          class="log-scan-message"
-          th:text="|Log contents were searched in ${result.logScanScannedCount} traces finished between ${result.logScanOldestFinishedAt} and ${result.logScanYoungestFinishedAt}|">
-    </span>
-    <span th:if="${result.logScanTruncated}" class="log-scan-message log-scan-warning"
-          th:title="|Searching log files of every matching span is too expensive, so only the newest ${scanLimit} spans matching the other filters were searched. Matches older than that are not reported.|">
-        Log contents were searched in the newest <span th:text="${result.logScanScannedCount}"></span> matching spans only (finished between <span th:text="${result.logScanOldestFinishedAt}"></span> and <span th:text="${result.logScanYoungestFinishedAt}"></span>) - refine your search (e.g. add other filters or a time range) to look further back
-        <span th:if="${result.hasMore and !#lists.isEmpty(result.items)}">or follow the "Next page" link below to search older traces</span>
-    </span>
-</div>
+<!-- the lines above the list; a page which watches a log-contents search receives the finished
+     ones from the stream of the search, see the script below -->
+<div th:replace="~{traces-index-fragments :: summary}"></div>
 
 <table>
+    <thead>
     <tr>
         <th class="min-width">Timestamp</th>
         <th class="min-width">TraceId</th>
@@ -605,87 +621,17 @@
         <th class="min-width col-node">Node</th>
         <th class="min-width col-service-version">Service Version</th>
     </tr>
-    <tr th:each="span : ${result.items}">
-        <td class="min-width" th:text="${T(org.dlog.webapp.utils.TimestampFormat).format(span.finishedAt, tz)}">
-            2023-01-01 13:13:13
-        </td>
-        <td class="min-width">
-            <a th:href="@{/trace/{traceId}/raw(traceId=${span.traceId})}" class="raw-link"
-               title="Open raw view" aria-label="Open raw view">
-                <img th:src="@{/img/raw-view.svg}" alt="">
-            </a><a th:href="@{/trace/{traceId}(traceId=${span.traceId})}" th:text="${span.traceId}">
-                1231231
-            </a>
-        </td>
-        <td class="min-width" th:if="${showNonRootSpans}">
-            <!-- root spans have no parent span (NULL parentSpanId): hide both links then -->
-            <a th:unless="7" class="raw-link"
-               th:href="@{/span/{spanId}/raw(spanId=${span.parentSpanId},recursive=true)}"
-               title="Open raw view" aria-label="Open raw view">
-                <img th:src="@{/img/raw-view.svg}" alt="">
-            </a><a th:unless="${#strings.isEmpty(span.parentSpanId)}" th:href="@{/span/{spanId}(spanId=${span.parentSpanId},recursive=true)}"
-               th:text="${span.parentSpanId}">
-                1231231
-            </a>
-        </td>
-        <td class="min-width" th:if="${showNonRootSpans}">
-            <!-- root spans have spanId equal to traceId: hide both links then -->
-            <a th:unless="${span.id == span.traceId}" class="raw-link"
-               th:href="@{/span/{spanId}/raw(spanId=${span.id})}"
-               title="Open raw view" aria-label="Open raw view">
-                <img th:src="@{/img/raw-view.svg}" alt="">
-            </a><a th:unless="${span.id == span.traceId}" th:href="@{/span/{spanId}(spanId=${span.id})}" th:text="${span.id}">
-                1231231
-            </a>
-        </td>
-        <!-- the User filter matches user id or client IP: both cells target it.
-             Only the value text is clickable: the empty part of a wide cell stays inert -->
-        <td class="min-width"
-            th:with="filterable=${!#strings.isEmpty(span.userId)}"><span
-                th:if="${filterable}" class="filter-cell" data-filter-for="user"
-                th:attr="data-filter-value=${span.userId}"
-                th:text="${span.userId}">user.user@domain.com</span></td>
-        <td class="min-width"
-            th:with="filterable=${!#strings.isEmpty(span.serviceName)}"><span
-                th:if="${filterable}" class="filter-cell" data-filter-for="service"
-                th:attr="data-filter-value=${span.serviceName}"
-                th:text="${span.serviceName}">Some App</span></td>
-        <td class="min-width">
-            <a th:if="${span.hasException}" href="javascript:void(0)" class="exc-link"
-               th:attr="data-trace-id=${span.traceId}"
-               th:text="'Yes'">Yes</a>
-        </td>
-        <td
-            th:with="filterable=${!#strings.isEmpty(span.action)}"><span
-                th:if="${filterable}" class="filter-cell" data-filter-for="action"
-                th:attr="data-filter-value=${span.action}"
-                th:text="${span.action}">bo:Presales import#117498</span></td>
-        <td class="min-width"
-            th:with="filterable=${!#strings.isEmpty(span.ip)}"><span
-                th:if="${filterable}" class="filter-cell" data-filter-for="user"
-                th:attr="data-filter-value=${span.ip}"
-                th:text="${span.ip}">123.123.123.123</span></td>
-        <td class="min-width col-tenant"
-            th:with="filterable=${!#strings.isEmpty(span.tenantId)}"><span
-                th:if="${filterable}" class="filter-cell" data-filter-for="tenant"
-                th:attr="data-filter-value=${span.tenantId}"
-                th:text="${span.tenantId}">tenant-1</span></td>
-        <td class="min-width col-node-ip" th:text="${span.nodeIp}">123.123.123.123</td>
-        <td class="min-width col-node" th:text="${span.nodeName}">user.user@domain.com</td>
-        <td class="min-width col-service-version" th:text="${span.serviceVersion}">asdasd-12312312</td>
-    </tr>
+    </thead>
+    <!-- a page which watches a log-contents search receives its rows from the stream of the
+         search, see the script below -->
+    <tbody id="trace-rows">
+    <th:block th:each="span : ${result.items}"><tr th:replace="~{traces-index-fragments :: traceRow}"></tr></th:block>
+    </tbody>
 </table>
 
-<div class="totals">
-    <!-- "Next page" is offered only when this page displays at least one trace: when the
-         log-contents search found no matching traces, there is nothing to continue from and
-         the user should refine the search instead -->
-    <span th:if="${result.hasMore and !#lists.isEmpty(result.items)}">
-        <span th:text="|Currently showing ${#lists.size(result.items)} traces spanning ${result.displayedTimeSpan}|"></span>
-        <a th:href="@{'/?older-than=' + ${result.olderThanFinishedAt} + '&older-span=' + ${result.olderThanSpanId} + ${querySuffix}}"
-           th:title="${result.logScanScannedCount gt 0 ? 'Continue the log-contents search behind the oldest analyzed trace' : 'Show the next portion of older traces, continuing right after the oldest trace above'}">Next page (show older traces)</a>
-    </span>
-</div>
+<!-- the lines below the list; a page which watches a log-contents search receives the finished
+     ones, with the link to the next page, from the stream of the search -->
+<div th:replace="~{traces-index-fragments :: footer}"></div>
 
 <script>
     (function () {
@@ -793,17 +739,21 @@
                 });
         }
 
-        document.querySelectorAll('a.exc-link').forEach(function (link) {
-            link.addEventListener('click', function (event) {
-                event.preventDefault();
-                // highlight the link the popup is shown for until the popup closes
-                if (activeLink) {
-                    activeLink.classList.remove('active');
-                }
-                activeLink = link;
-                link.classList.add('active');
-                load(link.getAttribute('data-trace-id'));
-            });
+        // the listener sits on the table body, so that it also covers the rows which the
+        // log-contents search streams into the page
+        document.getElementById('trace-rows').addEventListener('click', function (event) {
+            const link = event.target.closest('a.exc-link');
+            if (!link) {
+                return;
+            }
+            event.preventDefault();
+            // highlight the link the popup is shown for until the popup closes
+            if (activeLink) {
+                activeLink.classList.remove('active');
+            }
+            activeLink = link;
+            link.classList.add('active');
+            load(link.getAttribute('data-trace-id'));
         });
         overlay.querySelector('.help-close').addEventListener('click', function () {
             toggle(false);
@@ -823,20 +773,159 @@
 
     (function () {
         // clicking a filterable value replaces the matching filter with that value and
-        // applies the form, keeping every other filter as currently entered; the
-        // listener sits on the value span, so empty cell space does not react
+        // applies the form, keeping every other filter as currently entered. The listener
+        // sits on the table body and matches the value span only, so empty cell space does
+        // not react, and the rows which the log-contents search streams into the page react
+        // as well
         const filterForm = document.querySelector('#filter form');
-        document.querySelectorAll('td .filter-cell').forEach(function (cell) {
-            cell.addEventListener('click', function () {
-                const input = document.getElementById(cell.getAttribute('data-filter-for'));
-                // the filter already holds this exact value: applying would reload the
-                // page without changing anything, so keep the current page as is
-                if (input.value === cell.getAttribute('data-filter-value')) {
-                    return;
-                }
-                input.value = cell.getAttribute('data-filter-value');
-                filterForm.requestSubmit();
-            });
+        document.getElementById('trace-rows').addEventListener('click', function (event) {
+            const cell = event.target.closest('.filter-cell');
+            if (!cell) {
+                return;
+            }
+            const input = document.getElementById(cell.getAttribute('data-filter-for'));
+            // the filter already holds this exact value: applying would reload the
+            // page without changing anything, so keep the current page as is
+            if (input.value === cell.getAttribute('data-filter-value')) {
+                return;
+            }
+            input.value = cell.getAttribute('data-filter-value');
+            filterForm.requestSubmit();
+        });
+    })();
+
+    (function () {
+        // The "Log contains" filter makes the server read the log files of many traces, which can
+        // take long. Before the form is submitted with such a filter the page passes the id of a
+        // search in the "search-id" field: the server then answers with the page before the search
+        // ran, and the script of that page receives the search from its stream. Whether the
+        // entered text makes the server search the log files is for the server to decide
+        const form = document.querySelector('#filter form');
+        const logContainsInput = document.getElementById('log-contains');
+        const searchIdInput = document.getElementById('search-id');
+
+        function generateSearchId() {
+            const bytes = new Uint8Array(16);
+            crypto.getRandomValues(bytes);
+            return Array.prototype.map.call(bytes, function (byte) {
+                return byte.toString(16).padStart(2, '0');
+            }).join('');
+        }
+
+        form.addEventListener('submit', function () {
+            if (!window.EventSource || logContainsInput.value.trim() === '') {
+                return;
+            }
+            searchIdInput.value = generateSearchId();
+        });
+    })();
+
+    (function () {
+        // A page which watches a log-contents search carries no traces yet. The stream of the
+        // search sends how far the search got, the rendered row of every trace it finds, and last
+        // the lines which complete the page; the page shows what it receives as it is. Closing or
+        // leaving the page ends the stream, which makes the server stop the search. "Stop search"
+        // asks the server to stop on its own, so that the stream still ends with the lines of the
+        // stopped page. When the stream cannot be opened, or breaks before the search is over,
+        // the page is loaded again without watching the search: the server then answers it only
+        // once the search is over
+        const summary = document.getElementById('index-summary');
+        const searchId = summary.getAttribute('data-search-id');
+        if (!searchId) {
+            return;
+        }
+        const searchUrl = summary.getAttribute('data-search-url');
+        const stopUrl = summary.getAttribute('data-stop-url');
+        const rows = document.getElementById('trace-rows');
+        const message = document.getElementById('log-search-message');
+        const progressBar = document.getElementById('log-search-progress');
+        // how long the page waits for the stream to open before it loads itself again without one
+        const OPEN_TIMEOUT_MILLIS = 3000;
+
+        let stream = null;
+        let finished = false;
+
+        function closeStream() {
+            if (stream) {
+                stream.close();
+                stream = null;
+            }
+        }
+
+        function loadPageWithoutWatching() {
+            closeStream();
+            const query = new URLSearchParams(window.location.search);
+            query.delete('search-id');
+            window.location.replace(window.location.pathname + '?' + query.toString());
+        }
+
+        function finishPage(completion) {
+            finished = true;
+            closeStream();
+            // the lines of the page as the server renders them once the search is over
+            summary.outerHTML = completion.summaryHtml;
+            document.getElementById('index-footer').outerHTML = completion.footerHtml;
+        }
+
+        if (!window.EventSource) {
+            loadPageWithoutWatching();
+            return;
+        }
+
+        stream = new EventSource(searchUrl);
+        const openTimeout = setTimeout(function () {
+            if (!finished && stream && stream.readyState !== EventSource.OPEN) {
+                loadPageWithoutWatching();
+            }
+        }, OPEN_TIMEOUT_MILLIS);
+        stream.onopen = function () {
+            clearTimeout(openTimeout);
+        };
+        stream.onerror = function () {
+            if (finished) {
+                closeStream();
+            } else {
+                // the stream broke, or the server ended it without the lines of the finished page
+                loadPageWithoutWatching();
+            }
+        };
+        stream.addEventListener('progress', function (event) {
+            const state = JSON.parse(event.data);
+            message.textContent = state.message;
+            progressBar.value = state.scannedCount;
+            progressBar.max = state.scanLimit;
+        });
+        stream.addEventListener('match', function (event) {
+            rows.insertAdjacentHTML('beforeend', event.data);
+        });
+        stream.addEventListener('finished', function (event) {
+            finishPage(JSON.parse(event.data));
+        });
+
+        document.getElementById('log-search-stop').addEventListener('click', function () {
+            const csrfHeader = summary.getAttribute('data-csrf-header');
+            const headers = {};
+            if (csrfHeader) {
+                headers[csrfHeader] = summary.getAttribute('data-csrf-token');
+            }
+            fetch(stopUrl, {method: 'DELETE', headers: headers, credentials: 'same-origin'})
+                .then(function (response) {
+                    if (!response.ok) {
+                        throw new Error('HTTP ' + response.status);
+                    }
+                })
+                .catch(function () {
+                    // the search goes on and the stream stays open: say so, the link can be used again
+                    document.getElementById('log-search-stop').textContent = 'Stop search (failed, try again)';
+                });
+        });
+
+        // a page restored from the back-forward cache missed the end of its search: it starts
+        // the search again
+        window.addEventListener('pageshow', function (event) {
+            if (event.persisted && !finished) {
+                window.location.reload();
+            }
         });
     })();
 

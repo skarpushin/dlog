@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.Cookie;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -21,12 +22,18 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
 import liquibase.integration.spring.SpringLiquibase;
@@ -37,6 +44,7 @@ import org.dlog.shared.dto.StackTraceRow;
 import org.dlog.webapp.MvcActions;
 import org.dlog.webapp.config.EasyCrudConfigMariaDB;
 import org.dlog.webapp.config.EasyCrudConfigPostgres;
+import org.dlog.webapp.config.TracesIndexConfig;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.dao.ExceptionHashRowService;
 import org.dlog.webapp.db.dao.ExceptionInstanceRowService;
@@ -58,6 +66,11 @@ import org.dlog.webapp.metrics.LogEventsRateCounter;
 import org.dlog.webapp.metrics.impl.LogEventsRateCounterImpl;
 import org.dlog.webapp.traces.RawTraceRenderer;
 import org.dlog.webapp.traces.impl.RawTraceRendererImpl;
+import org.dlog.webapp.traces_index.LogSearchProgressRegistry;
+import org.dlog.webapp.traces_index.LogSearchProgressRestController;
+import org.dlog.webapp.traces_index.SpansListDto;
+import org.dlog.webapp.traces_index.TracesIndexService;
+import org.dlog.webapp.traces_index.impl.LogSearchProgressRegistryImpl;
 import org.dlog.webapp.utils.TimeZones;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -71,6 +84,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockServletContext;
 import org.springframework.ui.ExtendedModelMap;
 import org.springframework.ui.Model;
 import org.summerb.easycrud.scaffold.EasyCrudScaffold;
@@ -81,6 +95,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
+import org.thymeleaf.spring6.SpringTemplateEngine;
+import org.thymeleaf.templatemode.TemplateMode;
+import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 
 /**
  * Integration test for the {@code noTraceId} marker and the trace/span text rendering of {@link
@@ -106,6 +123,12 @@ class IndexControllerIntegrationTest {
   private static final Duration SPAN_FLUSH_MAX_AGE = Duration.ofSeconds(2);
   private static final Duration SPAN_FLUSH_POLLING = Duration.ofSeconds(2);
   private static final String DB_PASSWORD = "dlog-it-password";
+
+  /** Holds the id under which a test page watches a log-contents search. */
+  private static final String SEARCH_ID = "0123456789abcdef0123456789abcdef";
+
+  /** Holds the id under which a test page watches one more log-contents search. */
+  private static final String SECOND_SEARCH_ID = "fedcba9876543210fedcba9876543210";
 
   @Container
   private static final PostgreSQLContainer<?> POSTGRES =
@@ -877,6 +900,261 @@ class IndexControllerIntegrationTest {
     }
   }
 
+  /**
+   * The page which watches a log-contents search arrives before the search ran: it carries no
+   * trace, shows the lines of a running search and names the stream of the search, which carries
+   * the filters of the page. A page which watches no search waits for the search as before.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void pageWatchingLogContentsSearchArrivesBeforeTheSearch(String db, String profile, String dbCode)
+      throws Exception {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      // GIVEN: a trace carrying the needle
+      LogsPersistService persister = ctx.getBean(LogsPersistService.class);
+      IndexController controller = ctx.getBean(IndexController.class);
+      cleanLogDataTables(jdbcTemplate(ctx));
+      String traceId = "lp" + dbCode + "2";
+      persister.persist(event(traceId, traceId, "watched action", "needle-watched"));
+      assertEquals(
+          1, queryIndexLogContainsUntil(controller, "needle-watched", 1, "1000").getItems().size());
+      MvcActions mvc = MvcActions.renderingPages(controller);
+
+      // WHEN: the page which watches the search under an id is requested
+      SpansListDto watched = queryIndexLogContains(controller, "needle-watched", "1000", SEARCH_ID);
+
+      // THEN: the page carries no trace and is marked as watching its search
+      assertTrue(watched.isLogSearchInProgress(), "the page must watch its search");
+      assertEquals(SEARCH_ID, watched.getSearchId());
+      assertTrue(watched.getItems().isEmpty(), "the page must not wait for the search");
+      assertEquals(0, watched.getLogScanScannedCount());
+      // ...its lines tell that the search runs, and it names the stream of the search, which
+      // carries the filters of the page, and the request which stops it
+      mvc.get("/?log-contains=needle-watched&search-id=" + SEARCH_ID);
+      String page = mvc.body();
+      assertTrue(page.contains("data-search-id=\"" + SEARCH_ID + "\""), page);
+      assertTrue(
+          page.contains(
+              "data-search-url=\"/api/log-searches/"
+                  + SEARCH_ID
+                  + "/progress?log-contains=needle-watched\""),
+          page);
+      assertTrue(page.contains("data-stop-url=\"/api/log-searches/" + SEARCH_ID + "\""), page);
+      assertTrue(page.contains("Log contents are being searched."), page);
+      assertTrue(page.contains("Stop search"), page);
+      assertFalse(
+          page.contains("/trace/" + traceId), "the page must not wait for the search: " + page);
+
+      // AND: a page which watches no search waits for the search as before
+      mvc.get("/?log-contains=needle-watched");
+      assertTrue(mvc.body().contains("/trace/" + traceId));
+    }
+  }
+
+  /**
+   * The stream of a watched log-contents search carries how many traces were analyzed out of how
+   * many at most, the rendered row of every trace the search finds, and ends with the lines which
+   * complete the page. Reports which follow each other within the reporting interval are dropped.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void logContentsSearchStreamsProgressMatchesAndFinishedPageToTheWatchingPage(
+      String db, String profile, String dbCode) throws Exception {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      // GIVEN: three traces, only the middle one carrying the needle
+      LogsPersistService persister = ctx.getBean(LogsPersistService.class);
+      IndexController controller = ctx.getBean(IndexController.class);
+      JdbcTemplate jdbc = jdbcTemplate(ctx);
+      cleanLogDataTables(jdbc);
+      persister.persist(
+          event(
+              "lp" + dbCode + "1",
+              "lp" + dbCode + "1",
+              "progress-old action",
+              "needle-progress-old"));
+      persister.persist(
+          event(
+              "lp" + dbCode + "2",
+              "lp" + dbCode + "2",
+              "progress-mid action",
+              "needle-progress-mid"));
+      persister.persist(
+          event(
+              "lp" + dbCode + "3", "lp" + dbCode + "3", "progress-new action", "nothing special"));
+      // The log files become readable with the deferred close of their streams
+      assertEquals(
+          1,
+          queryIndexLogContainsUntil(controller, "needle-progress-mid", 1, "1000")
+              .getItems()
+              .size());
+      // Every read of a trace log file takes longer than the interval between two reports
+      HoldableLogLinesIoService logLinesIoService =
+          (HoldableLogLinesIoService) ctx.getBean(LogLinesIoService.class);
+      logLinesIoService.setReadDelayMillis(
+          LogSearchProgressRegistryImpl.PROGRESS_EVENT_INTERVAL_MILLIS + 20);
+      MvcActions mvc = MvcActions.standalone(ctx.getBean(LogSearchProgressRestController.class));
+
+      // WHEN: the page opens the stream of its search
+      MvcActions.EventStream stream =
+          mvc.openEventStream(
+              "/api/log-searches/" + SEARCH_ID + "/progress?log-contains=needle-progress-mid");
+
+      // THEN: the stream reports the start of the search and the traces it analyzed...
+      String events = awaitFinished(stream);
+      assertTrue(
+          events.contains(
+              "\"message\":\"Log contents are being searched: at most 1000 traces will be analyzed.\""),
+          events);
+      assertTrue(
+          events.contains(
+              "\"message\":\"Log contents are being searched: 3 of at most 1000 traces analyzed, 1 match found so far.\""),
+          events);
+      assertEquals(4, occurrences(events, "event:progress"), events);
+      // ...the match as the rendered row of the page...
+      assertEquals(1, occurrences(events, "event:match"), events);
+      assertTrue(events.contains("data:<tr"), events);
+      assertTrue(events.contains("/trace/lp" + dbCode + "2"), events);
+      assertTrue(events.contains("progress-mid action"), events);
+      // ...and, last, the lines which complete the page
+      assertTrue(events.contains("Currently showing 1 traces spanning"), events);
+      assertTrue(
+          events.contains("Log contents were searched in 3 traces finished between"), events);
+      assertTrue(events.contains("id=\\\"index-footer\\\""), events);
+      assertEquals("no", stream.header("X-Accel-Buffering"), "a proxy must not buffer the stream");
+      assertTrue(stream.header("Content-Type").startsWith("text/event-stream"), events);
+
+      // AND: a search whose reports follow each other within the reporting interval sends only
+      // the report of its start: reading a trace without a log file takes no time
+      logLinesIoService.setReadDelayMillis(0);
+      cleanLogDataTables(jdbc);
+      insertBulkSpans(jdbc, "fq" + dbCode, 3, 0, System.currentTimeMillis());
+      MvcActions.EventStream quickStream =
+          mvc.openEventStream(
+              "/api/log-searches/"
+                  + SECOND_SEARCH_ID
+                  + "/progress?log-contains=needle-nobody-wrote");
+      String quickEvents = awaitFinished(quickStream);
+      assertEquals(1, occurrences(quickEvents, "event:progress"), quickEvents);
+      assertTrue(quickEvents.contains("Log contents were searched in 3 traces"), quickEvents);
+    }
+  }
+
+  /**
+   * The log-contents search stops as soon as the page which watches it goes away: once the browser
+   * is gone, no further trace log file is read, and the stream ends without the lines of a page.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void logContentsSearchStopsWhenTheWatchingPageIsGone(String db, String profile, String dbCode)
+      throws Exception {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      // GIVEN: three traces without a log file, a page watching the search under its id, and the
+      // first read of a trace log file held back
+      JdbcTemplate jdbc = jdbcTemplate(ctx);
+      cleanLogDataTables(jdbc);
+      insertBulkSpans(jdbc, "sg" + dbCode, 3, 0, System.currentTimeMillis());
+      HoldableLogLinesIoService logLinesIoService =
+          (HoldableLogLinesIoService) ctx.getBean(LogLinesIoService.class);
+      logLinesIoService.resetReadCount();
+      logLinesIoService.holdRead(1);
+      MvcActions mvc = MvcActions.standalone(ctx.getBean(LogSearchProgressRestController.class));
+      MvcActions.EventStream stream =
+          mvc.openEventStream(
+              "/api/log-searches/" + SEARCH_ID + "/progress?log-contains=needle-nobody-wrote");
+
+      // WHEN: the browser goes away while the search is analyzing the first trace
+      logLinesIoService.awaitReadHeld();
+      String eventsWhenClosed = stream.events();
+      stream.browserGoesAway();
+      logLinesIoService.releaseRead();
+      logLinesIoService.awaitReadsStable();
+
+      // THEN: the search stopped right there instead of reading the two remaining trace log files
+      assertEquals(
+          1,
+          logLinesIoService.readCount(),
+          "only the trace analyzed when the browser went away may be read");
+      assertTrue(
+          eventsWhenClosed.contains("at most 1000 traces will be analyzed"),
+          "the search must report its start: " + eventsWhenClosed);
+      assertFalse(
+          stream.events().contains("event:finished"),
+          "the stream of a page which is gone must not carry the lines of a page");
+    }
+  }
+
+  /**
+   * "Stop search" makes the log-contents search stop in the trace it is reading, and the stream
+   * still ends with the lines of the stopped page: the traces found until then, the lines which say
+   * how far the search got, and the link to the next page, which continues the search under a new
+   * id.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void stoppedLogContentsSearchEndsItsStreamWithTheLinesOfTheStoppedPage(
+      String db, String profile, String dbCode) throws Exception {
+    try (AnnotationConfigApplicationContext ctx = buildContext(profile)) {
+      // GIVEN: the newest trace carrying the needle, three older traces without a log file, a
+      // page watching the search under its id, and the second read of a trace log file held back
+      LogsPersistService persister = ctx.getBean(LogsPersistService.class);
+      IndexController controller = ctx.getBean(IndexController.class);
+      JdbcTemplate jdbc = jdbcTemplate(ctx);
+      cleanLogDataTables(jdbc);
+      persister.persist(
+          event("ls" + dbCode + "1", "ls" + dbCode + "1", "stopped action", "needle-stopped"));
+      insertBulkSpans(jdbc, "sg" + dbCode, 3, 0, System.currentTimeMillis() - 60_000);
+      // The log file becomes readable with the deferred close of its stream
+      assertEquals(
+          1, queryIndexLogContainsUntil(controller, "needle-stopped", 1, "1000").getItems().size());
+      HoldableLogLinesIoService logLinesIoService =
+          (HoldableLogLinesIoService) ctx.getBean(LogLinesIoService.class);
+      logLinesIoService.resetReadCount();
+      logLinesIoService.holdRead(2);
+      MvcActions mvc = MvcActions.standalone(ctx.getBean(LogSearchProgressRestController.class));
+      MvcActions.EventStream stream =
+          mvc.openEventStream(
+              "/api/log-searches/" + SEARCH_ID + "/progress?log-contains=needle-stopped");
+
+      // WHEN: the page stops the search while it is analyzing the second trace
+      logLinesIoService.awaitReadHeld();
+      mvc.delete("/api/log-searches/" + SEARCH_ID);
+      assertEquals(200, mvc.status(), "the request which stops the search");
+      logLinesIoService.releaseRead();
+
+      // THEN: the search stopped right there instead of reading the two remaining traces
+      String events = awaitFinished(stream);
+      assertEquals(
+          2, logLinesIoService.readCount(), "the stopped search must read no further trace");
+      // ...and the stream ended with the trace found, the lines of the stopped page and the link
+      // to the next page, which continues the search under a new id
+      assertEquals(1, occurrences(events, "event:match"), events);
+      assertTrue(events.contains("because the search was stopped"), events);
+      assertTrue(events.contains("Log contents were searched in only"), events);
+      assertTrue(Pattern.compile("search-id=[0-9a-f]{32}").matcher(events).find(), events);
+    }
+  }
+
+  /** Waits until the stream carries the event which ends the search; returns what it received. */
+  private static String awaitFinished(MvcActions.EventStream stream) throws Exception {
+    long deadline = System.currentTimeMillis() + 10_000;
+    String events = stream.events();
+    while (!events.contains("event:finished") && System.currentTimeMillis() < deadline) {
+      sleepQuietly();
+      events = stream.events();
+    }
+    assertTrue(events.contains("event:finished"), "the search must end its stream: " + events);
+    return events;
+  }
+
+  /** Counts how often the part occurs in the whole. */
+  private static int occurrences(String whole, String part) {
+    int ret = 0;
+    for (int at = whole.indexOf(part); at >= 0; at = whole.indexOf(part, at + part.length())) {
+      ret++;
+    }
+    return ret;
+  }
+
   private static String formatIn(long epochMillis, ZoneId zone) {
     return DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")
         .format(Instant.ofEpochMilli(epochMillis).atZone(zone).toLocalDateTime());
@@ -926,7 +1204,8 @@ class IndexControllerIntegrationTest {
         showNoTraceId,
         null,
         olderThan,
-        olderSpan);
+        olderSpan,
+        null);
     return (SpansListDto) model.getAttribute("result");
   }
 
@@ -935,7 +1214,7 @@ class IndexControllerIntegrationTest {
     Model model = new ExtendedModelMap();
     controller.index(
         model, null, null, null, null, null, null, null, tenant, null, false, false, false, null,
-        null, null);
+        null, null, null);
     return (SpansListDto) model.getAttribute("result");
   }
 
@@ -943,6 +1222,15 @@ class IndexControllerIntegrationTest {
   private static SpansListDto queryIndexLogContains(
       IndexController controller, String term, String scanLimitCookie) {
     return queryIndexLogContains(controller, term, scanLimitCookie, null, null, null);
+  }
+
+  /**
+   * Runs the index search with the given log-contents filter and scan window, no other filters, as
+   * the page watching the search under the given id requests it.
+   */
+  private static SpansListDto queryIndexLogContains(
+      IndexController controller, String term, String scanLimitCookie, String searchId) {
+    return queryIndexLogContains(controller, term, scanLimitCookie, null, null, null, searchId);
   }
 
   /**
@@ -956,6 +1244,22 @@ class IndexControllerIntegrationTest {
       String pageSizeCookie,
       Long olderThan,
       String olderSpan) {
+    return queryIndexLogContains(
+        controller, term, scanLimitCookie, pageSizeCookie, olderThan, olderSpan, null);
+  }
+
+  /**
+   * Runs the index search with the given log-contents filter, scan window, page size and keyset
+   * cursor, as the page watching the search under the given id requests it.
+   */
+  private static SpansListDto queryIndexLogContains(
+      IndexController controller,
+      String term,
+      String scanLimitCookie,
+      String pageSizeCookie,
+      Long olderThan,
+      String olderSpan,
+      String searchId) {
     Model model = new ExtendedModelMap();
     controller.index(
         model,
@@ -973,7 +1277,8 @@ class IndexControllerIntegrationTest {
         false,
         term,
         olderThan,
-        olderSpan);
+        olderSpan,
+        searchId);
     return (SpansListDto) model.getAttribute("result");
   }
 
@@ -1138,7 +1443,7 @@ class IndexControllerIntegrationTest {
    * and {@link IndexController}.
    */
   @Configuration
-  @Import({EasyCrudConfigPostgres.class, EasyCrudConfigMariaDB.class})
+  @Import({EasyCrudConfigPostgres.class, EasyCrudConfigMariaDB.class, TracesIndexConfig.class})
   static class IndexControllerItConfig {
 
     @Bean
@@ -1190,10 +1495,39 @@ class IndexControllerIntegrationTest {
       return new LogEventsRateCounterImpl(System::currentTimeMillis);
     }
 
+    /**
+     * Is what the fragments of the index page are rendered against, see {@link TracesIndexConfig}.
+     */
+    @Bean
+    ServletContext servletContext() {
+      return new MockServletContext();
+    }
+
+    /** Resolves the templates the same way the application does. */
+    @Bean
+    SpringTemplateEngine templateEngine() {
+      ClassLoaderTemplateResolver templateResolver = new ClassLoaderTemplateResolver();
+      templateResolver.setPrefix("templates/");
+      templateResolver.setSuffix(".html");
+      templateResolver.setTemplateMode(TemplateMode.HTML);
+      templateResolver.setCharacterEncoding("UTF-8");
+      SpringTemplateEngine ret = new SpringTemplateEngine();
+      ret.setTemplateResolver(templateResolver);
+      return ret;
+    }
+
+    @Bean
+    LogSearchProgressRestController logSearchProgressRestController(
+        LogSearchProgressRegistry logSearchProgressRegistry,
+        TracesIndexService tracesIndexService) {
+      return new LogSearchProgressRestController(logSearchProgressRegistry, tracesIndexService);
+    }
+
     @Bean
     LogLinesIoService logLinesIoService(@Value("${logdata.storage.base-path}") String basePath) {
-      return new LogLinesIoServiceFileBasedImpl(
-          basePath, 2, DEFERRED_CLOSE_MAX_AGE, DEFERRED_CLOSE_POLLING);
+      return new HoldableLogLinesIoService(
+          new LogLinesIoServiceFileBasedImpl(
+              basePath, 2, DEFERRED_CLOSE_MAX_AGE, DEFERRED_CLOSE_POLLING));
     }
 
     @Bean
@@ -1241,9 +1575,8 @@ class IndexControllerIntegrationTest {
     }
 
     @Bean
-    IndexController indexController(
-        SpanRowService spanRowService, LogLinesIoService logLinesIoService) {
-      return new IndexController(spanRowService, logLinesIoService);
+    IndexController indexController(TracesIndexService tracesIndexService) {
+      return new IndexController(tracesIndexService);
     }
 
     @Bean
@@ -1256,6 +1589,158 @@ class IndexControllerIntegrationTest {
     TraceController traceController(
         SpanRowService spanRowService, RawTraceRenderer rawTraceRenderer) {
       return new TraceController(spanRowService, rawTraceRenderer);
+    }
+  }
+
+  /**
+   * The log file storage as the tests of this class need it: a test can make every read of a trace
+   * log file take a while, so that a search streams a report for every analyzed trace, count the
+   * reads to check how far a search got, and hold back the next read to act while a search is in
+   * the middle of a trace.
+   */
+  static class HoldableLogLinesIoService implements LogLinesIoService {
+
+    /** Holds how long the read count must stay the same until the reads of a search are over. */
+    private static final long READS_STABLE_MILLIS = 500;
+
+    private final LogLinesIoService delegate;
+
+    /** Holds how long every read takes; a read takes no time unless a test says otherwise. */
+    private volatile long readDelayMillis;
+
+    /** Counts the reads of trace log files which started. */
+    private final AtomicInteger readCount = new AtomicInteger();
+
+    /** Stands for no read held back, see {@link #heldReadNumber}. */
+    private static final int NO_HELD_READ = 0;
+
+    /** Holds the number of the read which is held back, see {@link #holdRead(int)}. */
+    private volatile int heldReadNumber = NO_HELD_READ;
+
+    /** Counts down when the held read starts; set together with {@link #readReleased}. */
+    private volatile CountDownLatch readStarted;
+
+    /** Releases the held read; set together with {@link #readStarted}. */
+    private volatile CountDownLatch readReleased;
+
+    HoldableLogLinesIoService(LogLinesIoService delegate) {
+      this.delegate = delegate;
+    }
+
+    /** Makes every read of a trace log file take the given time. */
+    void setReadDelayMillis(long readDelayMillis) {
+      this.readDelayMillis = readDelayMillis;
+    }
+
+    /** Starts counting the reads of trace log files anew. */
+    void resetReadCount() {
+      readCount.set(0);
+    }
+
+    /** Returns how many reads of trace log files started since the count was reset. */
+    int readCount() {
+      return readCount.get();
+    }
+
+    /**
+     * Waits until no read of a trace log file started for {@link #READS_STABLE_MILLIS}, which tells
+     * that a search is over or stopped.
+     */
+    void awaitReadsStable() {
+      long deadline = System.currentTimeMillis() + 5_000;
+      int countSeen = readCount();
+      long seenAt = System.currentTimeMillis();
+      while (System.currentTimeMillis() < deadline) {
+        sleepQuietly();
+        int count = readCount();
+        if (count != countSeen) {
+          countSeen = count;
+          seenAt = System.currentTimeMillis();
+        } else if (System.currentTimeMillis() - seenAt >= READS_STABLE_MILLIS) {
+          return;
+        }
+      }
+      throw new AssertionError("the reads of trace log files did not stop within deadline");
+    }
+
+    /**
+     * Holds back the read of a trace log file with the given number, counted from one since the
+     * count was last reset, until {@link #releaseRead()} lets it go.
+     */
+    void holdRead(int readNumber) {
+      heldReadNumber = readNumber;
+      readStarted = new CountDownLatch(1);
+      readReleased = new CountDownLatch(1);
+    }
+
+    /** Waits until the held read starts. */
+    void awaitReadHeld() {
+      try {
+        assertTrue(
+            readStarted.await(5, TimeUnit.SECONDS), "the search did not start the read held back");
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new RuntimeException(e);
+      }
+    }
+
+    /** Lets the held read go. */
+    void releaseRead() {
+      readReleased.countDown();
+    }
+
+    @Override
+    public void pump(String traceId, long bucketMillis, Function<LogEventData, Boolean> consumer) {
+      int number = readCount.incrementAndGet();
+      awaitReadDelay();
+      if (number == heldReadNumber) {
+        heldReadNumber = NO_HELD_READ;
+        readStarted.countDown();
+        awaitRelease();
+      }
+      delegate.pump(traceId, bucketMillis, consumer);
+    }
+
+    private void awaitReadDelay() {
+      try {
+        Thread.sleep(readDelayMillis);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new RuntimeException(e);
+      }
+    }
+
+    private void awaitRelease() {
+      try {
+        readReleased.await();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+
+    @Override
+    public void persistLogEvent(LogEventData dto, long bucketMillis) {
+      delegate.persistLogEvent(dto, bucketMillis);
+    }
+
+    @Override
+    public void persistLogEvents(Collection<LogEventData> events, long bucketMillis) {
+      delegate.persistLogEvents(events, bucketMillis);
+    }
+
+    @Override
+    public long delete(String traceId, long bucketMillis) {
+      return delegate.delete(traceId, bucketMillis);
+    }
+
+    @Override
+    public void pumpJson(String traceId, long bucketMillis, Function<String, Boolean> consumer) {
+      delegate.pumpJson(traceId, bucketMillis, consumer);
+    }
+
+    @Override
+    public void deleteAll() {
+      delegate.deleteAll();
     }
   }
 
