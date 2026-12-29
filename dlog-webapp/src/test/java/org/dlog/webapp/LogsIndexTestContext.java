@@ -155,6 +155,7 @@ public final class LogsIndexTestContext implements AutoCloseable {
             "spans",
             "exception_hashes",
             "own_code_packages",
+            "ingestion_credentials",
             "file_shard_blocks")) {
       jdbc.update(
           """

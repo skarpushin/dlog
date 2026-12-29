@@ -96,9 +96,10 @@ if [ "$READY" != "1" ]; then
 fi
 echo "==> DLog web app is healthy"
 
-# --- 6. Idempotently ensure the local admin user exists ----------------------
-# The schema (users/authorities) is created by Liquibase on app startup, which is
-# why this runs only after the health check succeeded.
+# --- 6. Idempotently ensure the local admin user and the demo ingestion credential exist ------
+# The schema (users/authorities, ingestion_credentials) is created by Liquibase on app startup,
+# which is why this runs only after the health check succeeded. The password of the ingestion
+# credential is stored as its bcrypt hash, as the Credentials page of the Web UI stores it.
 INGEST_PORT="${HOST_INGEST_PORT:-4224}"
 docker compose -f "$SCRIPT_DIR/docker-compose.yml" exec -T db psql -v ON_ERROR_STOP=1 -U dlog -d dlog <<'SQL'
 INSERT INTO users (username, password, enabled)
@@ -108,8 +109,12 @@ ON CONFLICT (username) DO UPDATE SET password = EXCLUDED.password, enabled = EXC
 INSERT INTO authorities (username, authority)
 VALUES ('admin', 'ROLE_ADMIN')
 ON CONFLICT (username, authority) DO NOTHING;
+
+INSERT INTO ingestion_credentials (username, password_hash)
+VALUES ('client', '$2a$10$7iCKfULA3Pk5LH//ScwMp.cKpFQczmOjI5.l/Rx8RuBTpdLVcOQF.')
+ON CONFLICT (username) DO NOTHING;
 SQL
-echo "==> Admin user ready (admin / pwd1)"
+echo "==> Admin user ready (admin / pwd1), demo ingestion credential ready (client / 123)"
 
 # --- 7. Summary ---------------------------------------------------------------
 cat <<EOF
@@ -119,7 +124,7 @@ cat <<EOF
 ============================================================
  Web app:      http://localhost:$WEB_PORT/
  Login:        admin / pwd1
- Ingest port:  localhost:$INGEST_PORT (user: client / 123)
+ Ingest port:  localhost:$INGEST_PORT (user: client / 123, unless changed on the Credentials page)
 
  Send logs with the bundled client tool:
    $SCRIPT_DIR/run-client.sh --traces 20 --max-events 50

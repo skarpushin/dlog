@@ -9,8 +9,6 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.LoggerContext;
 import java.io.IOException;
 import java.net.ServerSocket;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Timer;
@@ -29,6 +27,7 @@ import org.dlog.shared.io.LogEventDataIoGsonImpl;
 import org.dlog.shared.netty.DLogCredentialsMapper;
 import org.dlog.webapp.DLogWebApp;
 import org.dlog.webapp.inbound.via_own_server.DLogNettyServer;
+import org.dlog.webapp.inbound.via_own_server.IngestionCredentials;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -57,6 +56,11 @@ class DLogClientLogbackE2ETest {
   private static final String INFO_MARKER_PREFIX = "e2e-logged-event-marker-";
   private static final String EXCEPTION_MESSAGE_PREFIX = "e2e-exception-message-";
 
+  /** Names the ingestion credential which the client of the test submits its logs with. */
+  private static final String CLIENT_USERNAME = "client";
+
+  private static final String CLIENT_PASSWORD = "123";
+
   @Container
   private static final MariaDBContainer<?> MARIADB =
       new MariaDBContainer<>(DockerImageName.parse("mariadb:11.4.5"))
@@ -67,16 +71,15 @@ class DLogClientLogbackE2ETest {
   @Test
   void logbackClientEventReachesServerStorage() throws Exception {
     int nettyPort = findFreePort();
-    Path nettyConfig = createNettyConfig(nettyPort);
-    try (RunningDLog app = startApplication(nettyConfig)) {
+    try (RunningDLog app = startApplication(nettyPort)) {
+      // The server accepts only the clients of the credentials stored for the ingestion of logs
+      app.context().getBean(IngestionCredentials.class).add(CLIENT_USERNAME, CLIENT_PASSWORD);
       String traceId = logClientEvent(nettyPort, app.jdbcTemplate());
       verifyPersistedTrace(app, traceId);
-    } finally {
-      Files.deleteIfExists(nettyConfig);
     }
   }
 
-  private RunningDLog startApplication(Path nettyConfig) {
+  private RunningDLog startApplication(int nettyPort) {
     SpringApplicationBuilder builder =
         new SpringApplicationBuilder(DLogWebApp.class)
             .web(WebApplicationType.SERVLET)
@@ -87,7 +90,7 @@ class DLogClientLogbackE2ETest {
       "--spring.datasource.username=" + MARIADB.getUsername(),
       "--spring.datasource.password=" + MARIADB.getPassword(),
       "--server.port=0",
-      "--netty.server.config.file-location=" + nettyConfig,
+      "--netty.server.port=" + nettyPort,
       "--logdata.storage.base-path=target/e2e-logback-log-data"
     };
     ConfigurableApplicationContext context = builder.run(arguments);
@@ -118,7 +121,8 @@ class DLogClientLogbackE2ETest {
               new MicroserviceExecutionInfoStaticImpl("e2e-service", "1", "127.0.0.1", "e2e")));
       appender.enable();
 
-      sender.connectAsync(DLogCredentialsMapper.map(new DLogCredentials("client", "123")));
+      sender.connectAsync(
+          DLogCredentialsMapper.map(new DLogCredentials(CLIENT_USERNAME, CLIENT_PASSWORD)));
       waitFor(() -> sender.isCanSend(), Duration.ofSeconds(15), "The client did not authenticate");
 
       String traceId;
@@ -230,18 +234,6 @@ class DLogClientLogbackE2ETest {
         Duration.ofSeconds(15),
         "The line storage must contain the INFO event");
     return found.get();
-  }
-
-  private Path createNettyConfig(int port) throws IOException {
-    Path targetDirectory = Path.of("target");
-    Files.createDirectories(targetDirectory);
-    Path config = Files.createTempFile(targetDirectory, "dlog-e2e-logback-netty-", ".json");
-    Files.writeString(
-        config,
-        "{\"serverBindingConfig\":{\"port\":"
-            + port
-            + "},\"restrictedToIps\":[],\"users\":[{\"name\":\"client\",\"password\":\"123\",\"restrictedToIps\":[]}]} ");
-    return config.toAbsolutePath();
   }
 
   private int findFreePort() throws IOException {

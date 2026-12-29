@@ -1,0 +1,33 @@
+package org.dlog.webapp.config;
+
+import org.dlog.webapp.db.dao.IngestionCredentialRowService;
+import org.dlog.webapp.inbound.via_own_server.IngestionCredentials;
+import org.dlog.webapp.inbound.via_own_server.impl.IngestionCredentialsImpl;
+import org.dlog.webapp.security.PasswordHasher;
+import org.dlog.webapp.security.impl.PasswordHasherImpl;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.summerb.validation.ValidationContextFactory;
+
+/**
+ * Provides the credentials which allow a client to submit logs to the server, together with the
+ * hashing of their passwords.
+ */
+@Configuration
+public class IngestionCredentialsConfig {
+
+  @Bean
+  PasswordHasher passwordHasher() {
+    return new PasswordHasherImpl(new BCryptPasswordEncoder());
+  }
+
+  @Bean
+  IngestionCredentials ingestionCredentials(
+      IngestionCredentialRowService credentialRowService,
+      PasswordHasher passwordHasher,
+      ValidationContextFactory validationContextFactory) {
+    return new IngestionCredentialsImpl(
+        credentialRowService, passwordHasher, validationContextFactory);
+  }
+}

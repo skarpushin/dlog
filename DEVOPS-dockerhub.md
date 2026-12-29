@@ -71,23 +71,18 @@ the runbook around it.
      a sanity guard; the MariaDB/MySQL driver is bundled by the same build);
    * stage the jar into `inputs/app.jar` (the Docker build context);
    * build the image `skarpushin/dlog:<version>` + `skarpushin/dlog:latest` (base image
-     `amazoncorretto:17.0.17-alpine3.22`, non-root `java` user with uid 1000). The build bakes
-     `inputs/netty-config.json` into the image at `/home/java/netty-config.json`: this is the
-     default log-ingestion config (ingestion port 4223, demo user `client` / `123`) that
-     deployments override at run time as described in
-     [README-server.md](README-server.md#customizing-the-log-ingestion-config-netty-configjson);
-   * verify that the config was actually baked in: after the build the script checks for
-     `/home/java/netty-config.json` inside the image and fails when it is missing (which would
-     mean `inputs/` was incomplete);
+     `amazoncorretto:17.0.17-alpine3.22`, non-root `java` user with uid 1000). The image carries no
+     ingestion credential: the credentials which allow a client to submit logs are managed on the
+     Credentials page of the Web UI (see
+     [README-server.md](README-server.md#ingestion-server-configuration));
    * smoke test the exact built image: a throwaway PostgreSQL database and the app container
      run in an isolated Compose project (`dlog-release-smoke`, host ports 18080/19002 by
      default, all resources cleaned up afterwards), and the script waits until
-     `/actuator/health` responds. It then asserts from the app logs that the baked config is
-     the one in use (ingestion listening on 4223), and starts a second app instance with a
-     generated config mounted at a different path plus the `NETTY_SERVER_CONFIG_FILELOCATION`
-     environment variable to prove the documented end-user override works (ingestion on 4224,
-     the baked 4223 not bound). PostgreSQL is the smoke database purely as a release-time
-     sanity check; MySQL/MariaDB deployments consume the very same image;
+     `/actuator/health` responds. It then asserts from the app logs that the ingestion server
+     listens on 4223, and starts a second app instance with the `NETTY_SERVER_PORT` environment
+     variable set to 4224 to prove the documented override works (ingestion on 4224, the default
+     4223 not bound). PostgreSQL is the smoke database purely as a release-time sanity check;
+     MySQL/MariaDB deployments consume the very same image;
    * push both tags to Docker Hub.
 
    Options: `--skip-maven` (reuse an existing `app.jar`), `--no-smoke-test`, `--no-push`

@@ -17,15 +17,16 @@ import io.netty.handler.codec.compression.JdkZlibEncoder;
 import io.netty.handler.timeout.IdleState;
 import io.netty.handler.timeout.IdleStateEvent;
 import io.netty.handler.timeout.IdleStateHandler;
+import io.netty.util.concurrent.DefaultEventExecutorGroup;
+import io.netty.util.concurrent.DefaultThreadFactory;
+import io.netty.util.concurrent.EventExecutorGroup;
 import java.util.concurrent.Semaphore;
 import org.dlog.shared.io.LogEventDataIo;
 import org.dlog.shared.netty.InboundExceptionHandler;
 import org.dlog.shared.netty.LogEventDataDecoderHandler;
 import org.dlog.shared.netty.LogEventDataEncoderHandler;
 import org.dlog.webapp.inbound.via_own_server.DLogNettyServer;
-import org.dlog.webapp.inbound.via_own_server.IpWhitelistCheck;
 import org.dlog.webapp.inbound.via_own_server.UserAuthCheck;
-import org.dlog.webapp.inbound.via_own_server.dto.DLogNettyServerBindingConfigDto;
 import org.dlog.webapp.inbound.via_own_server.handlers.DLogAuthHandler;
 import org.dlog.webapp.inbound.via_own_server.handlers.LogEventDataHandler;
 import org.dlog.webapp.inbound.via_own_server.handlers.PersistDispatcher;
@@ -48,18 +49,27 @@ public class DLogNettyServerImpl implements DLogNettyServer {
    */
   public static final int CLIENT_INACTIVITY_TIMEOUT_SECONDS = 60;
 
+  /**
+   * Holds how many connections have their credentials verified at the same time. One verification
+   * takes tens of milliseconds, so the reconnection of many clients at once takes a few seconds
+   * instead of loading the CPUs of the server.
+   */
+  public static final int CREDENTIALS_CHECK_THREADS = 4;
+
   private static final Logger log = LoggerFactory.getLogger(DLogNettyServer.class);
 
   private final LogEventDataIo logEventDataIo;
 
-  private final IpWhitelistCheck ipWhitelistCheck;
   private final UserAuthCheck userAuthCheck;
-  private final DLogNettyServerBindingConfigDto serverBindingConfig;
+  private final int port;
 
   private ChannelFuture servetChannelFuture;
 
   private final EventLoopGroup acceptorLoop = new NioEventLoopGroup();
   private final EventLoopGroup ioLoop = new NioEventLoopGroup();
+  private final EventExecutorGroup credentialsCheckExecutor =
+      new DefaultEventExecutorGroup(
+          CREDENTIALS_CHECK_THREADS, new DefaultThreadFactory("dlog-ingestion-auth"));
 
   private final Semaphore processingPermits = new Semaphore(10_000);
 
@@ -67,18 +77,16 @@ public class DLogNettyServerImpl implements DLogNettyServer {
   private final PersistDispatcher persistDispatcher;
 
   public DLogNettyServerImpl(
-      DLogNettyServerBindingConfigDto serverBindingConfig,
+      int port,
       LogEventDataIo logEventDataIo,
-      IpWhitelistCheck ipWhitelistCheck,
       UserAuthCheck userAuthCheck,
       PersistDispatcher persistDispatcher) {
-    Preconditions.checkNotNull(serverBindingConfig, "serverBindingConfig required");
+    Preconditions.checkArgument(
+        port > 0 && port <= 65535, "port must be a valid TCP port: " + port);
     Preconditions.checkNotNull(logEventDataIo, "logEventDataIo required");
-    Preconditions.checkNotNull(ipWhitelistCheck, "ipWhitelistCheck required");
     Preconditions.checkNotNull(userAuthCheck, "userAuthCheck required");
     Preconditions.checkNotNull(persistDispatcher, "persistDispatcher required");
-    this.ipWhitelistCheck = ipWhitelistCheck;
-    this.serverBindingConfig = serverBindingConfig;
+    this.port = port;
     this.userAuthCheck = userAuthCheck;
     this.logEventDataIo = logEventDataIo;
     this.persistDispatcher = persistDispatcher;
@@ -94,7 +102,7 @@ public class DLogNettyServerImpl implements DLogNettyServer {
           .childOption(ChannelOption.SO_KEEPALIVE, true)
           .childHandler(channelInitializer);
 
-      this.servetChannelFuture = server.bind(serverBindingConfig.getPort()).sync();
+      this.servetChannelFuture = server.bind(port).sync();
       log.info("Server listening at: {}", this.servetChannelFuture.channel().localAddress());
     } catch (Exception e) {
       throw new RuntimeException("DLogNettyServer init failed", e);
@@ -119,7 +127,8 @@ public class DLogNettyServerImpl implements DLogNettyServer {
               .addLast("length", new LengthFieldBasedFrameDecoder(BUFFER_SIZE, 0, 2, 0, 2));
           ch.pipeline().addLast("decompress", new JdkZlibDecoder(BUFFER_SIZE * 10));
           ch.pipeline().addLast("deserialize", new LogEventDataDecoderHandler(logEventDataIo));
-          ch.pipeline().addLast("auth", new DLogAuthHandler(ipWhitelistCheck, userAuthCheck));
+          ch.pipeline()
+              .addLast("auth", new DLogAuthHandler(userAuthCheck, credentialsCheckExecutor));
           ch.pipeline()
               .addLast(
                   "handleLogEvent", new LogEventDataHandler(persistDispatcher, processingPermits));
@@ -158,8 +167,10 @@ public class DLogNettyServerImpl implements DLogNettyServer {
     servetChannelFuture.channel().close().sync();
     ioLoop.shutdownGracefully();
     acceptorLoop.shutdownGracefully();
+    credentialsCheckExecutor.shutdownGracefully();
     ioLoop.terminationFuture().sync();
     acceptorLoop.terminationFuture().sync();
+    credentialsCheckExecutor.terminationFuture().sync();
     log.info("Server stopped");
   }
 }

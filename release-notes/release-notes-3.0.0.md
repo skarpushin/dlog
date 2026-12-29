@@ -41,3 +41,16 @@ long the oldest pending line may wait for that amount. The Docker image takes th
 `LOGDATA_STORAGE_SHARD_MAX_SIZE`, `LOGDATA_STORAGE_BLOCK_RAW_SIZE` and `LOGDATA_STORAGE_BLOCK_MAX_PENDING_AGE_SECONDS`.
 
 `GET /api/traces/{traceId}/spans` no longer returns the field `bucket`.
+
+### Access to log ingestion is configured in the Web UI
+
+The server no longer reads `netty-config.json`: the property `netty.server.config.file-location`, the global and the
+per-user IP whitelist and the users of the file are gone. The port of the ingestion server is the application property
+`netty.server.port` (default `4223`; in the Docker image the environment variable `NETTY_SERVER_PORT`).
+
+The credentials which allow an application to submit logs are stored in the new table `ingestion_credentials`, as bcrypt
+hashes, and managed on the new **Credentials** page of the Web UI (`/ingestion-credentials`), which adds a credential,
+changes its password and deletes it. A change applies to every connection which authenticates from then on. A fresh
+installation stores no credential, so no application can submit logs until one is added; the Docker image no longer
+carries the demo user `client` / `123`. The properties of the client (`dlog.server.user` and `dlog.server.password`)
+are unchanged.

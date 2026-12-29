@@ -9,11 +9,10 @@ LABEL org.opencontainers.image.title="dlog" \
       org.opencontainers.image.source=https://github.com/skarpushin/dlog \
       org.opencontainers.image.licenses=Apache-2.0
 
-# Everything in inputs/ is copied into the image, including inputs/netty-config.json,
-# which ends up as /home/java/netty-config.json next to app.jar (WORKDIR). That baked-in
-# file is the deployer-facing default of the log-ingestion server (port 4223, demo user
-# client/123); deployments customize it at run time - see README.md,
-# "Deploying from the Docker Hub image" > "Customizing the log ingestion config".
+# The application jar is staged into inputs/ (the Docker build context) and ends up as
+# /home/java/app.jar next to the working directory. The image carries no ingestion credential:
+# the credentials which allow a client to submit logs are managed on the Credentials page of the
+# Web UI and stored in the database.
 COPY "inputs/*" "/tmp/inputs/"
 
 ARG HOST_UID=1000

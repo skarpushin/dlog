@@ -414,3 +414,31 @@ databaseChangeLog:
             constraintName: fk_authorities_users
             referencedTableName: users
             referencedColumnNames: username
+        - createTable:
+            tableName: ingestion_credentials
+            columns:
+              - column:
+                  name: id
+                  type: bigint
+                  autoIncrement: true
+                  constraints:
+                    nullable: false
+                    primaryKey: true
+                    primaryKeyName: pk_ingestion_credentials
+              - column:
+                  name: username
+                  type: varchar(50)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: password_hash
+                  type: varchar(60)
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: ingestion_credentials
+            indexName: ux_ingestion_credentials_username
+            unique: true
+            columns:
+              - column:
+                  name: username

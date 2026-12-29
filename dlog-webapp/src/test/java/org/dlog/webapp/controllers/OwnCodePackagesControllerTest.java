@@ -29,13 +29,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
-import org.springframework.web.servlet.handler.HandlerMappingIntrospector;
 import org.summerb.validation.ValidationException;
 import org.summerb.validation.errors.MustMatchPattern;
-import org.thymeleaf.spring6.SpringTemplateEngine;
-import org.thymeleaf.spring6.view.ThymeleafViewResolver;
-import org.thymeleaf.templatemode.TemplateMode;
-import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 
 /**
  * Verifies the own code packages page behind the real {@link SecurityConfig} filter chain, where
@@ -174,45 +169,19 @@ class OwnCodePackagesControllerTest {
     verify(ownCodePackages, never()).replace(any());
   }
 
+  /** Registers the controller under test with the mocked settings component it gets. */
   @Configuration(proxyBeanMethods = false)
-  static class ControllerTestConfig {
+  static class ControllerTestConfig extends WebUiTestConfig {
 
     @Bean
-    OwnCodePackagesController ownCodePackagesController(MessageSource messageSource) {
+    OwnCodePackagesController ownCodePackagesController(
+        OwnCodePackages ownCodePackages, MessageSource messageSource) {
       return new OwnCodePackagesController(ownCodePackages, messageSource);
     }
 
     @Bean
-    BaseControllerAdvice baseControllerAdvice() {
-      return new BaseControllerAdvice();
-    }
-
-    @Bean
-    SpringTemplateEngine templateEngine() {
-      ClassLoaderTemplateResolver templateResolver = new ClassLoaderTemplateResolver();
-      templateResolver.setPrefix("templates/");
-      templateResolver.setSuffix(".html");
-      templateResolver.setTemplateMode(TemplateMode.HTML);
-      templateResolver.setCacheable(false);
-      SpringTemplateEngine ret = new SpringTemplateEngine();
-      ret.setTemplateResolver(templateResolver);
-      return ret;
-    }
-
-    @Bean
-    ThymeleafViewResolver viewResolver(SpringTemplateEngine templateEngine) {
-      ThymeleafViewResolver ret = new ThymeleafViewResolver();
-      ret.setTemplateEngine(templateEngine);
-      return ret;
-    }
-
-    /**
-     * Registers the same bean as {@link SecurityConfigTest}, which explains why Spring Security
-     * needs it.
-     */
-    @Bean
-    static HandlerMappingIntrospector mvcHandlerMappingIntrospector() {
-      return new HandlerMappingIntrospector();
+    OwnCodePackages ownCodePackages() {
+      return ownCodePackages;
     }
   }
 }

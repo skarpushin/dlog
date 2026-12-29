@@ -437,7 +437,8 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       </svg>
       <p class="note-p">
         The connection is plain TCP, by default to port <code>4223</code>. DLog adds no encryption of its own,
-        so run it inside a trusted network. The server restricts callers with an IP whitelist and with credentials.
+        so run it inside a trusted network. The server accepts only a client that submits the credentials of a
+        stored ingestion credential; the Web UI manages these credentials.
       </p>
     </div>
     <div>
@@ -476,7 +477,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       <thead><tr><th><code>action</code> on the wire</th><th>Sent by</th><th>Meaning</th></tr></thead>
       <tbody>
         <tr><td><code>__dlog_auth_ok</code></td><td>the server</td><td>The server accepts the credentials, and events may follow.</td></tr>
-        <tr><td><code>__dlog_auth_failed</code></td><td>the server, which then closes the connection</td><td>The IP is not whitelisted, the first packet was not the auth packet, the user is not allowed from that IP, or the name or the password is wrong.</td></tr>
+        <tr><td><code>__dlog_auth_failed</code></td><td>the server, which then closes the connection</td><td>The first packet was not the auth packet, or the username or the password does not match a stored credential.</td></tr>
         <tr><td><code>__dlog_ping</code></td><td>the client, after 5 s without writes</td><td>Is the connection alive?</td></tr>
         <tr><td><code>__dlog_pong</code></td><td>the server</td><td>It is the answer to the ping. The client closes the channel when no pong arrives for 15 s.</td></tr>
       </tbody>
@@ -1033,8 +1034,8 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       kicker: 'DLogNettyServerImpl · org.dlog.webapp.inbound.via_own_server',
       summary: 'A Netty server accepts the client connections, decodes the frames and hands every event to persistence.',
       list: [
-        'The configuration is read once at startup from <code>netty.server.config.file-location</code> (default <code>netty-config.json</code>): the port, the global IP whitelist and the users.',
-        'If the file is missing, the server listens on port 4223 with no restrictions and no users, and it writes a warning into the log. If the file is malformed, the startup fails.',
+        'The port is the application property <code>netty.server.port</code> (default <code>4223</code>).',
+        'The credentials which a client has to send are stored in the database and managed on the Credentials page of the Web UI.',
         'The pipeline of a connection is a frame decoder, then a zlib decompressor, then the JSON decoder <code>LogEventDataDecoderHandler</code>, then <code>DLogAuthHandler</code>, then <code>LogEventDataHandler</code>.',
         'A connection that delivers nothing for 60 s is closed, unless its reading is paused because persistence is busy.'
       ],
@@ -1056,17 +1057,17 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
     'ingest-auth': {
       title: 'Authenticate the connection',
       short: 'Authenticate',
-      kicker: 'DLogAuthHandler · netty-config.json',
+      kicker: 'DLogAuthHandler · UserAuthCheck',
       summary: 'A connection must prove who it is with its first frame. Until then every check can close it.',
       ordered: [
-        'The server checks the global IP whitelist (<code>restrictedToIps</code>). An empty whitelist means that any IP is allowed, and a warning in the log says so at startup.',
         'The first packet must be the auth packet. After more than ten other packets the server rejects the connection.',
-        'The server checks the IP whitelist of the user (<code>users[].restrictedToIps</code>). An empty whitelist means that any IP is allowed for that user.',
-        'The server checks the name and the password against the <code>users</code> of the configuration.'
+        'The server looks the username up in the table <code>ingestion_credentials</code> and verifies the password against the stored bcrypt hash. The check reads the database and runs on a few threads of its own, so the event loop of the connection stays free.',
+        'A check which fails because the database cannot be read is not answered at all: a rejection would make the client give its credentials up for good.'
       ],
       list: [
         'On success the server answers <code>__dlog_auth_ok</code> and answers every later <code>__dlog_ping</code> with <code>__dlog_pong</code>.',
-        'On failure it answers <code>__dlog_auth_failed</code> and closes the connection. Each kind of failure is logged once per IP or user per hour.'
+        'On failure it answers <code>__dlog_auth_failed</code> and closes the connection. A rejected pair of credentials is logged once per IP and username per hour.',
+        'A credential which is added, changed or deleted in the Web UI applies to every connection which authenticates from then on. A connection which authenticated before stays open.'
       ],
       see: ['sender', 'wire']
     },
@@ -1214,6 +1215,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         ['exception_hashes', 'Each distinct exception has one row, with the hash, the examples and <code>last_seen_at</code>.'],
         ['exception_instances', 'Each logged exception has one row, with <code>exception_id</code>, <code>seen_at</code>, trace, span, user, service, version and action.'],
         ['own_code_packages', 'The base packages of the own code of the services.'],
+        ['ingestion_credentials', 'The credentials which allow a client to submit logs: a username and the bcrypt hash of its password.'],
         ['users · authorities', 'These tables hold the logins of the Web UI when the <code>login-database</code> profile is active.']
       ],
       list: [

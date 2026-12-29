@@ -1,21 +1,28 @@
 package org.dlog.webapp.inbound.via_own_server.handlers;
 
+import com.google.common.base.Preconditions;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.util.concurrent.EventExecutor;
+import io.netty.util.concurrent.EventExecutorGroup;
 import java.time.Duration;
 import org.dlog.shared.dto.DLogCredentials;
 import org.dlog.shared.dto.LogEventData;
 import org.dlog.shared.netty.DLogCredentialsMapper;
 import org.dlog.shared.netty.DLogNettyControl;
 import org.dlog.shared.netty.DLogNettyControl.Action;
-import org.dlog.webapp.inbound.via_own_server.IpWhitelistCheck;
 import org.dlog.webapp.inbound.via_own_server.UserAuthCheck;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+/**
+ * Authenticates a connection with the auth packet which a client sends as its first frame, and
+ * rejects a connection which sends anything else. An authenticated connection passes its events on
+ * and has its ping messages answered.
+ */
 public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
   private final Logger log = LoggerFactory.getLogger(getClass());
 
@@ -32,9 +39,7 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
   private static final Duration TRACKED_KEY_TTL = Duration.ofHours(1);
 
   private static final Cache<String, Boolean> NON_AUTH_PACKETS_FOR_IPS = newTrackedKeysCache();
-  private static final Cache<String, Boolean> INVALID_AUTH_PACKETS_FROM_IPS = newTrackedKeysCache();
-  private static final Cache<String, Boolean> NON_WHITELISTED_IPS_FOR_USER = newTrackedKeysCache();
-  private static final Cache<String, Boolean> NON_WHITELISTED_IPS = newTrackedKeysCache();
+  private static final Cache<String, Boolean> REJECTED_CREDENTIALS_FROM_IPS = newTrackedKeysCache();
 
   private static Cache<String, Boolean> newTrackedKeysCache() {
     return CacheBuilder.newBuilder()
@@ -43,15 +48,18 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
         .build();
   }
 
-  private final IpWhitelistCheck ipWhitelistCheck;
   private final UserAuthCheck userAuthCheck;
+  private final EventExecutorGroup credentialsCheckExecutor;
 
   private boolean isAuthenticated = false;
+  private boolean isCheckingCredentials = false;
   private int nonAuthPacketsCount = 0;
 
-  public DLogAuthHandler(IpWhitelistCheck ipWhitelistCheck, UserAuthCheck userAuthCheck) {
-    this.ipWhitelistCheck = ipWhitelistCheck;
+  public DLogAuthHandler(UserAuthCheck userAuthCheck, EventExecutorGroup credentialsCheckExecutor) {
+    Preconditions.checkNotNull(userAuthCheck, "userAuthCheck required");
+    Preconditions.checkNotNull(credentialsCheckExecutor, "credentialsCheckExecutor required");
     this.userAuthCheck = userAuthCheck;
+    this.credentialsCheckExecutor = credentialsCheckExecutor;
   }
 
   @Override
@@ -66,24 +74,58 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
     }
 
     String ip = LogEventDataHandler.getIp(ctx.channel().remoteAddress());
-    if (!rejectUnlessIpWhitelisted(ctx, ip)) {
-      return;
-    }
-
     DLogCredentials credentials = resolveCredentials((LogEventData) msg, ip, ctx);
-    if (credentials == null) {
+    if (credentials != null) {
+      checkCredentials(ctx, credentials);
+    }
+  }
+
+  /**
+   * Has the credentials checked on the given executor and answers the connection from the event
+   * loop of its channel. The check reads the database and verifies a password hash, which takes
+   * tens of milliseconds; on the event loop it would hold up every event of every connection which
+   * that loop serves. A check which fails is reported to the pipeline as an exception and is not
+   * answered at all: a rejection would make the client give up its credentials for good.
+   */
+  private void checkCredentials(ChannelHandlerContext ctx, DLogCredentials credentials) {
+    if (isCheckingCredentials) {
+      // The answer to the credentials sent first is on its way
+      return;
+    }
+    isCheckingCredentials = true;
+    EventExecutor eventLoop = ctx.executor();
+    credentialsCheckExecutor.execute(
+        () -> {
+          boolean credentialsOk;
+          try {
+            credentialsOk = userAuthCheck.isCredentialsOk(credentials);
+          } catch (RuntimeException e) {
+            eventLoop.execute(
+                () -> {
+                  isCheckingCredentials = false;
+                  ctx.fireExceptionCaught(e);
+                });
+            return;
+          }
+          eventLoop.execute(() -> credentialsChecked(ctx, credentials, credentialsOk));
+        });
+  }
+
+  private void credentialsChecked(
+      ChannelHandlerContext ctx, DLogCredentials credentials, boolean credentialsOk) {
+    isCheckingCredentials = false;
+    String ip = LogEventDataHandler.getIp(ctx.channel().remoteAddress());
+    String rejectedKey = ip + "-" + credentials.getUser();
+    if (!credentialsOk) {
+      if (REJECTED_CREDENTIALS_FROM_IPS.asMap().putIfAbsent(rejectedKey, true) == null) {
+        log.warn(
+            "Invalid username \"{}\" or password came from IP \"{}\"", credentials.getUser(), ip);
+      }
+      reject(ctx);
       return;
     }
 
-    if (!rejectUnlessIpWhitelistedForUser(ip, credentials.getUser(), ctx)) {
-      return;
-    }
-
-    if (!rejectUnlessCredentialsValid(ctx, credentials, ip)) {
-      return;
-    }
-
-    // if we're here, it means that auth fully succeeded
+    REJECTED_CREDENTIALS_FROM_IPS.invalidate(rejectedKey);
     isAuthenticated = true;
     ctx.writeAndFlush(DLogNettyControl.message(Action.AUTH_OK));
     log.info(
@@ -91,41 +133,6 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
         ip,
         credentials.getUser(),
         nonAuthPacketsCount);
-  }
-
-  private boolean rejectUnlessCredentialsValid(
-      ChannelHandlerContext ctx, DLogCredentials credentials, String ip) {
-    String key = ip + "-" + credentials.getUser();
-    if (userAuthCheck.isCredentialsOk(credentials)) {
-      INVALID_AUTH_PACKETS_FROM_IPS.invalidate(key);
-      return true;
-    }
-
-    if (INVALID_AUTH_PACKETS_FROM_IPS.asMap().putIfAbsent(key, true) == null) {
-      log.warn(
-          "Invalid User Name \"{}\" or Password \"{}\" came from IP \"{}\"",
-          credentials.getUser(),
-          credentials.getPassword(),
-          ip);
-    }
-
-    reject(ctx);
-    return false;
-  }
-
-  private boolean rejectUnlessIpWhitelistedForUser(
-      String ip, String user, ChannelHandlerContext ctx) {
-    String key = ip + "-" + user;
-    if (userAuthCheck.isIpWhitelistedForUser(ip, user)) {
-      NON_WHITELISTED_IPS_FOR_USER.invalidate(key);
-      return true;
-    }
-
-    if (NON_WHITELISTED_IPS_FOR_USER.asMap().putIfAbsent(key, true) == null) {
-      log.warn("IP \"{}\" is not whitelisted for User \"{}\"", ip, user);
-    }
-    reject(ctx);
-    return false;
   }
 
   /**
@@ -148,19 +155,6 @@ public class DLogAuthHandler extends ChannelInboundHandlerAdapter {
 
     NON_AUTH_PACKETS_FOR_IPS.invalidate(ip);
     return DLogCredentialsMapper.map(msg);
-  }
-
-  private boolean rejectUnlessIpWhitelisted(ChannelHandlerContext ctx, String ip) {
-    if (ipWhitelistCheck.isWhitelisted(ip)) {
-      NON_WHITELISTED_IPS.invalidate(ip);
-      return true;
-    }
-
-    if (NON_WHITELISTED_IPS.asMap().putIfAbsent(ip, true) == null) {
-      log.warn("IP whitelist verification failed for {}", ip);
-    }
-    reject(ctx);
-    return false;
   }
 
   private void reject(ChannelHandlerContext ctx) {

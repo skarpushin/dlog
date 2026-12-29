@@ -9,10 +9,12 @@ import org.dlog.webapp.db.dao.ExceptionInstanceRowService;
 import org.dlog.webapp.db.dao.FileShardBlockRowDao;
 import org.dlog.webapp.db.dao.FileShardBlockRowDaoImpl;
 import org.dlog.webapp.db.dao.FileShardBlockRowService;
+import org.dlog.webapp.db.dao.IngestionCredentialRowService;
 import org.dlog.webapp.db.dao.OwnCodePackageRowService;
 import org.dlog.webapp.db.dao.SpanRowDao;
 import org.dlog.webapp.db.dao.SpanRowDaoImpl;
 import org.dlog.webapp.db.dao.SpanRowParameterSourceBuilder;
+import org.dlog.webapp.db.validation.IngestionCredentialRowValidation;
 import org.dlog.webapp.db.validation.OwnCodePackageRowValidation;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -72,6 +74,16 @@ public class DataAccessConfig {
         OwnCodePackageRowService.TERM,
         "own_code_packages",
         new OwnCodePackageRowValidation(validationContextFactory));
+  }
+
+  @Bean
+  IngestionCredentialRowService ingestionCredentialRowService(
+      ValidationContextFactory validationContextFactory, DataSource dataSource) {
+    return easyCrudScaffold.fromService(
+        IngestionCredentialRowService.class,
+        IngestionCredentialRowService.TERM,
+        "ingestion_credentials",
+        new IngestionCredentialRowValidation(validationContextFactory, dataSource));
   }
 
   @Bean

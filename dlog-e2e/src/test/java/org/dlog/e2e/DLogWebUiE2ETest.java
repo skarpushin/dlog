@@ -1,6 +1,7 @@
 package org.dlog.e2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.testcontainers.utility.MountableFile.forClasspathResource;
@@ -9,8 +10,6 @@ import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.net.URL;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -43,6 +42,7 @@ import org.dlog.shared.io.LogEventDataIoGsonImpl;
 import org.dlog.shared.netty.DLogCredentialsMapper;
 import org.dlog.webapp.DLogWebApp;
 import org.dlog.webapp.inbound.via_own_server.DLogNettyServer;
+import org.dlog.webapp.inbound.via_own_server.IngestionCredentials;
 import org.dlog.webapp.logs_persister.FileShard;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.junit.jupiter.api.Test;
@@ -53,6 +53,7 @@ import org.openqa.selenium.WebElement;
 import org.openqa.selenium.WindowType;
 import org.openqa.selenium.chrome.ChromeOptions;
 import org.openqa.selenium.remote.RemoteWebDriver;
+import org.openqa.selenium.support.ui.ExpectedConditions;
 import org.openqa.selenium.support.ui.WebDriverWait;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.WebApplicationType;
@@ -87,6 +88,11 @@ class DLogWebUiE2ETest {
 
   /** Holds the beginning of the message of the event which {@link #logClientEvent} logs. */
   private static final String LOGGED_EVENT_MARKER = "e2e-logged-event-marker";
+
+  /** Names the ingestion credential which the client of the tests submits its logs with. */
+  private static final String CLIENT_USERNAME = "client";
+
+  private static final String CLIENT_PASSWORD = "123";
 
   /**
    * Holds a text which no logged event contains, so that a search for it analyzes every candidate.
@@ -172,7 +178,6 @@ class DLogWebUiE2ETest {
   @Test
   void logContentsSearchShowsFoundTracesAndProgressAndStopsWhenThePageIsClosed() throws Exception {
     int nettyPort = findFreePort();
-    Path nettyConfig = createNettyConfig(nettyPort);
     try (RunningDLog app =
         startApplication(
             "db-mariadb,login-database",
@@ -180,7 +185,8 @@ class DLogWebUiE2ETest {
             MARIADB.getUsername(),
             MARIADB.getPassword(),
             false,
-            nettyConfig)) {
+            nettyPort)) {
+      ensureClientCredential(app);
       org.testcontainers.Testcontainers.exposeHostPorts(app.port(), KEYCLOAK.getMappedPort(8080));
       try (GenericContainer<?> selenium = startBrowserContainer()) {
         WebDriver driver = createWebDriver(selenium);
@@ -198,8 +204,6 @@ class DLogWebUiE2ETest {
           driver.quit();
         }
       }
-    } finally {
-      Files.deleteIfExists(nettyConfig);
     }
   }
 
@@ -434,9 +438,9 @@ class DLogWebUiE2ETest {
       String profiles, String jdbcUrl, String dbUsername, String dbPassword, boolean oidc)
       throws Exception {
     int nettyPort = findFreePort();
-    Path nettyConfig = createNettyConfig(nettyPort);
     try (RunningDLog app =
-        startApplication(profiles, jdbcUrl, dbUsername, dbPassword, oidc, nettyConfig)) {
+        startApplication(profiles, jdbcUrl, dbUsername, dbPassword, oidc, nettyPort)) {
+      ensureClientCredential(app);
       org.testcontainers.Testcontainers.exposeHostPorts(app.port(), KEYCLOAK.getMappedPort(8080));
       try (GenericContainer<?> selenium = startBrowserContainer()) {
         WebDriver driver = createWebDriver(selenium);
@@ -454,12 +458,11 @@ class DLogWebUiE2ETest {
           openExceptionsPageAndVerify(driver, app.port());
           openExceptionDetailsFromTracesListAndVerify(driver, app.port(), traceId);
           openOwnTracePageAndVerify(driver, app);
+          manageIngestionCredentialsFromThePageAndVerify(driver, app);
         } finally {
           driver.quit();
         }
       }
-    } finally {
-      Files.deleteIfExists(nettyConfig);
     }
   }
 
@@ -469,7 +472,7 @@ class DLogWebUiE2ETest {
       String dbUsername,
       String dbPassword,
       boolean oidc,
-      Path nettyConfig) {
+      int nettyPort) {
     SpringApplicationBuilder builder =
         new SpringApplicationBuilder(
                 DLogWebApp.class, OidcClientRegistrationConfig.class, SlowLogReadsConfig.class)
@@ -481,7 +484,7 @@ class DLogWebUiE2ETest {
       "--spring.datasource.username=" + dbUsername,
       "--spring.datasource.password=" + dbPassword,
       "--server.port=0",
-      "--netty.server.config.file-location=" + nettyConfig,
+      "--netty.server.port=" + nettyPort,
       "--logdata.storage.base-path=target/e2e-log-data"
     };
     ConfigurableApplicationContext context = builder.run(arguments);
@@ -500,7 +503,22 @@ class DLogWebUiE2ETest {
       jdbcTemplate.update(
           "insert into authorities (username, authority) values (?, ?)", "e2e-admin", "ROLE_ADMIN");
     }
-    return new RunningDLog(context, jdbcTemplate, port);
+    return new RunningDLog(context, jdbcTemplate, port, nettyPort);
+  }
+
+  /**
+   * Makes sure the client of the test can submit its logs: the server accepts only the clients of
+   * the credentials stored for the ingestion of logs. The databases are shared by the tests of this
+   * class, so the credential may exist already.
+   */
+  private static void ensureClientCredential(RunningDLog app) {
+    IngestionCredentials credentials = app.context().getBean(IngestionCredentials.class);
+    boolean stored =
+        credentials.findAll().stream()
+            .anyMatch(credential -> CLIENT_USERNAME.equals(credential.getUsername()));
+    if (!stored) {
+      credentials.add(CLIENT_USERNAME, CLIENT_PASSWORD);
+    }
   }
 
   private GenericContainer<?> startBrowserContainer() {
@@ -525,12 +543,17 @@ class DLogWebUiE2ETest {
 
   /** Refreshes the page until its body contains the given text. */
   private static void waitUntilPageContains(WebDriver driver, String text) {
-    new WebDriverWait(driver, Duration.ofSeconds(15))
-        .until(
-            webDriver -> {
-              webDriver.navigate().refresh();
-              return webDriver.findElement(By.tagName("body")).getText().contains(text);
-            });
+    try {
+      new WebDriverWait(driver, Duration.ofSeconds(15))
+          .until(
+              webDriver -> {
+                webDriver.navigate().refresh();
+                return webDriver.findElement(By.tagName("body")).getText().contains(text);
+              });
+    } catch (TimeoutException e) {
+      throw new AssertionError(
+          "The page did not show '" + text + "' in time. Page text: " + pageText(driver), e);
+    }
   }
 
   private void openExceptionsPageAndVerify(WebDriver driver, int appPort) {
@@ -650,11 +673,14 @@ class DLogWebUiE2ETest {
                           .size()
                       > 0);
     } catch (TimeoutException e) {
+      String pageSource = driver.getPageSource();
       throw new AssertionError(
           "OIDC provider login page did not load. Current URL: "
               + driver.getCurrentUrl()
               + "; page text: "
-              + driver.findElement(By.tagName("body")).getText(),
+              + driver.findElement(By.tagName("body")).getText()
+              + "; page source: "
+              + pageSource.substring(0, Math.min(2000, pageSource.length())),
           e);
     }
     if (driver.findElements(By.name("username")).isEmpty()) {
@@ -700,7 +726,8 @@ class DLogWebUiE2ETest {
               new MicroserviceExecutionInfoStaticImpl("e2e-service", "1", "127.0.0.1", "e2e")));
       appender.enable();
 
-      sender.connectAsync(DLogCredentialsMapper.map(new DLogCredentials("client", "123")));
+      sender.connectAsync(
+          DLogCredentialsMapper.map(new DLogCredentials(CLIENT_USERNAME, CLIENT_PASSWORD)));
       waitFor(() -> sender.isCanSend(), Duration.ofSeconds(15), "The client did not authenticate");
 
       String traceId;
@@ -742,16 +769,99 @@ class DLogWebUiE2ETest {
     }
   }
 
-  private Path createNettyConfig(int port) throws IOException {
-    Path targetDirectory = Path.of("target");
-    Files.createDirectories(targetDirectory);
-    Path config = Files.createTempFile(targetDirectory, "dlog-e2e-netty-", ".json");
-    Files.writeString(
-        config,
-        "{\"serverBindingConfig\":{\"port\":"
-            + port
-            + "},\"restrictedToIps\":[],\"users\":[{\"name\":\"client\",\"password\":\"123\",\"restrictedToIps\":[]}]} ");
-    return config.toAbsolutePath();
+  /**
+   * The Credentials page adds a credential, changes its password and deletes it, and the ingestion
+   * server accepts the clients which submit their logs with it accordingly.
+   */
+  private void manageIngestionCredentialsFromThePageAndVerify(WebDriver driver, RunningDLog app)
+      throws Exception {
+    String username = "e2e-ui-client";
+    String password = "e2e-ui-password";
+    String newPassword = "e2e-ui-new-password";
+    driver.get("http://" + UI_HOST + ":" + app.port() + "/ingestion-credentials");
+    waitUntilPageContains(driver, "Ingestion credentials");
+
+    // WHEN: a credential is added on the page
+    driver.findElement(addFormControl("input[name='username']")).sendKeys(username);
+    driver.findElement(addFormControl("input[name='password']")).sendKeys(password);
+    driver.findElement(addFormControl("button")).click();
+    waitUntilPageContains(driver, "Added.");
+
+    // THEN: a client which submits its logs with it is accepted
+    assertTrue(clientIsAccepted(app, username, password), "The added credential must be accepted");
+
+    // WHEN: its password is changed on the page
+    driver
+        .findElement(rowControl(username, "password", "input[@name='password']"))
+        .sendKeys(newPassword);
+    driver.findElement(rowControl(username, "password", "button")).click();
+    waitUntilPageContains(driver, "Password changed.");
+
+    // THEN: the old password is refused and the new one is accepted
+    assertFalse(clientIsAccepted(app, username, password), "The old password must be refused");
+    assertTrue(
+        clientIsAccepted(app, username, newPassword), "The changed password must be accepted");
+
+    // WHEN: it is deleted on the page and the confirmation is accepted
+    driver.findElement(rowControl(username, "delete", "button")).click();
+    new WebDriverWait(driver, Duration.ofSeconds(10))
+        .until(ExpectedConditions.alertIsPresent())
+        .accept();
+    waitUntilPageContains(driver, "Deleted.");
+    assertFalse(
+        pageText(driver).contains(username), "The credential must be gone: " + pageText(driver));
+
+    // THEN: no client can submit logs with it anymore
+    assertFalse(
+        clientIsAccepted(app, username, newPassword), "The deleted credential must be refused");
+  }
+
+  /** Finds a control of the form which adds a credential on the Credentials page. */
+  private static By addFormControl(String selector) {
+    return By.cssSelector("form[action='/ingestion-credentials'] " + selector);
+  }
+
+  /** Finds a control of the row of the given username on the Credentials page. */
+  private static By rowControl(String username, String actionPart, String controlSelector) {
+    return By.xpath(
+        "//tr[td[text()='"
+            + username
+            + "']]//form[contains(@action,'/"
+            + actionPart
+            + "')]/"
+            + controlSelector);
+  }
+
+  /**
+   * Tells whether the ingestion server accepts a client which submits its logs with the given
+   * credentials. The client connects and reports whether the server confirmed the credentials.
+   */
+  private static boolean clientIsAccepted(RunningDLog app, String username, String password)
+      throws Exception {
+    Timer timer = new Timer("dlog-e2e-credentials-probe", true);
+    LogEventSenderNettyImpl sender =
+        new LogEventSenderNettyImpl(
+            "localhost", app.nettyPort(), new LogEventDataIoGsonImpl(), timer);
+    try {
+      sender.connectAsync(DLogCredentialsMapper.map(new DLogCredentials(username, password)));
+      return becomesTrue(() -> sender.isCanSend(), Duration.ofSeconds(5));
+    } finally {
+      sender.disconnect();
+      timer.cancel();
+    }
+  }
+
+  /** Waits up to the given time for the condition to become true; tells whether it did. */
+  private static boolean becomesTrue(CheckedBooleanSupplier condition, Duration timeout)
+      throws Exception {
+    long deadline = System.nanoTime() + timeout.toNanos();
+    while (System.nanoTime() < deadline) {
+      if (condition.getAsBoolean()) {
+        return true;
+      }
+      TimeUnit.MILLISECONDS.sleep(100);
+    }
+    return condition.getAsBoolean();
   }
 
   private int findFreePort() throws IOException {
@@ -778,7 +888,7 @@ class DLogWebUiE2ETest {
   }
 
   private record RunningDLog(
-      ConfigurableApplicationContext context, JdbcTemplate jdbcTemplate, int port)
+      ConfigurableApplicationContext context, JdbcTemplate jdbcTemplate, int port, int nettyPort)
       implements AutoCloseable {
     @Override
     public void close() throws Exception {

@@ -219,6 +219,11 @@ public class DLogConfig {
 }
 ```
 
+`dlog.server.user` and `dlog.server.password` hold an ingestion credential of the DLog server: the
+username and the password of one of the credentials managed on the **Credentials** page of its Web
+UI (see [README-server.md](README-server.md#ingestion-server-configuration)). The server refuses a
+connection whose credentials do not match a stored one.
+
 The example uses the Log4j2 appender. For Logback, change these three places:
 
 | What | Log4j2 | Logback |

@@ -156,42 +156,23 @@ adjusted through environment variables; see
 
 ### Ingestion server configuration
 
-The Netty server that accepts log events reads a JSON config file pointed to by
-`netty.server.config.file-location` (default `netty-config.json`, resolved relative to the
-application working directory). The file is read once at startup: a malformed file fails the
-startup, and a missing file makes the server listen on port `4223` with no restrictions and no
-users. The file has this form:
+The Netty server that accepts log events listens on the TCP port `netty.server.port` (`4223` in the
+shipped `application.properties`). Like every application property it can be overridden for a
+deployment.
 
-```json
-{
-  "serverBindingConfig": {
-    "port": 4223
-  },
-  "restrictedToIps": [],
-  "users": [
-    {
-      "name": "client",
-      "password": "123",
-      "restrictedToIps": []
-    }
-  ]
-}
-```
+Access to this server is granted by the credentials stored in the `ingestion_credentials` table and
+managed on the **Credentials** page of the Web UI (`/ingestion-credentials`), which lists them in a
+table and lets the user add a credential, change its password and delete it. A client application
+submits its logs with the username and the password of a stored credential, which it receives
+through its `dlog.server.user` and `dlog.server.password` properties (see
+[README-client.md](README-client.md)). The passwords are stored as bcrypt hashes. A credential
+which is added, changed or deleted applies to every connection which authenticates from then on, on
+every node of the deployment; a connection which authenticated before stays open until it
+reconnects.
 
-| Field | Meaning |
-|---|---|
-| `serverBindingConfig.port` | TCP port the ingestion server listens on |
-| `restrictedToIps` | Global client IP whitelist; empty or missing means connections from any IP are accepted (with a warning) |
-| `users[].name`, `users[].password` | Credentials a client authenticates with; a client application receives them through its `dlog.server.user` and `dlog.server.password` properties |
-| `users[].restrictedToIps` | Optional per-user IP whitelist; empty means any IP |
-
-Both the local stack and the published Docker Hub image ship this file baked in at
-`/home/java/netty-config.json` inside the container: the local stack builds it from
-`run-dlog-locally/inputs/netty-config.json` (see
-[Running DLog locally from sources](#running-dlog-locally-from-sources)), and deployments from the
-published image override it at run time as described in
-[Deploying from the Docker Hub image](#deploying-from-the-docker-hub-image). The baked-in default
-carries the demo ingestion user `client` / `123`; replace it before exposing the ingestion port.
+A fresh installation stores no credential, so no application can submit logs until one is added.
+These credentials are separate from the accounts of the Web UI (see
+[Database profile](#database-profile)).
 
 ### DLog's own logs
 
@@ -323,6 +304,10 @@ Notes:
   startup; to log in with `login-database` you then need to create an admin user by hand (see
   [Database profile](#database-profile)), or use the `login-oidc` profile instead (see
   [Installation and configuration](#installation-and-configuration)).
+* The image carries no ingestion credential. After the first start, log in to the Web UI and add
+  the credentials your applications submit their logs with on its **Credentials** page; until then
+  no application can submit logs (see
+  [Ingestion server configuration](#ingestion-server-configuration)).
 * The image runs as a non-root `java` user (uid 1000); log data goes to the `log-data` volume.
 * The image is the same for all supported databases: `app.jar` bundles the JDBC drivers of both, and
   the deployer picks the database with two environment variables. **PostgreSQL**:
@@ -339,46 +324,24 @@ Notes:
   no longer needed (see [Database profile](#database-profile)).
 * [DEVOPS-DOCKERHUB.md](DEVOPS-dockerhub.md) describes how the image is built and published.
 
-### Customizing the log ingestion config (netty-config.json)
+### Changing the ingestion port
 
-The published image ships with a default log-ingestion config baked in at
-`/home/java/netty-config.json`: the ingestion server listens on port `4223` and accepts the demo
-ingestion user `client` / `123` (the same credentials the local stack uses, see
-[Send logs from a client](README-tests.md#send-logs-from-a-client)). Change these before exposing
-port `4223`: anyone holding the baked-in demo credentials can submit logs into your deployment.
-[Ingestion server configuration](#ingestion-server-configuration) describes the file format.
+The published image listens for log ingestion on port `4223`. To change it, set the
+`NETTY_SERVER_PORT` environment variable (Spring Boot relaxed binding for the `netty.server.port`
+property) in the `app` service and publish the port accordingly:
 
-There are two ways to customize it; pick one:
+```yaml
+services:
+  app:
+    # ... everything else as above
+    environment:
+      NETTY_SERVER_PORT: 4224
+    ports:
+      - "4224:4224"   # log ingestion
+```
 
-1. **Mount your own file over the baked-in one** (the simplest way, no environment variable needed):
-
-   ```yaml
-   services:
-     app:
-       # ... everything else as above
-       volumes:
-         - log_data:/home/java/log-data
-         - ./netty-config.json:/home/java/netty-config.json:ro
-   ```
-
-2. **Mount it anywhere and point the application at it** with the
-   `NETTY_SERVER_CONFIG_FILELOCATION` environment variable (Spring Boot relaxed binding for the
-   `netty.server.config.file-location` property):
-
-   ```yaml
-   services:
-     app:
-       # ... everything else as above
-       environment:
-         NETTY_SERVER_CONFIG_FILELOCATION: /config/netty-config.json
-       volumes:
-         - ./netty-config.json:/config/netty-config.json:ro
-   ```
-
-The config file is read once at application startup, so restart the container after changing it
-(`docker compose up -d --force-recreate app`). The section
-[Ingestion server configuration](#ingestion-server-configuration) describes what happens when the
-file is missing or malformed.
+[Ingestion server configuration](#ingestion-server-configuration) describes the port and the
+credentials.
 
 ### Adjusting log clean-up and retention
 
@@ -509,7 +472,8 @@ The script:
 2. copies `app.jar` into `inputs/` (the Docker build context),
 3. builds the Docker image and starts the stack (`app` + `db`),
 4. waits until the web app reports healthy,
-5. ensures a local admin user exists in the database.
+5. ensures that a local admin user and the demo ingestion credential `client` / `123` exist in the
+   database.
 
 Open `http://localhost:8081/` in a browser and log in as `admin` with the password `pwd1`.
 
@@ -521,7 +485,7 @@ To fill the fresh deployment with test data and to verify delivery or measure th
 | What | Where |
 |---|---|
 | Web app | `http://localhost:8081` (container port 8080) |
-| Log ingestion | `localhost:4224` (Netty, config: `inputs/netty-config.json`, container port 4223) |
+| Log ingestion | `localhost:4224` (Netty, container port 4223, credential `client` / `123`) |
 | PostgreSQL | `localhost:5433` (user `dlog` / `pwd1`, db `dlog`) |
 
 The host ports differ from the container ports so that the stack can run at the same time as a
@@ -529,9 +493,9 @@ backend started from an IDE, which uses ports 9003, 4223 and 9002 for the same p
 [Running the backend from an IDE](#running-the-backend-from-an-ide)).
 
 The app connects to the database with profiles `db-postgresql,login-database`
-(SQL data storage + DB-based authentication). The `users`/`authorities` tables
-are created by Liquibase on first startup; the deploy script seeds the `admin`
-user afterwards.
+(SQL data storage + DB-based authentication). The schema is created by Liquibase on first
+startup; the deploy script seeds the `admin` user and the ingestion credential `client` / `123`
+afterwards, the credential only while no credential of that name exists.
 
 ### Configuration overrides
 
@@ -546,10 +510,10 @@ Set these environment variables (or put them into a `.env` file next to
 | `HOST_DB_PORT` | `5433` | host port for PostgreSQL |
 | `DLOG_DB_PASSWORD` | `pwd1` | PostgreSQL password for user `dlog` |
 
-Note that `inputs/netty-config.json` (the log-ingestion config) is baked into the image at
-build time: to change ingestion settings locally, edit that file and re-run
-`rebuild-and-redeploy.sh`, or mount an alternative config as described in the section
-[Customizing the log ingestion config](#customizing-the-log-ingestion-config-netty-configjson).
+The ingestion server of the stack listens on container port 4223. To use another port, add
+`NETTY_SERVER_PORT` to the `environment` of the `app` service in `docker-compose.yml` and map
+`HOST_INGEST_PORT` to it. Ingestion credentials are managed on the **Credentials** page of the Web
+UI (see [Ingestion server configuration](#ingestion-server-configuration)).
 
 The log clean-up/retention settings (`maintenance.max-logs-size`,
 `maintenance.cleanup.maxage-days` and friends) are application properties rather than compose
@@ -624,3 +588,9 @@ project root unless you set another one, so the project root has to stay the wor
 A fresh database receives its schema from Liquibase on the first startup; create the first user as
 described in [Database profile](#database-profile). Run `docker compose down` inside a folder to
 stop its database (the data is kept) and `docker compose down -v` to wipe it.
+
+No application can submit logs to this backend until you add an ingestion credential on the
+**Credentials** page of the Web UI (see
+[Ingestion server configuration](#ingestion-server-configuration)); the bundled client tool
+submits its logs as `client` with the password `123` (see
+[Testing a locally running stack](README-tests.md#testing-a-locally-running-stack)).

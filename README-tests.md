@@ -18,9 +18,10 @@ cd run-dlog-locally
 ```
 
 The tool generates random traces and submits them through the real logging pipeline to the
-ingestion endpoint (`localhost:4224`, user `client` / `123`). Any extra arguments are passed through
-to the `dlog-resilience` tool, for example `--threads 8` or `--duration-hours 0.1`. Then log in to
-the web app and watch the traces appear. See [The dlog-resilience tool](#the-dlog-resilience-tool)
+ingestion endpoint (`localhost:4224`) as the ingestion user `client` with the password `123`; the
+deploy script of the local stack stores this credential. Any extra arguments are passed through to
+the `dlog-resilience` tool, for example `--threads 8` or `--duration-hours 0.1`. Then log in to the
+web app and watch the traces appear. See [The dlog-resilience tool](#the-dlog-resilience-tool)
 below for all modes and parameters of the tool.
 
 ### Verify that everything sent reached the server
@@ -123,8 +124,8 @@ the tables below show the default of every parameter.
 |---|---|---|
 | `--host` | `localhost` | DLog server host |
 | `--port` | `4223` | Port of the DLog Netty ingestion server |
-| `--user` | `client` | User name for authentication |
-| `--password` | `123` | Password for authentication |
+| `--user` | `client` | Username of an ingestion credential, managed on the Credentials page of the Web UI |
+| `--password` | `123` | Password of the ingestion credential |
 | `--threads` | `4` | Trace generation worker threads; all of them share one appender connection |
 | `--duration-hours` | `1` | Run duration limit in hours; `<= 0` means unbounded |
 | `--traces` | `0` | Total number of traces to generate; `0` means unbounded |

@@ -1,19 +1,16 @@
 package org.dlog.webapp.controllers;
 
-import java.util.Locale;
-import java.util.stream.Collectors;
 import org.dlog.webapp.logs_persister.BasePackages;
 import org.dlog.webapp.logs_persister.OwnCodePackages;
 import org.dlog.webapp.security.DLogRoles;
+import org.dlog.webapp.utils.ValidationErrorMessages;
 import org.springframework.context.MessageSource;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.security.access.annotation.Secured;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.summerb.i18n.I18nUtils;
 import org.summerb.security.api.Roles;
 import org.summerb.validation.ValidationException;
 
@@ -52,17 +49,9 @@ public class OwnCodePackagesController {
       ownCodePackages.replace(BasePackages.parse(packagesText));
     } catch (ValidationException e) {
       model.addAttribute("packagesText", packagesText);
-      model.addAttribute("error", validationMessages(e));
+      model.addAttribute("error", ValidationErrorMessages.messagesOf(e, messageSource));
       return "own-code-packages";
     }
     return "redirect:/own-code-packages?saved=true";
-  }
-
-  private String validationMessages(ValidationException e) {
-    Locale locale = LocaleContextHolder.getLocale();
-    return e.getErrors().stream()
-        .map(error -> I18nUtils.buildMessage(error, messageSource, locale))
-        .distinct()
-        .collect(Collectors.joining(" "));
   }
 }
