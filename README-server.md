@@ -487,7 +487,7 @@ The script:
 4. waits until the web app reports healthy,
 5. ensures a local admin user exists in the database.
 
-Open `http://localhost:8080/` in a browser and log in as `admin` with the password `pwd1`.
+Open `http://localhost:8081/` in a browser and log in as `admin` with the password `pwd1`.
 
 To fill the fresh deployment with test data and to verify delivery or measure throughput, see
 [Testing a locally running stack](README-tests.md#testing-a-locally-running-stack).
@@ -496,9 +496,13 @@ To fill the fresh deployment with test data and to verify delivery or measure th
 
 | What | Where |
 |---|---|
-| Web app | `http://localhost:8080` (container port 8080) |
-| Log ingestion | `localhost:4223` (Netty, config: `inputs/netty-config.json`) |
-| PostgreSQL | `localhost:9002` (user `dlog` / `pwd1`, db `dlog`) |
+| Web app | `http://localhost:8081` (container port 8080) |
+| Log ingestion | `localhost:4224` (Netty, config: `inputs/netty-config.json`, container port 4223) |
+| PostgreSQL | `localhost:5433` (user `dlog` / `pwd1`, db `dlog`) |
+
+The host ports differ from the container ports so that the stack can run at the same time as a
+backend started from an IDE, which uses ports 9003, 4223 and 9002 for the same purposes (see
+[Running the backend from an IDE](#running-the-backend-from-an-ide)).
 
 The app connects to the database with profiles `db-postgresql,login-database`
 (SQL data storage + DB-based authentication). The `users`/`authorities` tables
@@ -513,9 +517,9 @@ Set these environment variables (or put them into a `.env` file next to
 | Variable | Default | Meaning |
 |---|---|---|
 | `HOST_UID` | your uid | UID of the `java` user inside the image |
-| `HOST_WEB_PORT` | `8080` | host port for the web app |
-| `HOST_INGEST_PORT` | `4223` | host port for log ingestion |
-| `HOST_DB_PORT` | `9002` | host port for PostgreSQL |
+| `HOST_WEB_PORT` | `8081` | host port for the web app |
+| `HOST_INGEST_PORT` | `4224` | host port for log ingestion |
+| `HOST_DB_PORT` | `5433` | host port for PostgreSQL |
 | `DLOG_DB_PASSWORD` | `pwd1` | PostgreSQL password for user `dlog` |
 
 Note that `inputs/netty-config.json` (the log-ingestion config) is baked into the image at
@@ -564,3 +568,35 @@ UPDATE DATABASECHANGELOGLOCK
 SET LOCKED = FALSE, LOCKGRANTED = NULL, LOCKEDBY = NULL
 WHERE ID = 1;
 ```
+
+## Running the backend from an IDE
+
+The `run-dlog-locally-postgres` and `run-dlog-locally-mariadb` folders serve development: the
+backend runs on the host, started from the IDE, and only its database runs in Docker. Each folder
+holds the `docker compose` file of one database and the `log-data` folder for the log files that the
+backend stores while it uses that database.
+
+```bash
+cd run-dlog-locally-postgres   # or run-dlog-locally-mariadb
+docker compose up -d
+```
+
+Then start the main class `org.dlog.webapp.DLogWebApp` of the `dlog-webapp` module from the IDE.
+
+| Active profile | Database | Log files |
+|---|---|---|
+| `localdev-postgresql` (the default) | PostgreSQL, `localhost:9002` (user `dlog` / `pwd1`, db `dlog`) | `run-dlog-locally-postgres/log-data` |
+| `localdev-mariadb` | MariaDB, `localhost:3307` (user `root` / `pwd1`, db `dlog`) | `run-dlog-locally-mariadb/log-data` |
+
+Each profile also activates the profiles `localdev`, `secrets`, the matching database profile
+(`db-postgresql` or `db-mariadb`) and `login-database`, and connects the backend to that database
+and log folder. To switch the database, activate the other profile: with
+`--spring.profiles.active=localdev-mariadb` or in the field `Active profiles` of the IDE run
+configuration. Both databases can run at the same time. The backend serves the Web UI at
+`http://localhost:9003` and listens for log ingestion on `localhost:4223` (Netty, config:
+`dlog-webapp/netty-config.json`). The path of the log folder is relative to the working directory,
+so the run configuration has to use the `dlog-webapp` folder as its working directory.
+
+A fresh database receives its schema from Liquibase on the first startup; create the first user as
+described in [Database profile](#database-profile). Run `docker compose down` inside a folder to
+stop its database (the data is kept) and `docker compose down -v` to wipe it.

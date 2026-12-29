@@ -52,17 +52,19 @@ For an interactive diagram that explains how DLog works, see [Diagram](docs/log-
 
 ## Project modules
 
-| Module             | Purpose                                                                                                                                                                      |
-|--------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `dlog-parent`      | Parent POM: dependency management, build plugins and the `release` profile (see [DEVOPS-maven.md](DEVOPS-maven.md))                                                          |
-| `dlog-client`      | Client library that Java Spring applications embed to send their logs to a DLog server (see [README-client.md](README-client.md))                                            |
-| `dlog-shared`      | Code and DTOs that the client and the server share                                                                                                                           |
-| `dlog-bom`         | Bill of Materials. Import it into `dependencyManagement` to align all DLog client artifacts to one version (see [README-client.md](README-client.md#one-time-configuration)) |
-| `dlog-webapp`      | DLog server: the backend and the Web UI that store and serve the logs (see [README-server.md](README-server.md#installation-and-configuration))                              |
-| `dlog-resilience`  | Command-line executable JAR for load, resilience and throughput testing (see [README-tests.md](README-tests.md))                                                             |
-| `dlog-e2e`         | End-to-end tests of the client, server, persistence, authentication and UI (see [End-to-end tests](docs/end-to-end-tests.md))                                                |
-| `dlog-e2e-logback` | End-to-end test of the Logback client appender against a real server (see [End-to-end tests](docs/end-to-end-tests.md))                                                      |
-| `run-dlog-locally` | Scripts and a Docker Compose stack for running DLog locally (see [Running DLog locally from sources](README-server.md#running-dlog-locally-from-sources))                    |
+| Module                      | Purpose                                                                                                                                                                        |
+|-----------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `dlog-parent`               | Parent POM: dependency management, build plugins and the `release` profile (see [DEVOPS-maven.md](DEVOPS-maven.md))                                                            |
+| `dlog-client`               | Client library that Java Spring applications embed to send their logs to a DLog server (see [README-client.md](README-client.md))                                              |
+| `dlog-shared`               | Code and DTOs that the client and the server share                                                                                                                             |
+| `dlog-bom`                  | Bill of Materials. Import it into `dependencyManagement` to align all DLog client artifacts to one version (see [README-client.md](README-client.md#one-time-configuration))   |
+| `dlog-webapp`               | DLog server: the backend and the Web UI that store and serve the logs (see [README-server.md](README-server.md#installation-and-configuration))                                |
+| `dlog-resilience`           | Command-line executable JAR for load, resilience and throughput testing (see [README-tests.md](README-tests.md))                                                               |
+| `dlog-e2e`                  | End-to-end tests of the client, server, persistence, authentication and UI (see [End-to-end tests](docs/end-to-end-tests.md))                                                  |
+| `dlog-e2e-logback`          | End-to-end test of the Logback client appender against a real server (see [End-to-end tests](docs/end-to-end-tests.md))                                                        |
+| `run-dlog-locally`          | Scripts and a Docker Compose stack for running DLog locally (see [Running DLog locally from sources](README-server.md#running-dlog-locally-from-sources))                      |
+| `run-dlog-locally-postgres` | PostgreSQL in Docker and the log-data folder for running the backend from an IDE (see [Running the backend from an IDE](README-server.md#running-the-backend-from-an-ide))     |
+| `run-dlog-locally-mariadb`  | MariaDB in Docker and the log-data folder for running the backend from an IDE (see [Running the backend from an IDE](README-server.md#running-the-backend-from-an-ide))        |
 
 ## Documentation
 

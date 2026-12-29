@@ -11,11 +11,11 @@
 #   ./run-client.sh verify --input ./dlog-resilience-reference.jsonl
 #
 # Connection settings default to the local stack; override with env vars:
-#   HOST_INGEST_PORT   ingestion port (default: 4223, same as docker-compose.yml)
+#   HOST_INGEST_PORT   ingestion port (default: 4224, same as docker-compose.yml)
 #   DLOG_CLIENT_USER   ingestion user (default: client)
 #   DLOG_CLIENT_PASS   ingestion password (default: 123)
-#   HOST_WEB_PORT      web UI port used by verify (default: 8080, same as docker-compose.yml)
-#   DLOG_WEB_URL       web UI base URL used by verify (default: http://localhost:8080)
+#   HOST_WEB_PORT      web UI port used by verify (default: 8081, same as docker-compose.yml)
+#   DLOG_WEB_URL       web UI base URL used by verify (default: http://localhost:8081)
 #   DLOG_WEB_USER      web UI user used by verify (default: admin)
 #   DLOG_WEB_PASS      web UI password used by verify (default: pwd1)
 set -euo pipefail
@@ -44,14 +44,14 @@ fi
 # credentials instead of the Web UI login.
 if [ "$MODE" = "verify" ]; then
   exec java -jar "$JAR" "$MODE" \
-    --url "${DLOG_WEB_URL:-http://localhost:${HOST_WEB_PORT:-8080}}" \
+    --url "${DLOG_WEB_URL:-http://localhost:${HOST_WEB_PORT:-8081}}" \
     --user "${DLOG_WEB_USER:-admin}" \
     --password "${DLOG_WEB_PASS:-pwd1}" \
     "$@"
 else
   exec java -jar "$JAR" "$MODE" \
     --host localhost \
-    --port "${HOST_INGEST_PORT:-4223}" \
+    --port "${HOST_INGEST_PORT:-4224}" \
     --user "${DLOG_CLIENT_USER:-client}" \
     --password "${DLOG_CLIENT_PASS:-123}" \
     "$@"

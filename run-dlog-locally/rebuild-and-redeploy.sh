@@ -11,9 +11,9 @@
 #
 # Environment overrides (optional, may also be placed in .env next to this script):
 #   HOST_UID           UID of the "java" user inside the image (default: your uid)
-#   HOST_WEB_PORT      host port for the DLog web app (default: 8080)
-#   HOST_INGEST_PORT   host port for the log ingestion endpoint (default: 4223)
-#   HOST_DB_PORT       host port for PostgreSQL (default: 9002)
+#   HOST_WEB_PORT      host port for the DLog web app (default: 8081)
+#   HOST_INGEST_PORT   host port for the log ingestion endpoint (default: 4224)
+#   HOST_DB_PORT       host port for PostgreSQL (default: 5433)
 #   DLOG_DB_PASSWORD   PostgreSQL password for user "dlog" (default: pwd1)
 set -euo pipefail
 
@@ -78,7 +78,7 @@ echo "==> Deploying stack"
 docker compose -f "$SCRIPT_DIR/docker-compose.yml" up -d
 
 # --- 5. Wait until the web app is up (Liquibase migrations completed) --------
-WEB_PORT="${HOST_WEB_PORT:-8080}"
+WEB_PORT="${HOST_WEB_PORT:-8081}"
 HEALTH_URL="http://localhost:$WEB_PORT/actuator/health"
 echo "==> Waiting for $HEALTH_URL"
 READY=0
@@ -99,7 +99,7 @@ echo "==> DLog web app is healthy"
 # --- 6. Idempotently ensure the local admin user exists ----------------------
 # The schema (users/authorities) is created by Liquibase on app startup, which is
 # why this runs only after the health check succeeded.
-INGEST_PORT="${HOST_INGEST_PORT:-4223}"
+INGEST_PORT="${HOST_INGEST_PORT:-4224}"
 docker compose -f "$SCRIPT_DIR/docker-compose.yml" exec -T db psql -v ON_ERROR_STOP=1 -U dlog -d dlog <<'SQL'
 INSERT INTO users (username, password, enabled)
 VALUES ('admin', '{noop}pwd1', true)

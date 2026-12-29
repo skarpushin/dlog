@@ -9,7 +9,7 @@ services:
       POSTGRES_USER: dlog
       POSTGRES_PASSWORD: ${DLOG_DB_PASSWORD:-pwd1}
     ports:
-      - "${HOST_DB_PORT:-9002}:5432"
+      - "${HOST_DB_PORT:-5433}:5432"
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
@@ -34,8 +34,11 @@ services:
       SPRING_DATASOURCE_USERNAME: dlog
       SPRING_DATASOURCE_PASSWORD: ${DLOG_DB_PASSWORD:-pwd1}
     ports:
-      - "${HOST_WEB_PORT:-8080}:8080"
-      - "${HOST_INGEST_PORT:-4223}:4223"
+      # The host ports differ from the container ports so that the stack can run at the same time as
+      # a backend started from an IDE (run-dlog-locally-postgres, run-dlog-locally-mariadb), which
+      # uses ports 9003, 4223, 9002 and 3307 on the host
+      - "${HOST_WEB_PORT:-8081}:8080"
+      - "${HOST_INGEST_PORT:-4224}:4223"
     volumes:
       - log_data:/home/java/log-data
     healthcheck:

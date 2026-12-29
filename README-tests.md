@@ -18,7 +18,7 @@ cd run-dlog-locally
 ```
 
 The tool generates random traces and submits them through the real logging pipeline to the
-ingestion endpoint (`localhost:4223`, user `client` / `123`). Any extra arguments are passed through
+ingestion endpoint (`localhost:4224`, user `client` / `123`). Any extra arguments are passed through
 to the `dlog-resilience` tool, for example `--threads 8` or `--duration-hours 0.1`. Then log in to
 the web app and watch the traces appear. See [The dlog-resilience tool](#the-dlog-resilience-tool)
 below for all modes and parameters of the tool.
@@ -30,10 +30,10 @@ default). After the client run finishes, compare that reference with what the se
 stored:
 
 ```bash
-java -jar ../dlog-resilience/target/dlog-resilience.jar verify
+./run-client.sh verify
 ```
 
-The tool logs into the Web UI (`http://localhost:8080`, `admin` / `pwd1` by default), compares every
+The tool logs into the Web UI (`http://localhost:8081`, `admin` / `pwd1` by default), compares every
 referenced trace with the server data and exits with code 0 when nothing was lost or altered. See
 [Verification](#verification) below for all parameters and the meaning of the summary counters.
 
@@ -187,7 +187,7 @@ unsupported mode. Malformed reference file lines are skipped with a warning and 
 Example: verify a reference file against a locally running stack.
 
 ```bash
-java -jar dlog-resilience/target/dlog-resilience.jar verify --url http://localhost:8080 --user admin --password pwd1
+java -jar dlog-resilience/target/dlog-resilience.jar verify --url http://localhost:8081 --user admin --password pwd1
 ```
 
 #### Parameters of the throughput mode
@@ -325,7 +325,7 @@ cd run-dlog-locally
 The equivalent invocation without the helper script:
 
 ```bash
-java -jar dlog-resilience/target/dlog-resilience.jar throughput --host localhost --port 4223 \
+java -jar dlog-resilience/target/dlog-resilience.jar throughput --host localhost --port 4224 \
   --user client --password 123 --threads 8 --duration-hours 0.17 --max-message-bytes 256 \
   --start-rate-eps 5000
 ```
