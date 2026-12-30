@@ -4,8 +4,8 @@ A client application is an application that sends logs to DLog. This document wa
 one-time integration of the `dlog-client` library into a Java Spring application, the client-side
 tunables and manual span/trace ID handling. If you do not have a DLog server running yet, you can
 start one locally with Docker; see
-[Running DLog locally from sources](README-server.md#running-dlog-locally-from-sources). The project
-overview is in [README.md](README.md).
+[Running DLog locally from sources](README-server-running-from-sources.md). The project overview is
+in [README.md](README.md).
 
 ## One-time configuration
 
@@ -16,7 +16,7 @@ overview is in [README.md](README.md).
     <dependency>
         <groupId>com.github.skarpushin</groupId>
         <artifactId>dlog-client</artifactId>
-        <version>2.0.0</version>
+        <version>2.1.1</version>
     </dependency>
 </dependencies>
 ```
@@ -36,7 +36,7 @@ single version.
         <dependency>
             <groupId>com.github.skarpushin</groupId>
             <artifactId>dlog-bom</artifactId>
-            <version>2.0.0</version>
+            <version>2.1.1</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>
@@ -68,7 +68,7 @@ case, add the Netty artifacts to the `dependencyManagement` section yourself.
 
 Required versions:
 
-* `netty.version` = `4.1.108.Final` (it could be a bit lower, but not significantly). DLog 2.0.0
+* `netty.version` = `4.1.108.Final` (it could be a bit lower, but not significantly). DLog 2.1.1
   itself is built with Netty `4.1.118.Final`, the version managed by Spring Boot `3.4.3`.
 
 ```xml
@@ -157,7 +157,8 @@ public FilterRegistrationBean<DLogServletFilter> dLogServletFilter() {
 
 The filter opens a root span or, when the request carries the `X-DLog-TraceID` header, a nested
 span. It also populates basic insights on the span, such as the action (HTTP method and URL) and
-the client IP address.
+the client IP address, and it returns the trace ID and the span ID to the caller in the response
+headers `X-DLog-TraceID` and `X-DLog-SpanID`.
 
 ### Step 3: Add LogEventSender and configure DLogAppender
 
@@ -221,16 +222,17 @@ public class DLogConfig {
 
 `dlog.server.user` and `dlog.server.password` hold an ingestion credential of the DLog server: the
 username and the password of one of the credentials managed on the **Credentials** page of its Web
-UI (see [README-server.md](README-server.md#ingestion-server-configuration)). The server refuses a
-connection whose credentials do not match a stored one.
+UI (see
+[Ingestion credentials](README-server-configuration.md#ingestion-credentials)). The server refuses
+a connection whose credentials do not match a stored one.
 
 The example uses the Log4j2 appender. For Logback, change these three places:
 
-| What | Log4j2 | Logback |
-|---|---|---|
-| Build the sender | `DLogConfigNettyMethods.buildNettySender(...)` | `DLogConfigLogbackMethods.buildNettySender(...)` |
-| Health indicator | `new DLogAppenderHealthIndicator()` | `new DLogAppenderHealthIndicator(DLogAppenderLogback.INSTANCE)` |
-| Disable | `DLogAppender.INSTANCE.disable()` | `DLogAppenderLogback.INSTANCE.disable()` |
+| What             | Log4j2                                         | Logback                                                         |
+|------------------|------------------------------------------------|-----------------------------------------------------------------|
+| Build the sender | `DLogConfigNettyMethods.buildNettySender(...)` | `DLogConfigLogbackMethods.buildNettySender(...)`                |
+| Health indicator | `new DLogAppenderHealthIndicator()`            | `new DLogAppenderHealthIndicator(DLogAppenderLogback.INSTANCE)` |
+| Disable          | `DLogAppender.INSTANCE.disable()`              | `DLogAppenderLogback.INSTANCE.disable()`                        |
 
 Everything else stays exactly the same for both backends: the servlet filter,
 `MicroserviceExecutionInfo` and trace propagation. The appender is instantiated by the logging
@@ -313,7 +315,7 @@ public FilterRegistrationBean<DLogUserToLogContextFilter> dLogUserToLogContextFi
 Augment the `HttpSecurity` configuration like this:
 
 ```java
-addFilterAfter(dLogUserToLogContextFilter, SessionManagementFilter.class);
+addFilterAfter(dLogUserToLogContextFilter, SessionManagementFilter .class);
 ```
 
 **Important:** `dLogUserToLogContextFilter` must be placed **after** the security context is
@@ -323,6 +325,13 @@ your choice.
 The filter sets the user name on the current span when the principal is a `UserDetails`. If you
 want the user name to be resolved differently, write your own filter that sets it through
 `DLogContextHolder.get().setUser(...)` and register that filter instead.
+
+**Alternative for Log4j2:** instead of declaring the beans of Steps 2, 3 and 4 yourself, extend
+`DLogConfigDirectAccessTemplate` and implement its `getServiceName()`. It declares all of them (you
+still add the user filter to your `HttpSecurity` configuration yourself), the version information
+bean of Step 3.1 included, and reads the same `dlog.server.*`, `git.branch` and
+`git.commit.id.abbrev` properties. It switches DLog with the property `feature.distributed-logging`:
+while the property is missing or `false`, the appender is disabled.
 
 ### Step 5: Augment Log4J2 logger configuration
 
@@ -377,6 +386,11 @@ above and declare the DLog appender in `logback.xml` instead:
 
 Inject the dependencies with the Logback-specific helper, as the table in Step 3 shows.
 
+**Note:** DLog writes the context of the open span into the SLF4J MDC, under the keys
+`DLOG_TRACE_ID`, `DLOG_SPAN_ID`, `DLOG_PARENT_SPAN_ID`, `DLOG_ACTION`, `DLOG_USER`, `DLOG_IP` and
+`DLOG_TENANT_ID`. The pattern of any of your appenders can print it, for example with
+`%X{DLOG_TRACE_ID}`.
+
 ## Client-side tunables
 
 Client-side tunables are public fields of the `DLogAppender` (Log4j2) or `DLogAppenderLogback`
@@ -386,8 +400,9 @@ Client-side tunables are public fields of the `DLogAppender` (Log4j2) or `DLogAp
 * `tooManyPendingMessagesThreshold` (`20000`): when more events than this are pending dispatch, the
   oldest queued events are discarded. The appender never blocks the application thread.
 * `sendBatchSize` (`256`): the maximum number of events grouped into one sender submission.
-* The sender retries after `100` ms while it is temporarily not ready and after `5` s when a
-  submission has failed.
+* `delayWhenSenderNotReadyMillis` (`100`): how long the appender waits before it offers the sender
+  events again while the sender is temporarily not ready.
+* `delayWhenSendFailedMillis` (`5000`): the same wait after a submission has failed.
 * The Netty sender has fixed bounds: at most `1024` outstanding writes, `32`/`128` KiB write-buffer
   watermarks, a `5` s connect timeout, a `10` s authentication response timeout, a `10` s per-write
   timeout, a heartbeat ping every `5` s (the channel is considered unhealthy after `15` s without a
@@ -409,14 +424,18 @@ Anywhere else (threads you spawn, message listeners, a fragment you want to see 
 the span yourself and close it afterwards, preferably with try-with-resources:
 
 ```java
-try (LogSpan ignored = DLogContextHolder.newSpan("custom action name")) {
-    // ... your code goes here
-}
+try(LogSpan ignored = DLogContextHolder.newSpan("custom action name")){
+        // ... your code goes here
+        }
 ```
 
 Try-with-resources is needed so that the span is automatically closed and the thread locals are
 cleaned up. The span is closed as soon as the execution leaves the `try` block: a `catch` block is
-not covered by the same span.
+not covered by the same span. `newSpan` nests the span in the span which is current on the thread
+and opens a root span when there is none; `DLogContextHolder.rootSpan("custom action name")` opens
+a root span even when another span is current, which starts a trace of its own. Besides the action,
+a span carries the user (`setUser`, see Step 4), the IP address of the client (`setIP`, set by the
+servlet filter from the request) and the tenant ID (`setTenantId`; see [Tenant ID](#tenant-id)).
 
 When you receive correlation data from outside (for example `X-DLog-TraceID` / `X-DLog-ParentSpanID`
 headers of an incoming request, or an event/message envelope), you can continue that trace by
@@ -424,9 +443,9 @@ opening a nested span based only on the received `traceId` and `parentSpanId`. T
 span is generated automatically:
 
 ```java
-try (LogSpan ignored = DLogContextHolder.nestedSpan(receivedTraceId, receivedParentSpanId, "custom action name")) {
-    // ... your code goes here
-}
+try(LogSpan ignored = DLogContextHolder.nestedSpan(receivedTraceId, receivedParentSpanId, "custom action name")){
+        // ... your code goes here
+        }
 ```
 
 To run a piece of work in a span without opening and closing it by hand:
@@ -435,13 +454,14 @@ To run a piece of work in a span without opening and closing it by hand:
   span again): the `LogSpanRunner` it returns has `run`, `wrap` and `runOnCompletion` variants, each
   with a `NoThrow` twin. When there is no current span, a root span is opened. The record that
   reports an exception is configured on the runner, by calling either of these before running work:
-  * `withLogLevel(org.slf4j.event.Level)`: the level of every exception record. By default `WARN`
-    when the exception is rethrown and `ERROR` when it is not (`NoThrow`).
-  * `withLogger(Class)` or `withLogger(org.slf4j.Logger)`: the logger of that class, or the logger
-    given, reports the exceptions instead of the logger of `LogSpanRunnerImpl`.
+    * `withLogLevel(org.slf4j.event.Level)`: the level of every exception record. By default `WARN`
+      when the exception is rethrown and `ERROR` when it is not (`NoThrow`).
+    * `withLogger(Class)` or `withLogger(org.slf4j.Logger)`: the logger of that class, or the logger
+      given, reports the exceptions instead of the logger of `LogSpanRunnerImpl`.
 * `DLogRunnableWrapper` / `DLogCallableWrapper` (or `WrapperFactoryDLogImpl` as a `WrapperFactory`),
   for a `Runnable` / `Callable` handed to an executor: a root span per run, or whatever
-  `Supplier<LogSpan>` is passed instead, for example `DLogContextHolder.NEW_SPAN`.
+  `Supplier<LogSpan>` is passed instead, for example `DLogContextHolder.NEW_SPAN`. The span is named
+  after the task (`ClassName@hashCode`) unless the task implements `HasDLogActionName`.
 
 ### Auto-creation of LogSpan for annotated methods (Spring)
 
@@ -481,19 +501,19 @@ a traced method is logged in the span. Where it is logged is set for all traced 
 `@EnableDLogAopBasedMethodsLogging(loggingMode = ...)` and for one method on
 `@DLogTrace(loggingMode = ...)`:
 
-| `DLogExceptionLoggingMode` | Logged in the span of |
-|---|---|
-| `LOG_FIRST_OCCURRENCE` (default) | the innermost traced method that logs exceptions: one record per exception, where it originated |
-| `LOG_EVERY_OCCURRENCE` | every traced method the exception passes through: all of them show as failed, each with the full stack trace |
-| `DO_NOT_LOG` | none of the traced methods: the span shows as failed only if something else logs the exception in it |
-| `DEFAULT` | on `@DLogTrace`, the `@EnableDLogAopBasedMethodsLogging` setting; on the annotation itself, `LOG_FIRST_OCCURRENCE` |
+| `DLogExceptionLoggingMode`       | Logged in the span of                                                                                              |
+|----------------------------------|--------------------------------------------------------------------------------------------------------------------|
+| `LOG_FIRST_OCCURRENCE` (default) | the innermost traced method that logs exceptions: one record per exception, where it originated                    |
+| `LOG_EVERY_OCCURRENCE`           | every traced method the exception passes through: all of them show as failed, each with the full stack trace       |
+| `DO_NOT_LOG`                     | none of the traced methods: the span shows as failed only if something else logs the exception in it               |
+| `DEFAULT`                        | on `@DLogTrace`, the `@EnableDLogAopBasedMethodsLogging` setting; on the annotation itself, `LOG_FIRST_OCCURRENCE` |
 
 Two more attributes of `@DLogTrace` set the record itself and what happens to the exception
 afterwards; both apply to the one method that carries them:
 
-| Attribute | Values | Default | Effect |
-|---|---|---|---|
-| `exceptionLogLevel` | any `org.slf4j.event.Level` | `WARN` | the level of the record |
+| Attribute           | Values                                                            | Default   | Effect                                                                                                       |
+|---------------------|-------------------------------------------------------------------|-----------|--------------------------------------------------------------------------------------------------------------|
+| `exceptionLogLevel` | any `org.slf4j.event.Level`                                       | `WARN`    | the level of the record                                                                                      |
 | `exceptionHandling` | `DLogExceptionHandling.RETHROW`, `DLogExceptionHandling.NO_THROW` | `RETHROW` | `NO_THROW` ends the call with the record written: the exception is not thrown, and the method returns `null` |
 
 The record goes to the logger of the class the method is declared in. If that logger has the level
@@ -583,9 +603,11 @@ If your application is multitenant, you can stamp a tenant ID (for example, a UU
 It becomes a first-class searchable field, just like the user or the service name:
 
 ```java
-try (LogSpan span = DLogContextHolder.newSpan("processOrder")) {
-    span.setTenantId(tenantId); // Resolved, for example, from the request or from the JWT
-    // ... your code goes here
+try(LogSpan span = DLogContextHolder.newSpan("processOrder")){
+        span.
+
+setTenantId(tenantId); // Resolved, for example, from the request or from the JWT
+// ... your code goes here
 }
 ```
 
@@ -626,4 +648,5 @@ Include the following two headers:
   which you get from `DLogContextHolder.get().getSpanId()`.
 
 **Note:** A span has to be open at this point; otherwise `DLogContextHolder.get()` throws an
-exception.
+exception. `DLogContextHolder.getIfPresent()` and `DLogContextHolder.findTraceId()` return `null`
+instead.

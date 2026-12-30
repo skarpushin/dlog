@@ -8,7 +8,7 @@ and throughput tests: how to send test traffic to a locally running stack, how t
 ## Testing a locally running stack
 
 The commands below assume the local stack deployed by `run-dlog-locally/rebuild-and-redeploy.sh`
-(see [Running DLog locally from sources](README-server.md#running-dlog-locally-from-sources)).
+(see [Running DLog locally from sources](README-server-running-from-sources.md)).
 
 ### Send logs from a client
 
@@ -20,9 +20,12 @@ cd run-dlog-locally
 The tool generates random traces and submits them through the real logging pipeline to the
 ingestion endpoint (`localhost:4224`) as the ingestion user `client` with the password `123`; the
 deploy script of the local stack stores this credential. Any extra arguments are passed through to
-the `dlog-resilience` tool, for example `--threads 8` or `--duration-hours 0.1`. Then log in to the
-web app and watch the traces appear. See [The dlog-resilience tool](#the-dlog-resilience-tool)
-below for all modes and parameters of the tool.
+the `dlog-resilience` tool, for example `--threads 8` or `--duration-hours 0.1`. Then log in to
+the web app and watch the traces appear. See [The dlog-resilience tool](#the-dlog-resilience-tool)
+below for all modes and parameters of the tool. The script takes the ports from `HOST_INGEST_PORT`
+and `HOST_WEB_PORT` and the credentials from `DLOG_CLIENT_USER`, `DLOG_CLIENT_PASS`, `DLOG_WEB_URL`,
+`DLOG_WEB_USER` and `DLOG_WEB_PASS`, so it follows the overrides of the stack (see
+[Configuration overrides](README-server-running-from-sources.md#configuration-overrides)).
 
 ### Verify that everything sent reached the server
 
@@ -97,8 +100,8 @@ the appender's bounded queue (including its discard-oldest behavior once its pen
 exceeded), the sender's retries and reconnections. If the generator outruns the pipeline and the
 appender discards events, that is visible in the summary counters, and the `verify` mode reports it
 as missing data, which is a true statement about the pipeline under that load. Timestamps are the
-real clock, so events of one trace may share the same millisecond; verification compares trace
-content, not event ordering.
+real clock, so events of one trace may share the same millisecond; verification compares the
+messages of a trace in the order the server returns them, not their timestamps.
 
 The generator performs no validation or verification of the communication between the client and
 the server, because a real application would not do that either. It only sends data and records
@@ -120,22 +123,22 @@ the tables below show the default of every parameter.
 
 #### Parameters of the generate mode
 
-| Parameter | Default | Description |
-|---|---|---|
-| `--host` | `localhost` | DLog server host |
-| `--port` | `4223` | Port of the DLog Netty ingestion server |
-| `--user` | `client` | Username of an ingestion credential, managed on the Credentials page of the Web UI |
-| `--password` | `123` | Password of the ingestion credential |
-| `--threads` | `4` | Trace generation worker threads; all of them share one appender connection |
-| `--duration-hours` | `1` | Run duration limit in hours; `<= 0` means unbounded |
-| `--traces` | `0` | Total number of traces to generate; `0` means unbounded |
-| `--max-events` | `20000` | Maximum number of events per trace; the actual number is random, from 1 to the maximum |
-| `--max-message-bytes` | `16384` | Maximum size of a single message in bytes; the actual size is random |
-| `--exception-rate` | `0.3` | Probability that a trace ends with an ERROR record carrying an exception chain |
-| `--event-delay-millis` | `4` | Maximum random pause between events in milliseconds; `0` means full speed |
-| `--connect-timeout-seconds` | `30` | Authentication wait budget at startup (see below) |
-| `--output` | `./dlog-resilience-reference.jsonl` | Reference output file (JSONL) |
-| `--seed` | random | Random seed for reproducible runs |
+| Parameter                   | Default                             | Description                                                                            |
+|-----------------------------|-------------------------------------|----------------------------------------------------------------------------------------|
+| `--host`                    | `localhost`                         | DLog server host                                                                       |
+| `--port`                    | `4223`                              | Port of the DLog Netty ingestion server                                                |
+| `--user`                    | `client`                            | Username of an ingestion credential, managed on the Credentials page of the Web UI     |
+| `--password`                | `123`                               | Password of the ingestion credential                                                   |
+| `--threads`                 | `4`                                 | Trace generation worker threads; all of them share one appender connection             |
+| `--duration-hours`          | `1`                                 | Run duration limit in hours; `<= 0` means unbounded                                    |
+| `--traces`                  | `0`                                 | Total number of traces to generate; `0` means unbounded                                |
+| `--max-events`              | `20000`                             | Maximum number of events per trace; the actual number is random, from 1 to the maximum |
+| `--max-message-bytes`       | `16384`                             | Maximum size of a single message in bytes; the actual size is random                   |
+| `--exception-rate`          | `0.3`                               | Probability that a trace ends with an ERROR record carrying an exception chain         |
+| `--event-delay-millis`      | `4`                                 | Maximum random pause between events in milliseconds; `0` means full speed              |
+| `--connect-timeout-seconds` | `30`                                | Authentication wait budget at startup (see below)                                      |
+| `--output`                  | `./dlog-resilience-reference.jsonl` | Reference output file (JSONL)                                                          |
+| `--seed`                    | random                              | Random seed for reproducible runs                                                      |
 
 Exit codes: `0` means success, `1` means a run failure (authentication did not succeed within the
 startup budget, a reference file I/O error or a generation error), and `2` means a usage error or an
@@ -146,7 +149,7 @@ generator does not validate the client-server communication.
 
 The value is a startup-only budget: it bounds how long the tool waits for an *authenticated*
 connection before failing the run with exit code 1 (the reference file then contains the `run`
-header with zero traces and no `summary` record). "Ready" means the Netty channel is connected and
+header and the `summary` record, and no trace). "Ready" means the Netty channel is connected and
 the server has confirmed the credentials; a plain TCP connect is not enough. Its purpose is to fail
 fast instead of hanging forever: without this bound, pointing the tool at a wrong `--host`/`--port`,
 wrong credentials, or a server that is simply not started yet would make it wait (and retry)
@@ -171,14 +174,14 @@ appender may be lost, which matches the appender's best-effort shutdown semantic
 
 #### Parameters of the verify mode
 
-| Parameter | Default | Description |
-|---|---|---|
-| `--url` | `http://localhost:8080` | Base URL of the DLog Web UI |
-| `--user` | `admin` | Web UI user name for authentication |
-| `--password` | `pwd1` | Web UI password for authentication |
-| `--input` | `./dlog-resilience-reference.jsonl` | Reference input file (JSONL) |
-| `--threads` | `4` | Parallel trace fetch workers; all of them share one Web UI session |
-| `--connect-timeout-seconds` | `30` | HTTP connect timeout; the run fails fast when the Web UI is not reachable |
+| Parameter                   | Default                             | Description                                                               |
+|-----------------------------|-------------------------------------|---------------------------------------------------------------------------|
+| `--url`                     | `http://localhost:8080`             | Base URL of the DLog Web UI                                               |
+| `--user`                    | `admin`                             | Web UI user name for authentication                                       |
+| `--password`                | `pwd1`                              | Web UI password for authentication                                        |
+| `--input`                   | `./dlog-resilience-reference.jsonl` | Reference input file (JSONL)                                              |
+| `--threads`                 | `4`                                 | Parallel trace fetch workers; all of them share one Web UI session        |
+| `--connect-timeout-seconds` | `30`                                | HTTP connect timeout; the run fails fast when the Web UI is not reachable |
 
 Exit codes: `0` means that every reference trace was checked and matches the server data, `1` means
 a verification failure (missing traces, mismatched event counts, message lengths or message hashes,
@@ -196,13 +199,13 @@ java -jar dlog-resilience/target/dlog-resilience.jar verify --url http://localho
 The mode accepts all `generate` parameters except `--event-delay-millis`, with the differing defaults
 shown below, plus these parameters:
 
-| Parameter | Default | Description |
-|---|---|---|
-| `--max-events` | `200` | Maximum number of events per trace; overrides the default of the `generate` mode |
-| `--start-rate-eps` | `1000` | Initial shared event production rate in events per second |
-| `--min-rate-eps` | `50` | Lower bound for the auto-tuned rate |
-| `--adjust-interval-seconds` | `2` | How often the governor samples the counters and adjusts the rate |
-| `--output` | `./dlog-throughput-reference.jsonl` | Reference output file (JSONL) |
+| Parameter                   | Default                             | Description                                                                      |
+|-----------------------------|-------------------------------------|----------------------------------------------------------------------------------|
+| `--max-events`              | `200`                               | Maximum number of events per trace; overrides the default of the `generate` mode |
+| `--start-rate-eps`          | `1000`                              | Initial shared event production rate in events per second                        |
+| `--min-rate-eps`            | `50`                                | Lower bound for the auto-tuned rate                                              |
+| `--adjust-interval-seconds` | `2`                                 | How often the governor samples the counters and adjusts the rate                 |
+| `--output`                  | `./dlog-throughput-reference.jsonl` | Reference output file (JSONL)                                                    |
 
 Exit codes: `0` means success, `1` means a run failure (with the same meanings as for `generate`),
 and `2` means a usage error or an unsupported mode. As in `generate`, the run never fails because of
@@ -213,7 +216,9 @@ the appender and sender counters every `--adjust-interval-seconds`: a window wit
 a pending queue above half the appender threshold, an in-flight write backlog at the sender that
 fills at least half of its bound, or new asynchronous write failures makes the governor back the rate
 off (halving it, floored at `--min-rate-eps`), while a clean window makes it probe upward by
-multiplying the rate by 1.25.
+multiplying the rate by 1.25. Every window prints one `throughput governor: …` line with the target
+rate, the dispatch rate, the discards, the pending queue and the outstanding writes of the window,
+which is the live view of the run.
 
 The run stops itself once the rate ceiling is found:
 
@@ -225,8 +230,9 @@ The run stops itself once the rate ceiling is found:
 
 When a ceiling is declared, the governor requests a graceful stop (the workers finish their current
 traces), the summary prints `stopped at rate ceiling: yes` together with the peak sustained dispatch
-rate observed in discard-free windows (the measured maximum end-to-end throughput), and the process
-exits with code 0. `--duration-hours` remains only as a safety bound for stacks that never saturate.
+rate observed in discard-free windows (the measured maximum end-to-end throughput), the average
+dispatch rate of the whole run and the final rate of the governor, and the run ends with exit code
+0. `--duration-hours` remains only as a safety bound for stacks that never saturate.
 The appender never provokes the sender's rejection path: when the sender's in-flight budget is
 exhausted, the appender drains only the events that still fit and keeps the rest pending until write
 completions free capacity, so no "Cannot send, too many writes are outstanding" messages appear while
@@ -279,13 +285,13 @@ the tool sent to the SLF4J API; the `verify` mode compares it with what the serv
 
 1. `run` header: run ID, start time, resolved seed and generation parameters.
 2. One `trace` record per fully generated trace:
-   * `traceId`: the client-generated trace ID;
-   * `eventCount`: the number of events sent to SLF4J;
-   * `lineCount`: the number of text lines the trace occupies when rendered (message lines plus,
-     for each chained exception, its headline and stack trace rows);
-   * `totalMessagesLength`: the total length of all messages in bytes (UTF-8, messages only);
-   * `messagesHash`: the SHA-256 over all messages in the order they were sent to SLF4J, with the
-     UTF-8 bytes of each message followed by a `\n` separator.
+    * `traceId`: the client-generated trace ID;
+    * `eventCount`: the number of events sent to SLF4J;
+    * `lineCount`: the number of text lines the trace occupies when rendered (message lines plus,
+      for each chained exception, its headline and stack trace rows);
+    * `totalMessagesLength`: the total length of all messages in bytes (UTF-8, messages only);
+    * `messagesHash`: the SHA-256 over all messages in the order they were sent to SLF4J, with the
+      UTF-8 bytes of each message followed by a `\n` separator.
 3. `summary` record: traces completed, elapsed time, dispatched and discarded events (appender
    counters), accepted writes and asynchronous write failures (sender counters). These counters are
    informational diagnostics only: the generator records them but never evaluates them, and the run
@@ -299,22 +305,25 @@ DLog client).
 ### Throughput notes
 
 The numbers below are rough reference points, not promises or benchmarks. They were measured with
-the `throughput` run mode of `dlog-resilience`, described above.
+the `throughput` run mode of `dlog-resilience`, described above, on the code of DLog 3.0.0.
 
-The hardware used for these measurements (November 2026) was one developer machine doing everything
-at once: an AMD Ryzen 9 7950X3D CPU, a WSL2 VM with 8 cores / 16 threads and ~30 GiB RAM, and a
-local ext4 SSD-backed disk. The DLog Web App and PostgreSQL were running in Docker Compose containers
-on that same machine, and the load generator ran next to them, so all traffic went over loopback
-with practically zero network latency.
+The hardware used for these measurements (December 2026) was one developer machine doing everything
+at once: an AMD Ryzen 9 7950X3D CPU (8 cores / 16 threads), 37 GiB RAM and a local SSD-backed disk.
+The DLog Web App and PostgreSQL were running in Docker Compose containers on that same machine, and
+the load generator ran next to them, so all traffic went over loopback with practically zero
+network latency.
 
-The measured end-to-end delivery rates (events per second; ~10 minute runs; 8 producer threads;
-messages up to 256 bytes; 30% of the traces ending with an exception):
+The measured end-to-end delivery rates (30% of the traces ending with an exception; zero
+asynchronous write failures):
 
-* ~38,000 events/sec sustained on average and ~89,000 events/sec peak discard-free, with the batched
-  client and the trace-id-sharded, batched server persistence; zero asynchronous write failures
-  across the whole run.
+| Load                                                                    | Runs | Average over the run     | Peak discard-free window | Payload  |
+|-------------------------------------------------------------------------|------|--------------------------|--------------------------|----------|
+| one generator, 8 threads, messages up to 256 bytes, up to 200 per trace | 5    | 32,000–39,000 events/sec | 58,000–73,000 events/sec | ~5 MB/s  |
+| one generator, default parameters (4 threads, messages up to 16 KiB)    | 3    | 3,250 events/sec         | 4,780 events/sec         | ~39 MB/s |
 
-The exact command that produced the numbers above ran against the local stack deployed by
+While the governor probes above the ceiling, a run of the first row discards up to 4% of its events.
+
+The exact command that produced the first row ran against the local stack deployed by
 `run-dlog-locally/rebuild-and-redeploy.sh` (the load generator was on the same machine, so all
 traffic went over loopback):
 
@@ -336,15 +345,38 @@ defaults. `--duration-hours 0.17` (~10 minutes) was only a safety bound for that
 `throughput` mode stops itself once it finds the rate ceiling, which typically happens much sooner.
 Therefore short self-stopped runs report a lower overall average (ramp-up included, less JIT
 warm-up); compare the "peak sustained dispatch rate" printed by the summary, not the overall
-average.
+average. The second row was measured with `./run-client.sh throughput`, every parameter at its
+default.
+
+In these runs the load generator is the limit, not the server: one generator sends everything
+through one connection of the DLog client, and the server spent about 20 µs of CPU per 256-byte
+event. The limits of the server itself appear with several generators, which stand for several
+applications. They were measured in windows of 40 seconds at a fixed offered rate
+(`--start-rate-eps <rate> --adjust-interval-seconds 40`) after a paced warm-up, on the same
+hardware:
+
+| Offered to the server                                             | Delivered                       | CPU of the server | CPU of PostgreSQL |
+|-------------------------------------------------------------------|---------------------------------|-------------------|-------------------|
+| 80,000 events/sec of 256-byte messages (2 generators)             | ~72,000 events/sec              | ~1.3 cores        | ~0.3 cores        |
+| 100,000 events/sec of 256-byte messages (4 generators)            | ~90,000 events/sec              | ~1.9 cores        | ~0.4 cores        |
+| 20,000 events/sec of traces with one or two events (1 generator)  | 20,000 events/sec, nothing lost | ~1.8 cores        | ~1.3 cores        |
+| 60,000 events/sec of traces with one or two events (3 generators) | ~30,000 events/sec              | ~2.0 cores        | ~1.6 cores        |
+
+Short traces cost the most: per event of a trace with one or two events, the server spends about
+85 µs of CPU and PostgreSQL about 70 µs, against about 20 µs and 5 µs per event of a long trace.
+With the server limited to 2 CPUs and PostgreSQL to 1, the server still took 40,000 events/sec of
+long traces and 10,000 events/sec of short traces, and a container of 2 GB with an 820 MB heap took
+the same with about 2% of its time in garbage collection; 16,000 events/sec was the ceiling for the
+short traces in that configuration, and the database set it.
 
 **Note:** Events per second are only comparable between runs with the same `--max-message-bytes`.
-The pipeline saturates on bytes per second, not on events per second: the same hardware with the
-default parameters (`--max-message-bytes 16384`, ~8 KiB average messages, 4 threads) saturates at
-around ~4,800 events/sec (~39 MB/s of payload), while the 256-byte workload above moves only ~5 MB/s
-at ~38,000 events/sec. Always quote `--max-message-bytes` together with an events/sec figure; the
-resolved parameters of every run are recorded in the first line (`"recordType":"run"`) of its
-reference file.
+One connection of the DLog client carries at most about 60,000 events/sec or about 40 MB/s of
+payload, whichever comes first: the same hardware with the default parameters (`--max-message-bytes 16384`, ~8 KiB
+average messages, 4 threads) saturates at
+around ~4,800 events/sec (~39 MB/s of payload), while the 256-byte workload moves only ~5 MB/s at
+~35,000 events/sec. Always quote `--max-message-bytes` together with an events/sec figure; the
+generation parameters of every run, `--max-message-bytes` among them, are recorded in the first
+line (`"recordType":"run"`) of its reference file.
 
 **Important:** Do not extrapolate these numbers to your environment. They describe exactly one
 hardware and network setup. Always re-measure throughput on the actual target machines that are

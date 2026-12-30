@@ -1,12 +1,11 @@
 # Release DLog Web UI image to Docker Hub
 
 The DLog Web UI is published as a Docker image to Docker Hub at
-https://hub.docker.com/r/skarpushin/dlog. The image contains the backend
-(`dlog-webapp` packaged as `app.jar`) on top of `amazoncorretto:17.0.17-alpine3.22`.
+https://hub.docker.com/r/skarpushin/dlog. The image contains the backend (`dlog-webapp` packaged as `app.jar`) on top of
+`amazoncorretto:17.0.17-alpine3.22`.
 The image is database-agnostic: no database is part of it, the deployer runs their own
-database container, and both PostgreSQL and MySQL/MariaDB are supported (see the
-"Deploying from the Docker Hub image" section in
-[README-server.md](README-server.md#deploying-from-the-docker-hub-image)).
+database container, and both PostgreSQL and MySQL/MariaDB are supported (see
+[README-server-docker-compose.md](README-server-docker-compose.md)).
 
 **This is an independent, manual release process.** It does not have to run together with the
 Maven Central release (see [DEVOPS-maven.md](DEVOPS-maven.md)): a Central release may include only
@@ -34,8 +33,7 @@ the runbook around it.
   from the current sources and stamps the image with that version. The script refuses to run
   when the two differ.
 * Never overwrite an already published `<version>` tag. The script checks Docker Hub and
-  refuses to publish if the tag exists; to fix a broken release, publish a new version
-  (for example `1.1.1`) instead.
+  refuses to publish if the tag exists; to fix a broken release, publish a new version (for example `1.1.1`) instead.
 * `latest` always points to the newest release and is expected to be re-pushed on every
   release.
 
@@ -44,13 +42,13 @@ the runbook around it.
 1. **Sync the version**: the script builds `app.jar` from the current working tree, so the
    versions in the pom files must equal `<version>`.
 
-   * For a **joint release** (Maven Central + Docker): run the Docker release right after
-     step 4 (`mvn clean deploy -Prelease`) of [DEVOPS-maven.md](DEVOPS-maven.md), while the poms
-     are still flipped to the release version and before the version bump (step 5). Nothing in
-     the Maven release itself changes.
-   * For a **Web UI-only release**: flip the versions in the pom files to the next version,
-     commit (for example "Prepare 1.2.0"), release the Docker image (steps 2-5 below), then flip
-     the versions back to the next `-SNAPSHOT` and push. No Maven artifacts are published.
+    * For a **joint release** (Maven Central + Docker): run the Docker release right after
+      step 4 (`mvn clean deploy -Prelease`) of [DEVOPS-maven.md](DEVOPS-maven.md), while the poms
+      are still flipped to the release version and before the version bump (step 5). Nothing in
+      the Maven release itself changes.
+    * For a **Web UI-only release**: flip the versions in the pom files to the next version,
+      commit (for example "Prepare 1.2.0"), release the Docker image (steps 2-5 below), then flip
+      the versions back to the next `-SNAPSHOT` and push. No Maven artifacts are published.
 
 2. **Be on the right commit**: the working tree should be clean (or contain only intended
    changes) on the commit you want to publish, because the jar is built from it.
@@ -64,26 +62,26 @@ the runbook around it.
 
    It will:
 
-   * check the prerequisites and validate `<version>` (the format, not `-SNAPSHOT`, a match with
-     the pom version, not already published on Docker Hub);
-   * build `dlog-webapp/target/app.jar` with Maven (`-Papp-jar -Dskip.unit.tests=true`) and
-     verify that it contains the database drivers (the check looks for the PostgreSQL driver as
-     a sanity guard; the MariaDB/MySQL driver is bundled by the same build);
-   * stage the jar into `inputs/app.jar` (the Docker build context);
-   * build the image `skarpushin/dlog:<version>` + `skarpushin/dlog:latest` (base image
-     `amazoncorretto:17.0.17-alpine3.22`, non-root `java` user with uid 1000). The image carries no
-     ingestion credential: the credentials which allow a client to submit logs are managed on the
-     Credentials page of the Web UI (see
-     [README-server.md](README-server.md#ingestion-server-configuration));
-   * smoke test the exact built image: a throwaway PostgreSQL database and the app container
-     run in an isolated Compose project (`dlog-release-smoke`, host ports 18080/19002 by
-     default, all resources cleaned up afterwards), and the script waits until
-     `/actuator/health` responds. It then asserts from the app logs that the ingestion server
-     listens on 4223, and starts a second app instance with the `NETTY_SERVER_PORT` environment
-     variable set to 4224 to prove the documented override works (ingestion on 4224, the default
-     4223 not bound). PostgreSQL is the smoke database purely as a release-time sanity check;
-     MySQL/MariaDB deployments consume the very same image;
-   * push both tags to Docker Hub.
+    * check the prerequisites and validate `<version>` (the format, not `-SNAPSHOT`, a match with
+      the pom version, not already published on Docker Hub);
+    * build `dlog-webapp/target/app.jar` with Maven (`-Papp-jar -Dskip.unit.tests=true`) and
+      verify that it contains the database drivers (the check looks for the PostgreSQL driver as
+      a sanity guard; the MariaDB/MySQL driver is bundled by the same build);
+    * stage the jar into `inputs/app.jar` (the Docker build context);
+    * build the image `skarpushin/dlog:<version>` + `skarpushin/dlog:latest` (base image
+      `amazoncorretto:17.0.17-alpine3.22`, non-root `java` user with uid 1000). The image carries no
+      ingestion credential: the credentials which allow a client to submit logs are managed on the
+      Credentials page of the Web UI (see
+      [Ingestion credentials](README-server-configuration.md#ingestion-credentials));
+    * smoke test the exact built image: a throwaway PostgreSQL database and the app container
+      run in an isolated Compose project (`dlog-release-smoke`, host ports 18080/19002 by
+      default, all resources cleaned up afterwards), and the script waits until
+      `/actuator/health` responds. It then asserts from the app logs that the ingestion server
+      listens on 4223, and starts a second app instance with the `NETTY_SERVER_PORT` environment
+      variable set to 4224 to prove the documented override works (ingestion on 4224, the default
+      4223 not bound). PostgreSQL is the smoke database purely as a release-time sanity check;
+      MySQL/MariaDB deployments consume the very same image;
+    * push both tags to Docker Hub.
 
    Options: `--skip-maven` (reuse an existing `app.jar`), `--no-smoke-test`, `--no-push`
    (build and smoke test locally without pushing; useful as a dry run).
@@ -97,12 +95,10 @@ the runbook around it.
    docker pull skarpushin/dlog:<version>
    ```
 
-   Then deploy it with the Compose snippet from
-   [README-server.md](README-server.md#deploying-from-the-docker-hub-image), and log in and send
-   logs with the client tool to make sure the pipeline works. That snippet uses PostgreSQL;
-   verifying the MySQL/MariaDB path is the same procedure with a `mariadb` (or `mysql`) image
-   for the `db` service and the database environment variables for it that the same section
-   of README-server.md gives.
+   Then deploy it with the Compose file from
+   [README-server-docker-compose.md](README-server-docker-compose.md), and log in and send logs
+   with the client tool to make sure the pipeline works. That file uses PostgreSQL; verifying the
+   MySQL/MariaDB path is the same procedure with the MariaDB variant of the same page.
 
 6. **(Optional) tag the version in git** the same way the Maven release does (`<version>`), or
    with your own convention (for example `webui-<version>`) for Web UI-only releases.

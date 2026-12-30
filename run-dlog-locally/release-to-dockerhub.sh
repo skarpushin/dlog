@@ -243,7 +243,7 @@ if [ "$SMOKE_TEST" = "1" ]; then
 
   # Prove the documented end-user override works: the NETTY_SERVER_PORT environment variable
   # (Spring Boot relaxed binding for the netty.server.port property) moves the ingestion server
-  # to another port - see README-server.md, "Ingestion server configuration". Shares the throwaway
+  # to another port - see README-server-docker-compose.md, "Ports". Shares the throwaway
   # db (its schema is already applied) and runs on host port SMOKE_WEB_PORT + 1.
   CUSTOM_WEB_PORT=$((SMOKE_WEB_PORT + 1))
   echo "==> Smoke test: starting override container (ingestion on 4224 via NETTY_SERVER_PORT, host port $CUSTOM_WEB_PORT)"
@@ -308,7 +308,7 @@ if [ "$PUSH" = "1" ]; then
  Image:        $IMAGE:$VERSION (+ latest)
  Tags page:    https://hub.docker.com/r/$IMAGE/tags
  Verify:       docker pull $IMAGE:$VERSION
- Deploy:       see README-server.md, "Deploying from the Docker Hub image"
+ Deploy:       see README-server-docker-compose.md, "Compose file"
  Runbook:      $SCRIPT_DIR/../DEVOPS-DOCKERHUB.md
 ============================================================
 EOF
