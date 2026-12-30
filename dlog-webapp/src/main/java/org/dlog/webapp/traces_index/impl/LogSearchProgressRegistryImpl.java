@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 import org.dlog.client.code.DLogContextHolder;
 import org.dlog.webapp.db.rows.SpanRow;
+import org.dlog.webapp.traces_index.IndexFiltersResolver;
 import org.dlog.webapp.traces_index.IndexFragmentsRenderer;
 import org.dlog.webapp.traces_index.LogSearchCompletionDto;
 import org.dlog.webapp.traces_index.LogSearchProgress;
@@ -255,7 +256,8 @@ public class LogSearchProgressRegistryImpl implements LogSearchProgressRegistry 
       String nextSearchId = result.isHasMore() ? generateSearchId() : null;
       LogSearchCompletionDto completion = new LogSearchCompletionDto();
       completion.setSummaryHtml(
-          fragmentsRenderer.renderSummary(result, search.getScanLimit(), request, response));
+          fragmentsRenderer.renderSummary(
+              result, search.getScanLimit(), liveQuerySuffix(), request, response));
       completion.setFooterHtml(
           fragmentsRenderer.renderFooter(
               result, search.getQuerySuffix(), nextSearchId, request, response));
@@ -267,6 +269,16 @@ public class LogSearchProgressRegistryImpl implements LogSearchProgressRegistry 
     /** Makes the search stop; the stream stays open and ends with the lines of the stopped page. */
     private void stop() {
       stopRequested.set(true);
+    }
+
+    /**
+     * Returns the query string of the filters for the stream of live updates of the page once the
+     * search is over; {@code null} on a page behind the first one, which offers no live updates.
+     */
+    private String liveQuerySuffix() {
+      return search.getFilters().getOlderThan() == null
+          ? IndexFiltersResolver.toStreamQuerySuffix(search.getQuerySuffix())
+          : null;
     }
 
     /** Forgets the search, which is what the page going away or the stream ending requires. */

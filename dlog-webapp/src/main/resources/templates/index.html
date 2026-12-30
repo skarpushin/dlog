@@ -337,6 +337,46 @@
             color: #22223B;
         }
 
+        /* the switch of the live updates of the page, right after the lines which say what is
+           shown. It is off whenever the page loads; while the page watches, its icon is filled
+           and its label says so. The stream replaces the lines next to it, never the switch */
+        .live-toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            margin-left: 12px;
+            padding: 1px 9px;
+            border: 1px solid #4A4E69;
+            border-radius: 4px;
+            background: transparent;
+            color: #4A4E69;
+            font-size: 1em;
+            vertical-align: middle;
+            cursor: pointer;
+        }
+
+        .live-toggle:hover {
+            background-color: #4A4E69;
+            color: #F2E9E4;
+        }
+
+        .live-toggle svg {
+            width: 14px;
+            height: 14px;
+            display: block;
+        }
+
+        .live-toggle .bolt {
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 2;
+            stroke-linejoin: round;
+        }
+
+        .live-toggle.is-live .bolt {
+            fill: currentColor;
+        }
+
         #log-search-progress {
             display: block;
             width: 100%;
@@ -926,6 +966,123 @@
         window.addEventListener('pageshow', function (event) {
             if (event.persisted && !finished) {
                 window.location.reload();
+            }
+        });
+    })();
+
+    (function () {
+        // Live updates, see LiveUpdatesRestController. They are off whenever the page loads and no
+        // browser remembers them, so the user switches them on per page. The first event of the
+        // stream brings the table up to date; every later one carries the rows which go on top of
+        // the table, the rows which leave it, and the lines around the table, all rendered by the
+        // server: the page only shows what it receives. When the stream breaks, the browser
+        // connects again on its own and the new stream brings the table up to date; when the
+        // server refuses the stream, or the session ended, the browser gives up and the switch
+        // says so
+        const LABEL_OFF = 'Live updates off';
+        const LABEL_ON = 'Live updates on';
+        const LABEL_FAILED = 'Live updates failed';
+        const TITLE_OFF = 'New traces are not shown as they arrive. Click to show them';
+        const TITLE_ON = 'New traces are shown as they arrive. Click to stop';
+        const TITLE_FAILED = 'Live updates are off because the server refused them. Click to try again';
+        let stream = null;
+
+        function showState(label, title, isLive) {
+            // the switch may have been rendered anew since the stream opened, so it is looked up
+            const toggle = document.getElementById('live-updates-toggle');
+            toggle.querySelector('.live-label').textContent = label;
+            toggle.setAttribute('title', title);
+            toggle.setAttribute('aria-pressed', isLive ? 'true' : 'false');
+            toggle.classList.toggle('is-live', isLive);
+        }
+
+        function showLines(summaryHtml, footerHtml) {
+            document.getElementById('index-summary-content').outerHTML = summaryHtml;
+            document.getElementById('index-footer').outerHTML = footerHtml;
+        }
+
+        function applySync(event, rows) {
+            const page = JSON.parse(event.data);
+            rows.innerHTML = page.rowsHtml.join('');
+            showLines(page.summaryHtml, page.footerHtml);
+        }
+
+        function applyRows(event, rows) {
+            const update = JSON.parse(event.data);
+            const rowsHtml = update.insertedRowsHtml.join('');
+            // a row which goes on top leaves the table first, wherever it was
+            const goneIds = new Set(update.removedSpanIds);
+            const incoming = document.createElement('tbody');
+            incoming.innerHTML = rowsHtml;
+            incoming.querySelectorAll('tr').forEach(function (row) {
+                goneIds.add(row.getAttribute('data-span-id'));
+            });
+            Array.from(rows.children).forEach(function (row) {
+                if (goneIds.has(row.getAttribute('data-span-id'))) {
+                    row.remove();
+                }
+            });
+            rows.insertAdjacentHTML('afterbegin', rowsHtml);
+            for (let i = 0; i < update.removedBottomRows && rows.lastElementChild; i++) {
+                rows.lastElementChild.remove();
+            }
+            showLines(update.summaryHtml, update.footerHtml);
+        }
+
+        function start() {
+            if (!window.EventSource) {
+                showState(LABEL_FAILED, TITLE_FAILED, false);
+                return;
+            }
+            const toggle = document.getElementById('live-updates-toggle');
+            const source = new EventSource(toggle.getAttribute('data-live-url'));
+            const rows = document.getElementById('trace-rows');
+            stream = source;
+            showState(LABEL_ON, TITLE_ON, true);
+            source.addEventListener('sync', function (event) {
+                applySync(event, rows);
+            });
+            source.addEventListener('rows', function (event) {
+                applyRows(event, rows);
+            });
+            source.onerror = function () {
+                // a stream which was switched off reports its end as well
+                if (source !== stream) {
+                    return;
+                }
+                if (source.readyState === EventSource.CLOSED) {
+                    source.close();
+                    stream = null;
+                    showState(LABEL_FAILED, TITLE_FAILED, false);
+                }
+            };
+        }
+
+        function stop() {
+            stream.close();
+            stream = null;
+            showState(LABEL_OFF, TITLE_OFF, false);
+        }
+
+        // the listener sits on the document: the page renders the switch anew when the
+        // log-contents search of the page ends
+        document.addEventListener('click', function (event) {
+            if (!event.target.closest('#live-updates-toggle')) {
+                return;
+            }
+            if (stream) {
+                stop();
+            } else {
+                start();
+            }
+        });
+
+        // a page restored from the back-forward cache holds a stream which died with the page:
+        // the updates start again, and the new stream brings the table up to date
+        window.addEventListener('pageshow', function (event) {
+            if (event.persisted && stream) {
+                stream.close();
+                start();
             }
         });
     })();

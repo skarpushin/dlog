@@ -15,6 +15,7 @@ import org.dlog.webapp.inbound.via_own_server.handlers.ShardedPersistDispatcher;
 import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
 import org.dlog.webapp.logs_persister.FileShardBlockDirectory;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
+import org.dlog.webapp.logs_persister.LogsPersistListener;
 import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.dlog.webapp.logs_persister.OwnCodePackages;
 import org.dlog.webapp.logs_persister.StoredLogsService;
@@ -144,6 +145,7 @@ public class LogsPersistConfig {
       LogEventsRateCounter logEventsRateCounter,
       ExceptionHashCalculator exceptionHashCalculator,
       OwnCodePackages ownCodePackages,
+      LogsPersistListener logsPersistListener,
       @Value("${logs-persist.shards}") int persistShards) {
     return new LogsPersistServiceImpl(
         spanRowService,
@@ -155,6 +157,7 @@ public class LogsPersistConfig {
         logEventsRateCounter,
         exceptionHashCalculator,
         ownCodePackages,
+        logsPersistListener,
         persistShards);
   }
 }

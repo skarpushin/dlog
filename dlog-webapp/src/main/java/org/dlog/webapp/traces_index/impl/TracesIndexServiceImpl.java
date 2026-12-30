@@ -1,8 +1,6 @@
 package org.dlog.webapp.traces_index.impl;
 
 import com.google.common.base.Preconditions;
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
@@ -10,20 +8,20 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
-import org.dlog.shared.dto.ExceptionDescription;
 import org.dlog.shared.dto.LogEventData;
-import org.dlog.shared.dto.StackTraceRow;
 import org.dlog.webapp.db.SpanRowService;
 import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.FileShard;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
 import org.dlog.webapp.traces_index.IndexFilters;
 import org.dlog.webapp.traces_index.LogSearchProgress;
+import org.dlog.webapp.traces_index.LogSearchText;
 import org.dlog.webapp.traces_index.SpansListDto;
 import org.dlog.webapp.traces_index.TracesIndexService;
 import org.dlog.webapp.utils.HumanReadableDuration;
@@ -41,9 +39,6 @@ import org.summerb.utils.easycrud.api.dto.Top;
  */
 public class TracesIndexServiceImpl implements TracesIndexService {
   private final Logger log = LoggerFactory.getLogger(getClass());
-
-  /** Deserializes the stored lines of the candidates of a log-contents search. */
-  private static final Gson gson = new GsonBuilder().create();
 
   /** Holds the minute-precision pattern of the date-time filters of the traces index page. */
   private static final DateTimeFormatter DATE_TIME_FORMAT =
@@ -87,6 +82,16 @@ public class TracesIndexServiceImpl implements TracesIndexService {
     List<SpanRow> spans = query.findPage(new Top(pageSize), orderByFinishedAt, orderById);
     SpansPage page = new SpansPage(spans, spans.size() == pageSize, false, null, false);
     return toSpansListDto(page, filters.getTimezone(), pageSize);
+  }
+
+  @Override
+  public List<SpanRow> findSpansAmong(IndexFilters filters, Collection<String> spanIds) {
+    Preconditions.checkArgument(filters != null, "filters must not be null");
+    Preconditions.checkArgument(spanIds != null, "spanIds must not be null");
+    Preconditions.checkArgument(!spanIds.isEmpty(), "spanIds must not be empty: " + spanIds);
+    Query<String, SpanRow> query = buildQuery(filters);
+    query.in(SpanRow::getId, spanIds);
+    return query.findAll(orderByFinishedAt, orderById);
   }
 
   @Override
@@ -297,7 +302,7 @@ public class TracesIndexServiceImpl implements TracesIndexService {
    * nobody watches the search anymore.
    */
   private final class LogContentsScan {
-    private final LogSearchNeedle needle;
+    private final LogSearchText needle;
     private final int pageSize;
     private final LogSearchProgress searchProgress;
     private final List<SpanRow> matchedSpans = new ArrayList<>();
@@ -310,7 +315,7 @@ public class TracesIndexServiceImpl implements TracesIndexService {
 
     private LogContentsScan(
         String filterByLogContains, int pageSize, LogSearchProgress searchProgress) {
-      this.needle = new LogSearchNeedle(filterByLogContains);
+      this.needle = new LogSearchText(filterByLogContains);
       this.pageSize = pageSize;
       this.searchProgress = searchProgress;
     }
@@ -396,93 +401,14 @@ public class TracesIndexServiceImpl implements TracesIndexService {
         return true;
       }
       try {
-        LogEventData event = gson.fromJson(line, LogEventData.class);
-        if (event != null
-            && candidateTraceIds.contains(event.getTraceId())
-            && eventContains(event, needle.textLower())) {
+        LogEventData event = needle.findEventIn(line);
+        if (event != null && candidateTraceIds.contains(event.getTraceId())) {
           matchedTraceIds.add(event.getTraceId());
         }
       } catch (Exception e) {
         log.warn("Error during log content scan", e);
       }
       return true;
-    }
-
-    /**
-     * Returns {@code true} when the message of the event, or the class, the message or a stack
-     * trace row of one of its exceptions, contains the text.
-     */
-    private static boolean eventContains(LogEventData event, String needleLower) {
-      String msg = event.getMessage();
-      if (msg != null && msg.toLowerCase().contains(needleLower)) {
-        return true;
-      }
-      ExceptionDescription[] exceptionsChain = event.getExceptionsChain();
-      if (exceptionsChain == null) {
-        return false;
-      }
-      for (ExceptionDescription exception : exceptionsChain) {
-        if (exceptionContains(exception, needleLower)) {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    /**
-     * Returns {@code true} when the class, the message or a stack trace row of the exception
-     * contains the text.
-     */
-    private static boolean exceptionContains(ExceptionDescription exception, String needleLower) {
-      String exClass = exception.getExceptionClass();
-      if (exClass != null && exClass.toLowerCase().contains(needleLower)) {
-        return true;
-      }
-      String exMsg = exception.getMessage();
-      if (exMsg != null && exMsg.toLowerCase().contains(needleLower)) {
-        return true;
-      }
-      StackTraceRow[] stack = exception.getStackTrace();
-      if (stack == null) {
-        return false;
-      }
-      for (StackTraceRow row : stack) {
-        String rowStr = row == null ? null : row.toString();
-        if (rowStr != null && rowStr.toLowerCase().contains(needleLower)) {
-          return true;
-        }
-      }
-      return false;
-    }
-  }
-
-  /**
-   * The text a log-contents search looks for, prepared for the two checks a stored line has to
-   * pass: a cheap one against the raw text of the line and the exact one against its fields.
-   */
-  private record LogSearchNeedle(String textLower, String jsonEscapedTextLower) {
-    private LogSearchNeedle(String text) {
-      this(text.toLowerCase(), jsonEscapedFormOf(text.toLowerCase()));
-    }
-
-    /**
-     * Returns the text the way the storage writes it inside a JSON string. The storage serializes
-     * with a {@code Gson} created by the plain builder, so the same one is used here.
-     */
-    private static String jsonEscapedFormOf(String textLower) {
-      String json = new GsonBuilder().create().toJson(textLower);
-      return json.substring(1, json.length() - 1);
-    }
-
-    /**
-     * Tells whether the stored line can contain the text in one of its fields. The line is written
-     * as JSON, where some characters of a field are escaped, so a field contains the text when the
-     * line contains the text or its JSON-escaped form, ignoring case. A line which has neither does
-     * not have to be deserialized.
-     */
-    private boolean mayBeIn(String storedLine) {
-      String storedLineLower = storedLine.toLowerCase();
-      return storedLineLower.contains(textLower) || storedLineLower.contains(jsonEscapedTextLower);
     }
   }
 

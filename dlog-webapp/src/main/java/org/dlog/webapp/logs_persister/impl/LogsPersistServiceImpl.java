@@ -25,9 +25,11 @@ import org.dlog.webapp.db.rows.ExceptionInstanceRow;
 import org.dlog.webapp.db.rows.SpanRow;
 import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
+import org.dlog.webapp.logs_persister.LogsPersistListener;
 import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.dlog.webapp.logs_persister.OwnCodePackages;
 import org.dlog.webapp.logs_persister.PersistThreads;
+import org.dlog.webapp.logs_persister.PersistedEvent;
 import org.dlog.webapp.metrics.LogEventsRateCounter;
 import org.dlog.webapp.utils.IdleTrigger;
 import org.dlog.webapp.utils.KeyedDebouncingCaller;
@@ -74,6 +76,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
   private final LogEventsRateCounter logEventsRateCounter;
   private final ExceptionHashCalculator exceptionHashCalculator;
   private final OwnCodePackages ownCodePackages;
+  private final LogsPersistListener logsPersistListener;
   private final Shard[] shards;
 
   /**
@@ -96,8 +99,11 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       LogEventsRateCounter logEventsRateCounter,
       ExceptionHashCalculator exceptionHashCalculator,
       OwnCodePackages ownCodePackages,
+      LogsPersistListener logsPersistListener,
       int shards) {
     Preconditions.checkArgument(shards >= 1, "shards must be >= 1");
+    Preconditions.checkArgument(
+        logsPersistListener != null, "logsPersistListener must not be null");
     this.spanRowService = spanRowService;
     this.logLinesIoService = logLinesIoService;
     this.spanRowDao = spanRowDao;
@@ -107,6 +113,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     this.logEventsRateCounter = logEventsRateCounter;
     this.exceptionHashCalculator = exceptionHashCalculator;
     this.ownCodePackages = ownCodePackages;
+    this.logsPersistListener = logsPersistListener;
 
     this.shards = new Shard[shards];
     for (int i = 0; i < shards; i++) {
@@ -168,12 +175,21 @@ public class LogsPersistServiceImpl implements LogsPersistService {
         StringUtils.hasText(dto.getServiceVersion()), "ServiceVersion required");
   }
 
+  /** Writes the postponed refresh of one span row and reports the written row. */
   private void persist(String spanId, SpanRow row) {
     try {
       spanRowDao.update(row);
     } catch (Exception e) {
       throw new RuntimeException("Persist failed for " + row, e);
     }
+    logsPersistListener.spanRowsWritten(List.of(row));
+  }
+
+  /** Writes the postponed refreshes which are due at the same time and reports the written rows. */
+  private void persistAll(Map<String, SpanRow> spanRows) {
+    List<SpanRow> rows = new ArrayList<>(spanRows.values());
+    spanRowDao.updateAll(rows);
+    logsPersistListener.spanRowsWritten(rows);
   }
 
   /**
@@ -532,7 +548,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
      */
     private final KeyedDebouncingCaller<String, SpanRow> postponedPersist =
         new KeyedDebouncingCaller<>(
-            spanRows -> spanRowDao.updateAll(new ArrayList<>(spanRows.values())),
+            LogsPersistServiceImpl.this::persistAll,
             LogsPersistServiceImpl.this::persist,
             MAX_AGE,
             MAINTENANCE_INTERVAL);
@@ -661,16 +677,36 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     /**
      * Persists the events in three steps: the exception instances are written first, then the span
      * rows, then the log lines. The first exception which stops a step is returned instead of being
-     * thrown, and the events which the step did not reach count as failed by it.
+     * thrown, and the events which the step did not reach count as failed by it. The events whose
+     * lines the steps stored are reported to the listener whichever exception stopped the steps.
      */
     private Exception persistEvents() {
+      Exception stoppingException;
       try {
         storeExceptionInstances();
         storeSpanRows();
         storeLogLines();
-        return null;
+        stoppingException = null;
       } catch (RuntimeException e) {
-        return e;
+        stoppingException = e;
+      }
+      reportStoredEvents();
+      return stoppingException;
+    }
+
+    /** Reports the events whose lines the batch stored to {@link #logsPersistListener}. */
+    private void reportStoredEvents() {
+      List<PersistedEvent> storedEvents = new ArrayList<>(events.size());
+      for (BatchEvent event : events) {
+        if (event.isStored()) {
+          PersistedEvent storedEvent = new PersistedEvent();
+          storedEvent.setEvent(event.logEvent);
+          storedEvent.setExceptionId(event.exceptionId);
+          storedEvents.add(storedEvent);
+        }
+      }
+      if (!storedEvents.isEmpty()) {
+        logsPersistListener.eventsStored(storedEvents);
       }
     }
 
@@ -691,6 +727,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
         shard.postponedExceptionLastSeen.postpone(
             event.exceptionHash, event.logEvent.getTimeStamp());
         Long exceptionId = hashRowsByHash.get(event.exceptionHash).getId();
+        event.exceptionId = exceptionId;
         instanceRows.add(newExceptionInstanceRow(event.logEvent, exceptionId));
         exceptionEvents.add(event);
       }
@@ -874,7 +911,7 @@ public class LogsPersistServiceImpl implements LogsPersistService {
     }
 
     /**
-     * Inserts the new span rows with one batch.
+     * Inserts the new span rows with one batch and reports each row which was created.
      *
      * @return by span id, why a row could not be created. A batch which fails is inserted row by
      *     row, so that only the spans whose row cannot be written fail.
@@ -883,25 +920,31 @@ public class LogsPersistServiceImpl implements LogsPersistService {
       if (newSpanRows.isEmpty()) {
         return Map.of();
       }
+      Map<String, Exception> ret = new HashMap<>();
+      List<SpanRow> createdRows = new ArrayList<>(newSpanRows);
       try {
         spanRowDao.createAll(newSpanRows);
-        return Map.of();
       } catch (Exception e) {
         log.warn(
             "Inserting {} span rows in one batch failed, inserting them one by one",
             newSpanRows.size(),
             e);
-      }
-      Map<String, Exception> ret = new HashMap<>();
-      for (SpanRow newSpanRow : newSpanRows) {
-        try {
-          spanRowService.create(newSpanRow);
-        } catch (Exception e) {
-          ret.put(
-              newSpanRow.getId(),
-              new RuntimeException("Failed to create new span " + newSpanRow.getId(), e));
+        createdRows.clear();
+        for (SpanRow newSpanRow : newSpanRows) {
+          try {
+            spanRowService.create(newSpanRow);
+            createdRows.add(newSpanRow);
+          } catch (Exception createException) {
+            ret.put(
+                newSpanRow.getId(),
+                new RuntimeException(
+                    "Failed to create new span " + newSpanRow.getId(), createException));
+          }
         }
       }
+      // Reported outside the handling of a failed write: a listener which throws must not make the
+      // rows look unwritten
+      logsPersistListener.spanRowsWritten(createdRows);
       return ret;
     }
 
@@ -962,6 +1005,9 @@ public class LogsPersistServiceImpl implements LogsPersistService {
 
     /** Holds the hash of the exception of the event, or {@code null} while it is not known. */
     private String exceptionHash;
+
+    /** Holds the id of the row of the exception hash of the event; {@code null} without one. */
+    private Long exceptionId;
 
     /** Holds the span row of the event once the span rows of the batch are stored. */
     private SpanRow spanRow;

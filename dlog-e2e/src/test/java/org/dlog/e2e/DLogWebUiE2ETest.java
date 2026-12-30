@@ -89,6 +89,9 @@ class DLogWebUiE2ETest {
   /** Holds the beginning of the message of the event which {@link #logClientEvent} logs. */
   private static final String LOGGED_EVENT_MARKER = "e2e-logged-event-marker";
 
+  /** Names the Log4j logger whose events the client of the tests sends to the server. */
+  private static final String CLIENT_LOGGER_NAME = "org.dlog.e2e.client";
+
   /** Names the ingestion credential which the client of the tests submits its logs with. */
   private static final String CLIENT_USERNAME = "client";
 
@@ -200,6 +203,208 @@ class DLogWebUiE2ETest {
               driver, app.port(), traceId);
           stoppingTheSearchKeepsTheTracesFound(driver, app.port(), traceId);
           closingThePageStopsTheSearch(driver, app.port());
+        } finally {
+          driver.quit();
+        }
+      }
+    }
+  }
+
+  /**
+   * The live updates of the index page are off when the page loads, so a trace which an application
+   * logs afterwards does not appear. Once the user switches them on, the page shows the traces
+   * which arrived meanwhile, and a trace which an application logs from then on appears on top of
+   * the table without the page being loaded again. Once the user switches them off, a further trace
+   * does not appear.
+   */
+  @Test
+  void indexPageShowsNewTracesAsTheyArriveOnceLiveUpdatesAreSwitchedOn() throws Exception {
+    int nettyPort = findFreePort();
+    try (RunningDLog app =
+        startApplication(
+            "db-mariadb,login-database",
+            MARIADB.getJdbcUrl(),
+            MARIADB.getUsername(),
+            MARIADB.getPassword(),
+            false,
+            nettyPort)) {
+      ensureClientCredential(app);
+      org.testcontainers.Testcontainers.exposeHostPorts(app.port(), KEYCLOAK.getMappedPort(8080));
+      try (GenericContainer<?> selenium = startBrowserContainer()) {
+        WebDriver driver = createWebDriver(selenium);
+        try {
+          openUiAndLogin(driver, app.port(), "e2e-admin");
+          // The page lists the traces of the client of the test only: the own traces of the server
+          // would else arrive on top of its table
+          driver.get("http://" + UI_HOST + ":" + app.port() + "/?service=e2e-service");
+          WebElement toggle = driver.findElement(By.id("live-updates-toggle"));
+          assertEquals(
+              "false",
+              toggle.getDomAttribute("aria-pressed"),
+              "The live updates must be off when the page loads: " + pageText(driver));
+
+          // GIVEN: a trace which an application logs while the live updates are off
+          String traceBefore = logClientEvent(nettyPort, app.jdbcTemplate());
+          TimeUnit.SECONDS.sleep(3);
+
+          // THEN: the page does not show it
+          assertFalse(
+              showsTrace(driver, traceBefore),
+              "A page with the live updates off must not show a trace which arrives: "
+                  + pageText(driver));
+
+          // WHEN: the user switches the live updates on
+          toggle.click();
+
+          // THEN: the page shows the trace which arrived meanwhile, and the switch says so
+          new WebDriverWait(driver, Duration.ofSeconds(15))
+              .until(webDriver -> showsTrace(webDriver, traceBefore));
+          assertEquals(
+              "true",
+              toggle.getDomAttribute("aria-pressed"),
+              "The switch must be on: " + pageText(driver));
+          assertTrue(
+              toggle.getText().contains("Live updates on"),
+              "The switch must say that the live updates are on: " + toggle.getText());
+
+          // WHEN: an application logs another trace
+          String traceAfter = logClientEvent(nettyPort, app.jdbcTemplate());
+
+          // THEN: the page shows it on top of the table, without being loaded again
+          new WebDriverWait(driver, Duration.ofSeconds(15))
+              .until(webDriver -> showsTrace(webDriver, traceAfter));
+          WebElement topRow = driver.findElement(By.cssSelector("#trace-rows tr"));
+          assertTrue(
+              topRow.getText().contains(traceAfter),
+              "The trace which arrived last must be on top of the table: " + topRow.getText());
+
+          // WHEN: the user switches the live updates off, and an application logs one more trace
+          toggle.click();
+          assertEquals(
+              "false", toggle.getDomAttribute("aria-pressed"), "The switch must be off again");
+          String traceUnshown = logClientEvent(nettyPort, app.jdbcTemplate());
+          TimeUnit.SECONDS.sleep(3);
+
+          // THEN: the page keeps what it showed and does not show the new trace
+          assertTrue(showsTrace(driver, traceAfter), "The page must keep the traces it showed");
+          assertFalse(
+              showsTrace(driver, traceUnshown),
+              "A page with the live updates off must not show a trace which arrives: "
+                  + pageText(driver));
+        } finally {
+          driver.quit();
+        }
+      }
+    }
+  }
+
+  /**
+   * The live updates of a trace page are off when the page loads, so an event which an application
+   * logs afterwards does not appear. Once the user switches them on, the page shows the events
+   * which arrived meanwhile; an event which an application logs from then on appears without the
+   * page being loaded again, and a span which starts in the trace appears in the tree of spans with
+   * its events. Once the user switches them off, a further event does not appear.
+   */
+  @Test
+  void tracePageShowsNewEventsAsTheyArriveOnceLiveUpdatesAreSwitchedOn() throws Exception {
+    int nettyPort = findFreePort();
+    try (RunningDLog app =
+        startApplication(
+            "db-mariadb,login-database",
+            MARIADB.getJdbcUrl(),
+            MARIADB.getUsername(),
+            MARIADB.getPassword(),
+            false,
+            nettyPort)) {
+      ensureClientCredential(app);
+      org.testcontainers.Testcontainers.exposeHostPorts(app.port(), KEYCLOAK.getMappedPort(8080));
+      try (GenericContainer<?> selenium = startBrowserContainer()) {
+        WebDriver driver = createWebDriver(selenium);
+        try (E2eLogClient client = new E2eLogClient(nettyPort)) {
+          client.connect();
+          openUiAndLogin(driver, app.port(), "e2e-admin");
+
+          // GIVEN: the page of a trace which an application logs into, holding its first event
+          try (LogSpan span = DLogContextHolder.rootSpan("live-updates-trace")) {
+            String traceId = span.getTraceId();
+            client.log("first-event-" + traceId);
+            waitForSpanRow(app.jdbcTemplate(), traceId);
+            driver.get("http://" + UI_HOST + ":" + app.port() + "/trace/" + traceId);
+            WebElement toggle = driver.findElement(By.id("live-updates-toggle"));
+            waitUntilShownTextContains(driver, "first-event-" + traceId);
+            assertEquals(
+                "false",
+                toggle.getDomAttribute("aria-pressed"),
+                "The live updates must be off when the page loads: " + pageText(driver));
+            assertEquals("Showing 1 of 1 events", eventsStatus(driver), pageText(driver));
+
+            // WHEN: the application logs another event while the live updates are off
+            String unshownMarker = "live-off-event-" + traceId;
+            client.log(unshownMarker);
+            TimeUnit.SECONDS.sleep(3);
+
+            // THEN: the page does not show it
+            assertFalse(
+                pageText(driver).contains(unshownMarker),
+                "A page with the live updates off must not show an event which arrives: "
+                    + pageText(driver));
+
+            // WHEN: the user switches the live updates on
+            new WebDriverWait(driver, Duration.ofSeconds(15))
+                .until(ExpectedConditions.elementToBeClickable(toggle));
+            toggle.click();
+
+            // THEN: the page shows the event which arrived meanwhile, and the switch says so
+            waitUntilShownTextContains(driver, unshownMarker);
+            assertEquals(
+                "true",
+                toggle.getDomAttribute("aria-pressed"),
+                "The switch must be on: " + pageText(driver));
+            assertTrue(
+                toggle.getText().contains("Live updates on"),
+                "The switch must say that the live updates are on: " + toggle.getText());
+            assertEquals("Showing 2 of 2 events", eventsStatus(driver), pageText(driver));
+
+            // WHEN: the application logs another event
+            String liveMarker = "live-event-" + traceId;
+            client.log(liveMarker);
+
+            // THEN: the page shows it, without being loaded again
+            waitUntilShownTextContains(driver, liveMarker);
+            assertEquals("Showing 3 of 3 events", eventsStatus(driver), pageText(driver));
+
+            // WHEN: a span nested in the trace starts and logs an event
+            try (LogSpan nested =
+                DLogContextHolder.nestedSpan(traceId, span.getSpanId(), "nested-live-action")) {
+              client.log("nested-event-" + traceId);
+            }
+
+            // THEN: the tree of spans shows the nested span, and the page shows its event
+            waitUntilShownTextContains(driver, "nested-live-action");
+            waitUntilShownTextContains(driver, "nested-event-" + traceId);
+            assertTrue(
+                driver.findElement(By.id("spans-count")).getText().contains("2 span(s)"),
+                "The tree of spans must show the span which started: " + pageText(driver));
+            assertEquals("Showing 4 of 4 events", eventsStatus(driver), pageText(driver));
+
+            // WHEN: the user switches the live updates off, and the application logs one more
+            // event
+            toggle.click();
+            assertEquals(
+                "false", toggle.getDomAttribute("aria-pressed"), "The switch must be off again");
+            String unwatchedMarker = "unwatched-event-" + traceId;
+            client.log(unwatchedMarker);
+            TimeUnit.SECONDS.sleep(3);
+
+            // THEN: the page keeps what it showed and does not show the new event
+            assertTrue(
+                pageText(driver).contains(liveMarker), "The page must keep the events it showed");
+            assertFalse(
+                pageText(driver).contains(unwatchedMarker),
+                "A page with the live updates off must not show an event which arrives: "
+                    + pageText(driver));
+            assertEquals("Showing 4 of 4 events", eventsStatus(driver), pageText(driver));
+          }
         } finally {
           driver.quit();
         }
@@ -542,6 +747,24 @@ class DLogWebUiE2ETest {
   }
 
   /** Refreshes the page until its body contains the given text. */
+  /**
+   * Waits until the page shows the text while the page stays as it is, which a page whose live
+   * updates fill it in needs: unlike {@link #waitUntilPageContains}, it never loads the page again.
+   */
+  private static void waitUntilShownTextContains(WebDriver driver, String text) {
+    try {
+      new WebDriverWait(driver, Duration.ofSeconds(15))
+          .until(webDriver -> pageText(webDriver).contains(text));
+    } catch (TimeoutException e) {
+      throw new AssertionError(
+          "The page did not show '"
+              + text
+              + "' without being loaded again. Page text: "
+              + pageText(driver),
+          e);
+    }
+  }
+
   private static void waitUntilPageContains(WebDriver driver, String text) {
     try {
       new WebDriverWait(driver, Duration.ofSeconds(15))
@@ -703,20 +926,75 @@ class DLogWebUiE2ETest {
   }
 
   private String logClientEvent(int nettyPort, JdbcTemplate jdbcTemplate) throws Exception {
-    Timer timer = new Timer("dlog-e2e-client", true);
-    LogEventSenderNettyImpl sender =
-        new LogEventSenderNettyImpl("localhost", nettyPort, new LogEventDataIoGsonImpl(), timer);
-    LoggerContext loggerContext = (LoggerContext) LogManager.getContext(false);
-    org.apache.logging.log4j.core.config.Configuration configuration =
+    try (E2eLogClient client = new E2eLogClient(nettyPort)) {
+      client.connect();
+
+      String traceId;
+      try (LogSpan span = DLogContextHolder.rootSpan("browser-verification")) {
+        span.setUser("e2e-user");
+        traceId = span.getTraceId();
+        client.log(LOGGED_EVENT_MARKER + "-" + traceId);
+        LogManager.getLogger(CLIENT_LOGGER_NAME)
+            .error(
+                "e2e-logged-exception-marker-" + traceId,
+                new IllegalStateException("e2e-exception-message-" + traceId));
+      }
+
+      waitForSpanRow(jdbcTemplate, traceId);
+      waitFor(
+          () ->
+              jdbcTemplate.queryForObject(
+                      "select count(*) from exception_instances where trace_id = ?",
+                      Integer.class,
+                      traceId)
+                  > 0,
+          Duration.ofSeconds(15),
+          "The server did not persist the exception instance");
+      return traceId;
+    }
+  }
+
+  /** Waits until the server persisted the span row of the trace, which its first event creates. */
+  private void waitForSpanRow(JdbcTemplate jdbcTemplate, String traceId) throws Exception {
+    waitFor(
+        () ->
+            jdbcTemplate.queryForObject(
+                    "select count(*) from spans where id = ?", Integer.class, traceId)
+                > 0,
+        Duration.ofSeconds(15),
+        "The server did not persist the Log4j event");
+  }
+
+  /** Returns the line of the trace page which says how many events it shows. */
+  private static String eventsStatus(WebDriver driver) {
+    return driver.findElement(By.id("events-status")).getText();
+  }
+
+  /**
+   * The client of the tests: while it is open, the events of the Log4j logger {@link
+   * #CLIENT_LOGGER_NAME} travel to the server as the events of the service {@code e2e-service}.
+   */
+  private final class E2eLogClient implements AutoCloseable {
+    private final Timer timer = new Timer("dlog-e2e-client", true);
+    private final LogEventSenderNettyImpl sender;
+    private final LoggerContext loggerContext = (LoggerContext) LogManager.getContext(false);
+    private final org.apache.logging.log4j.core.config.Configuration configuration =
         loggerContext.getConfiguration();
-    String loggerName = "org.dlog.e2e.client";
-    LoggerConfig loggerConfig = new LoggerConfig(loggerName, Level.INFO, false);
-    DLogAppender appender = DLogAppender.createAppender("DLogE2E", null);
-    try {
+    private final LoggerConfig loggerConfig =
+        new LoggerConfig(CLIENT_LOGGER_NAME, Level.INFO, false);
+    private final DLogAppender appender = DLogAppender.createAppender("DLogE2E", null);
+
+    E2eLogClient(int nettyPort) {
+      sender =
+          new LogEventSenderNettyImpl("localhost", nettyPort, new LogEventDataIoGsonImpl(), timer);
+    }
+
+    /** Connects to the server and starts sending it the events of the logger of the tests. */
+    void connect() throws Exception {
       appender.start();
       configuration.addAppender(appender);
       loggerConfig.addAppender(appender, Level.INFO, null);
-      configuration.addLogger(loggerName, loggerConfig);
+      configuration.addLogger(CLIENT_LOGGER_NAME, loggerConfig);
       loggerContext.updateLoggers();
 
       appender.setLogEventDataAdapterFactory(new LogEventDataAdapterFactoryLog4j2Impl());
@@ -729,40 +1007,20 @@ class DLogWebUiE2ETest {
       sender.connectAsync(
           DLogCredentialsMapper.map(new DLogCredentials(CLIENT_USERNAME, CLIENT_PASSWORD)));
       waitFor(() -> sender.isCanSend(), Duration.ofSeconds(15), "The client did not authenticate");
+    }
 
-      String traceId;
-      try (LogSpan span = DLogContextHolder.rootSpan("browser-verification")) {
-        span.setUser("e2e-user");
-        traceId = span.getTraceId();
-        LogManager.getLogger(loggerName).info(LOGGED_EVENT_MARKER + "-" + traceId);
-        LogManager.getLogger(loggerName)
-            .error(
-                "e2e-logged-exception-marker-" + traceId,
-                new IllegalStateException("e2e-exception-message-" + traceId));
-      }
+    /** Logs one event into the span which is open on this thread. */
+    void log(String message) {
+      LogManager.getLogger(CLIENT_LOGGER_NAME).info(message);
+    }
 
-      waitFor(
-          () ->
-              jdbcTemplate.queryForObject(
-                      "select count(*) from spans where id = ?", Integer.class, traceId)
-                  > 0,
-          Duration.ofSeconds(15),
-          "The server did not persist the Log4j event");
-      waitFor(
-          () ->
-              jdbcTemplate.queryForObject(
-                      "select count(*) from exception_instances where trace_id = ?",
-                      Integer.class,
-                      traceId)
-                  > 0,
-          Duration.ofSeconds(15),
-          "The server did not persist the exception instance");
-      return traceId;
-    } finally {
+    /** Stops sending the events of the logger of the tests and disconnects from the server. */
+    @Override
+    public void close() {
       appender.disable();
       sender.disconnect();
       timer.cancel();
-      configuration.removeLogger(loggerName);
+      configuration.removeLogger(CLIENT_LOGGER_NAME);
       configuration.getAppenders().remove("DLogE2E");
       loggerContext.updateLoggers();
       appender.stop();

@@ -66,4 +66,16 @@ public final class IndexFiltersResolver {
     ret.setOlderSpan(olderSpan);
     return ret;
   }
+
+  /**
+   * Turns the parameters of the links to further pages, as {@code TracesIndexService} builds them
+   * with a leading {@code &amp;}, into the query string which a stream of the page carries after
+   * its address.
+   *
+   * @param querySuffix the filters as URL parameters, every one starting with {@code &amp;}
+   * @return {@code ?} followed by the parameters, or an empty string when the page has no filters
+   */
+  public static String toStreamQuerySuffix(String querySuffix) {
+    return querySuffix.isEmpty() ? "" : "?" + querySuffix.substring(1);
+  }
 }

@@ -36,6 +36,7 @@ public class IndexFragmentsRendererImpl implements IndexFragmentsRenderer {
 
   private static final String TRACE_ROW_FRAGMENT = "traceRow";
   private static final String SUMMARY_FRAGMENT = "summary";
+  private static final String SUMMARY_CONTENT_FRAGMENT = "summaryContent";
   private static final String FOOTER_FRAGMENT = "footer";
 
   private final SpringTemplateEngine templateEngine;
@@ -75,13 +76,29 @@ public class IndexFragmentsRendererImpl implements IndexFragmentsRenderer {
   public String renderSummary(
       SpansListDto result,
       int scanLimit,
+      String liveQuerySuffix,
       HttpServletRequest request,
       HttpServletResponse response) {
     Preconditions.checkNotNull(result, "result must not be null");
     Map<String, Object> variables = new HashMap<>();
     variables.put("result", result);
     variables.put("scanLimit", scanLimit);
+    // Null when the page offers no live updates, which the template tells by the null
+    variables.put("liveQuerySuffix", liveQuerySuffix);
     return renderFragment(SUMMARY_FRAGMENT, variables, request, response);
+  }
+
+  @Override
+  public String renderSummaryContent(
+      SpansListDto result,
+      int scanLimit,
+      HttpServletRequest request,
+      HttpServletResponse response) {
+    Preconditions.checkArgument(result != null, "result must not be null");
+    Map<String, Object> variables = new HashMap<>();
+    variables.put("result", result);
+    variables.put("scanLimit", scanLimit);
+    return renderFragment(SUMMARY_CONTENT_FRAGMENT, variables, request, response);
   }
 
   @Override

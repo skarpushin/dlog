@@ -6,6 +6,7 @@ import java.time.ZoneId;
 import java.util.List;
 import org.dlog.webapp.security.DLogRoles;
 import org.dlog.webapp.traces_index.IndexFilters;
+import org.dlog.webapp.traces_index.IndexFiltersResolver;
 import org.dlog.webapp.traces_index.LogSearchProgressNoOpImpl;
 import org.dlog.webapp.traces_index.LogSearchProgressRegistry;
 import org.dlog.webapp.traces_index.SpansListDto;
@@ -26,8 +27,9 @@ import org.summerb.security.api.Roles;
  * in pages which continue behind the oldest trace shown. A page whose log contents are searched by
  * a browser which watches the search is answered before the search runs: the page receives the
  * traces the search finds, and the lines which complete it, from the stream of the search, see
- * {@link LogSearchProgressRegistry}. The trace and the span pages are served by {@link
- * TraceController}.
+ * {@link LogSearchProgressRegistry}. The first page can also watch for the traces which arrive
+ * while it is shown, see {@link org.dlog.webapp.live_updates.LiveUpdatesRegistry}. The trace and
+ * the span pages are served by {@link TraceController}.
  */
 @Controller
 @Secured({Roles.ROLE_ADMIN, DLogRoles.ROLE_DLOG_READ})
@@ -89,10 +91,15 @@ public class IndexController {
 
     SpansListDto result = findPageContent(filters, pageSize, scanLimit, searchId);
     model.addAttribute("result", result);
+    // Both streams of the page carry the filters of the page in their address
+    String streamQuerySuffix = IndexFiltersResolver.toStreamQuerySuffix(querySuffix);
     if (result.isLogSearchInProgress()) {
-      model.addAttribute("streamQuerySuffix", toStreamQuerySuffix(querySuffix));
+      model.addAttribute("streamQuerySuffix", streamQuerySuffix);
     }
-
+    // Live updates bring the newest traces to the first page; a later page shows a fixed window
+    // behind its cursor
+    model.addAttribute(
+        "liveQuerySuffix", filters.getOlderThan() == null ? streamQuerySuffix : null);
     return "index";
   }
 
@@ -128,14 +135,6 @@ public class IndexController {
     ret.setPageSize(pageSize);
     ret.setItems(List.of());
     return ret;
-  }
-
-  /**
-   * Turns the parameters of the links to further pages into the query string of the stream of the
-   * search.
-   */
-  private static String toStreamQuerySuffix(String querySuffix) {
-    return querySuffix.isEmpty() ? "" : "?" + querySuffix.substring(1);
   }
 
   private static void setModelAttributes(Model model, IndexFilters filters) {

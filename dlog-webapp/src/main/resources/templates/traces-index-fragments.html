@@ -1,9 +1,11 @@
 <!-- Fragments of the traces index page. The page includes each of them when it renders itself.
      A log-contents search which a page watches sends the row of every trace it finds to the page
      as it finds it and, once it is over, the summary and the footer of the finished page, see
-     LogSearchProgressRestController -->
+     LogSearchProgressRestController. The stream of live updates sends the lines which change with
+     the traces, see LiveUpdatesRestController -->
 
-<!-- The lines above the list: what is shown and how far the log contents were searched -->
+<!-- The lines above the list: what is shown and how far the log contents were searched, and the
+     switch which starts the live updates of the page -->
 <div class="totals" id="index-summary" th:fragment="summary"
      th:data-search-id="${result.logSearchInProgress ? result.searchId : null}"
      th:data-search-url="${result.logSearchInProgress} ? @{/api/log-searches/{searchId}/progress(searchId=${result.searchId})} + ${streamQuerySuffix} : null"
@@ -18,37 +20,54 @@
         <progress id="log-search-progress"></progress>
     </th:block>
     <th:block th:unless="${result.logSearchInProgress}">
-        <span th:if="${#lists.isEmpty(result.items)}">No traces match the current filters</span>
-        <span th:unless="${#lists.isEmpty(result.items)}"
-              th:text="|Currently showing ${#lists.size(result.items)} traces spanning ${result.displayedTimeSpan}|">
-        </span>
-
-        <!-- The log-contents search reads trace log files, which is expensive: it stops as soon as
-             a full page of matches is collected, at the boundary of the scan window selected in the
-             top menu (see IndexPreferences.SCAN_LIMIT_COOKIE_NAME), or when nobody watches it
-             anymore. The covered time span is reported so the user knows how far back the search
-             actually reached -->
-        <span th:if="${result.logScanScannedCount gt 0 and not result.logScanTruncated and not result.logScanStopped}"
-              class="log-scan-message"
-              th:text="|Log contents were searched in ${result.logScanScannedCount} traces finished between ${result.logScanOldestFinishedAt} and ${result.logScanYoungestFinishedAt}|">
-        </span>
-        <span th:if="${result.logScanTruncated and not result.logScanStopped}" class="log-scan-message log-scan-warning"
-              th:title="|Searching log files of every matching span is too expensive, so only the newest ${scanLimit} spans matching the other filters were searched. Matches older than that are not reported.|">
-            Log contents were searched in the newest <span th:text="${result.logScanScannedCount}"></span> matching spans only (finished between <span th:text="${result.logScanOldestFinishedAt}"></span> and <span th:text="${result.logScanYoungestFinishedAt}"></span>) - refine your search (e.g. add other filters or a time range) to look further back
-            <span th:if="${result.hasMore and !#lists.isEmpty(result.items)}">or follow the "Next page" link below to search older traces</span>
-        </span>
-        <!-- The page stopped waiting for the search: it was closed or left, or the search was
-             stopped from it. Only the analyzed traces were searched for the text -->
-        <span th:if="${result.logScanStopped and result.logScanScannedCount gt 0}" class="log-scan-message log-scan-warning"
-              th:title="|The page stopped waiting for the search, so the server stopped it. Only the newest analyzed traces were searched for the text.|">
-            Log contents were searched in only <span th:text="${result.logScanScannedCount}"></span> traces (finished between <span th:text="${result.logScanOldestFinishedAt}"></span> and <span th:text="${result.logScanYoungestFinishedAt}"></span>) because the search was stopped
-            <span th:if="${result.hasMore and !#lists.isEmpty(result.items)}">- follow the "Next page" link below to search older traces</span>
-        </span>
+        <span th:replace="~{traces-index-fragments :: summaryContent}"></span>
+        <!-- The switch of the live updates sits outside the lines it replaces, so that it survives
+             them. It is offered on the first page only: a later page shows a fixed window of
+             traces behind its cursor. The icon is filled while the live updates are on -->
+        <button type="button" id="live-updates-toggle" class="live-toggle" th:if="${liveQuerySuffix != null}"
+                th:data-live-url="@{/api/traces-index/live-updates} + ${liveQuerySuffix}"
+                title="New traces are not shown as they arrive. Click to show them" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polygon class="bolt"
+                    points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg><span
+                    class="live-label">Live updates off</span>
+        </button>
     </th:block>
 </div>
 
-<!-- One trace of the list -->
-<tr th:fragment="traceRow">
+<!-- The lines above the list which change as the shown traces change: how many are shown and how
+     far the log contents were searched. The stream of live updates replaces them as a whole -->
+<span id="index-summary-content" th:fragment="summaryContent">
+    <span th:if="${#lists.isEmpty(result.items)}">No traces match the current filters</span>
+    <span th:unless="${#lists.isEmpty(result.items)}"
+          th:text="|Currently showing ${#lists.size(result.items)} traces spanning ${result.displayedTimeSpan}|">
+    </span>
+
+    <!-- The log-contents search reads trace log files, which is expensive: it stops as soon as
+         a full page of matches is collected, at the boundary of the scan window selected in the
+         top menu (see IndexPreferences.SCAN_LIMIT_COOKIE_NAME), or when nobody watches it
+         anymore. The covered time span is reported so the user knows how far back the search
+         actually reached -->
+    <span th:if="${result.logScanScannedCount gt 0 and not result.logScanTruncated and not result.logScanStopped}"
+          class="log-scan-message"
+          th:text="|Log contents were searched in ${result.logScanScannedCount} traces finished between ${result.logScanOldestFinishedAt} and ${result.logScanYoungestFinishedAt}|">
+    </span>
+    <span th:if="${result.logScanTruncated and not result.logScanStopped}" class="log-scan-message log-scan-warning"
+          th:title="|Searching log files of every matching span is too expensive, so only the newest ${scanLimit} spans matching the other filters were searched. Matches older than that are not reported.|">
+        Log contents were searched in the newest <span th:text="${result.logScanScannedCount}"></span> matching spans only (finished between <span th:text="${result.logScanOldestFinishedAt}"></span> and <span th:text="${result.logScanYoungestFinishedAt}"></span>) - refine your search (e.g. add other filters or a time range) to look further back
+        <span th:if="${result.hasMore and !#lists.isEmpty(result.items)}">or follow the "Next page" link below to search older traces</span>
+    </span>
+    <!-- The page stopped waiting for the search: it was closed or left, or the search was
+         stopped from it. Only the analyzed traces were searched for the text -->
+    <span th:if="${result.logScanStopped and result.logScanScannedCount gt 0}" class="log-scan-message log-scan-warning"
+          th:title="|The page stopped waiting for the search, so the server stopped it. Only the newest analyzed traces were searched for the text.|">
+        Log contents were searched in only <span th:text="${result.logScanScannedCount}"></span> traces (finished between <span th:text="${result.logScanOldestFinishedAt}"></span> and <span th:text="${result.logScanYoungestFinishedAt}"></span>) because the search was stopped
+        <span th:if="${result.hasMore and !#lists.isEmpty(result.items)}">- follow the "Next page" link below to search older traces</span>
+    </span>
+</span>
+
+<!-- One trace of the list. Its span id lets the stream of live updates find the row of a trace
+     which goes on top with a changed row, or which leaves the table -->
+<tr th:fragment="traceRow" th:data-span-id="${span.id}">
     <td class="min-width" th:text="${T(org.dlog.webapp.utils.TimestampFormat).format(span.finishedAt, tz)}">
         2023-01-01 13:13:13
     </td>

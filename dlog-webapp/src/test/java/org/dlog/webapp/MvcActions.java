@@ -5,6 +5,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 
+import com.google.gson.Gson;
 import jakarta.servlet.AsyncContext;
 import jakarta.servlet.AsyncEvent;
 import jakarta.servlet.AsyncListener;
@@ -15,6 +16,9 @@ import java.util.Arrays;
 import java.util.function.Consumer;
 import org.dlog.webapp.controllers.BaseControllerAdvice;
 import org.dlog.webapp.controllers.ExceptionLoggingControllerAdvice;
+import org.springframework.http.converter.ByteArrayHttpMessageConverter;
+import org.springframework.http.converter.StringHttpMessageConverter;
+import org.springframework.http.converter.json.GsonHttpMessageConverter;
 import org.springframework.mock.web.MockAsyncContext;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -28,6 +32,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.test.web.servlet.setup.StandaloneMockMvcBuilder;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.context.request.async.WebAsyncUtils;
 import org.springframework.web.servlet.ViewResolver;
 import org.springframework.web.util.WebUtils;
 import org.thymeleaf.spring6.SpringTemplateEngine;
@@ -51,7 +56,16 @@ public final class MvcActions {
 
   /** Sends requests to the given controllers alone, with the advices of the WebUI. */
   public static MvcActions standalone(Object... controllers) {
-    return new MvcActions(build(controllers, null));
+    return new MvcActions(build(controllers, null, null));
+  }
+
+  /**
+   * Sends requests to the given controllers alone like {@link #standalone(Object...)}, with JSON
+   * written by the given Gson. The WebUI writes its JSON with Gson, which a test of an answer which
+   * is JSON must meet: MockMvc alone writes JSON with Jackson.
+   */
+  public static MvcActions standalone(Gson gson, Object... controllers) {
+    return new MvcActions(build(controllers, null, gson));
   }
 
   /**
@@ -59,7 +73,7 @@ public final class MvcActions {
    * of the WebUI, so that a response carries the page a user would see.
    */
   public static MvcActions renderingPages(Object... controllers) {
-    return new MvcActions(build(controllers, thymeleafViewResolver()));
+    return new MvcActions(build(controllers, thymeleafViewResolver(), null));
   }
 
   /**
@@ -71,13 +85,19 @@ public final class MvcActions {
         MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build());
   }
 
-  private static MockMvc build(Object[] controllers, ViewResolver viewResolver) {
+  private static MockMvc build(Object[] controllers, ViewResolver viewResolver, Gson gson) {
     StandaloneMockMvcBuilder builder =
         MockMvcBuilders.standaloneSetup(controllers)
             .setControllerAdvice(
                 new BaseControllerAdvice(), new ExceptionLoggingControllerAdvice());
     if (viewResolver != null) {
       builder.setViewResolvers(viewResolver);
+    }
+    if (gson != null) {
+      builder.setMessageConverters(
+          new ByteArrayHttpMessageConverter(),
+          new StringHttpMessageConverter(StandardCharsets.UTF_8),
+          new GsonHttpMessageConverter(gson));
     }
     return builder.build();
   }
@@ -252,6 +272,15 @@ public final class MvcActions {
         listener.onError(connectionBroken);
       }
       asyncContext.complete();
+    }
+
+    /**
+     * Tells whether the stream ended: the server completed the request, or completed its emitter,
+     * whose answer the test never dispatches.
+     */
+    public boolean isEnded() {
+      return !result.getRequest().isAsyncStarted()
+          || WebAsyncUtils.getAsyncManager(result.getRequest()).hasConcurrentResult();
     }
   }
 

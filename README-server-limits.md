@@ -58,6 +58,12 @@ stored fields are truncated to the widths of the database columns before they ar
 * The index page shows at most 1000 traces per page. The default is 40.
 * The `Log contains` search scans at most 20 000 of the newest matching spans. The default is 1000.
 * Both values are selected in the top menu row of the index page.
+* The live updates of a page are off when the page loads. A page which shows them receives at most
+  one update every 500 ms. When more than 10 000 stored changes wait for a page, its stream ends,
+  and the browser connects again, which brings the page up to date.
+* The live updates of a trace page add events to the page until it holds 20 000 events, the limit
+  the page has when it loads. Past it, the live updates stop and the page shows the notice of a
+  trace which is too big, with its link to the raw view.
 
 ## Visibility of new events
 
@@ -65,6 +71,13 @@ A new trace and its lines can be read as soon as they are persisted. The update 
 existing span, such as its finish time or its exception marker, is written 2 to 4 seconds after the
 last event of the span, and after one minute at the latest while the span keeps logging. This
 defers the writes of a span which logs often.
+
+The live updates of the index page follow the same timing: a new trace appears as soon as its row
+is stored, and a changed row appears when its deferred write lands.
+
+The live updates of a trace page show an event as soon as it is stored, and a new span as soon as
+its row is stored; the finish time of a span appears in the tree of spans when its deferred write
+lands.
 
 ## Settings which bound the stored data
 

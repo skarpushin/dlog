@@ -11,6 +11,8 @@ import org.dlog.webapp.config.DataAccessConfig;
 import org.dlog.webapp.config.EasyCrudConfigMariaDB;
 import org.dlog.webapp.config.EasyCrudConfigPostgres;
 import org.dlog.webapp.config.LogsPersistConfig;
+import org.dlog.webapp.logs_persister.LogsPersistListener;
+import org.dlog.webapp.logs_persister.LogsPersistListenerNoOpImpl;
 import org.junit.jupiter.params.provider.Arguments;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
@@ -178,6 +180,12 @@ public final class LogsIndexTestContext implements AutoCloseable {
     LogsPersistConfig.class
   })
   static class DatabaseTestConfig {
+
+    /** The persister of these tests reports what it stored to nobody. */
+    @Bean
+    LogsPersistListener logsPersistListener() {
+      return LogsPersistListenerNoOpImpl.INSTANCE;
+    }
 
     @Bean
     DataSource dataSource(

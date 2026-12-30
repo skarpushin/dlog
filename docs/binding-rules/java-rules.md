@@ -15,17 +15,9 @@
 * Do not write code that has too much nesting (define separate methods/classes and call them) instead of just keep
   adding nesting. Avoid nesting levels for both types of brackets exceed 3.
 * Check method and constructor arguments, and object state, with Guava's `com.google.common.base.Preconditions`:
-  `checkNotNull` for nulls, `checkArgument` for argument values, `checkState` for object state. Every check carries a
-  message naming the argument, and a value check also includes the rejected value:
-
-  ```java
-  Preconditions.checkNotNull(start, "start must not be null");
-  Preconditions.checkArgument(start.isBefore(end), "start must be before end: " + start + " .. " + end);
-  ```
-
-  Do not hand-roll these checks: `if (...) throw new IllegalArgumentException/IllegalStateException` guards,
-  `Objects.requireNonNull`, Spring `Assert` and `AssertEx` are all forbidden for argument and state checks. Validation
-  of client input that must reach the caller as an error response is not a precondition check.
+  `checkArgument` for argument values or nulls, `checkState` for object state. Every check carries a
+  message naming the argument and the requirement, and a value check also includes the rejected value. Also: prefer to
+  group those preconditions together and on top of the constructor/method before any other code in there
 
 ## General
 
@@ -80,6 +72,15 @@
   duplicating.
 * SLAP: the statements of a method stay at one level of abstraction; a step of a lower level becomes a method
   of its own.
+
+### Additional design principles
+
+* Do not use Callable, Function, Supplier and other functional stuff as arguments of own methods. Define custom
+  interfaces instead and expect implementation of those interfaces to be provided. Reason: it is hard to perform static
+  code analysis of the code that uses functional primitives as Class fields or Method parameters. I.e. by looking at
+  method like `void pumpFileShardJson(FileShard fileShard, Function<String, Boolean> consumer);`, I couldn't quickly
+  tell what are the possible implementations for the second argument, I have to get call hierarchy and traverse it
+  manually -- this is very inconvenient.
 
 ## Logging
 

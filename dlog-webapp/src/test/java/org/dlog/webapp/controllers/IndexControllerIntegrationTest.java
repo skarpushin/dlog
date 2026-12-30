@@ -63,6 +63,7 @@ import org.dlog.webapp.db.validation.OwnCodePackageRowValidation;
 import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
 import org.dlog.webapp.logs_persister.FileShard;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
+import org.dlog.webapp.logs_persister.LogsPersistListenerNoOpImpl;
 import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.dlog.webapp.logs_persister.OwnCodePackages;
 import org.dlog.webapp.logs_persister.PersistedBytesCounter;
@@ -1644,6 +1645,7 @@ class IndexControllerIntegrationTest {
           logEventsRateCounter,
           exceptionHashCalculator,
           ownCodePackages,
+          LogsPersistListenerNoOpImpl.INSTANCE,
           2);
     }
 

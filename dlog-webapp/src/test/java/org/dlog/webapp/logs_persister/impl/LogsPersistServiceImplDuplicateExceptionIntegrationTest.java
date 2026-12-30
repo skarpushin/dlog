@@ -38,6 +38,7 @@ import org.dlog.webapp.db.dao.SpanRowParameterSourceBuilder;
 import org.dlog.webapp.db.rows.ExceptionHashRow;
 import org.dlog.webapp.logs_persister.ExceptionHashCalculator;
 import org.dlog.webapp.logs_persister.LogLinesIoService;
+import org.dlog.webapp.logs_persister.LogsPersistListenerNoOpImpl;
 import org.dlog.webapp.logs_persister.LogsPersistService;
 import org.dlog.webapp.logs_persister.OwnCodePackages;
 import org.dlog.webapp.logs_persister.PersistedBytesCounter;
@@ -257,6 +258,7 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
               ctx.getBean(LogEventsRateCounter.class),
               ctx.getBean(ExceptionHashCalculator.class),
               ctx.getBean(OwnCodePackages.class),
+              LogsPersistListenerNoOpImpl.INSTANCE,
               2);
       LogEventData eventB = exceptionEvent(traceB, spanB, exceptionClass, "second occurrence");
       coldCache.persist(eventB);
@@ -439,6 +441,7 @@ class LogsPersistServiceImplDuplicateExceptionIntegrationTest {
           logEventsRateCounter,
           exceptionHashCalculator,
           ownCodePackages,
+          LogsPersistListenerNoOpImpl.INSTANCE,
           2);
     }
   }

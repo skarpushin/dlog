@@ -7,9 +7,10 @@ import org.dlog.webapp.db.rows.SpanRow;
 
 /**
  * Renders the fragments of the traces index page which the log-contents search sends to the page
- * while it runs, see {@link LogSearchProgressRegistry}. The page includes the same fragments when
- * it renders itself, so every rendered fragment is the {@code <div>} or the row of the page as the
- * page would show it.
+ * while it runs, see {@link LogSearchProgressRegistry}, and which the stream of live updates sends
+ * to it, see {@link org.dlog.webapp.live_updates.LiveUpdatesRegistry}. The page includes the same
+ * fragments when it renders itself, so every rendered fragment is the {@code <div>} or the row of
+ * the page as the page would show it.
  */
 public interface IndexFragmentsRenderer {
 
@@ -32,12 +33,30 @@ public interface IndexFragmentsRenderer {
 
   /**
    * Renders the lines above the list of traces: what is shown and how far the log contents were
-   * searched.
+   * searched, and the switch which starts the live updates of the page.
+   *
+   * @param result the content of the page
+   * @param scanLimit the largest number of traces the log-contents search analyzes
+   * @param liveQuerySuffix the query string of the filters for the stream of live updates; {@code
+   *     null} when the page offers no live updates, which is the case on a page behind the first
+   *     one
+   */
+  String renderSummary(
+      SpansListDto result,
+      int scanLimit,
+      String liveQuerySuffix,
+      HttpServletRequest request,
+      HttpServletResponse response);
+
+  /**
+   * Renders the lines above the list of traces which change as the shown traces change: how many
+   * are shown and how far the log contents were searched. The switch of the live updates is not
+   * part of it, so that the stream can replace these lines while the page watches it.
    *
    * @param result the content of the page
    * @param scanLimit the largest number of traces the log-contents search analyzes
    */
-  String renderSummary(
+  String renderSummaryContent(
       SpansListDto result, int scanLimit, HttpServletRequest request, HttpServletResponse response);
 
   /**

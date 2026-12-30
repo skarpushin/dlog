@@ -97,6 +97,52 @@
             opacity: 0.8;
         }
 
+        /* the switch of the live updates of the page, right after the line which says how many
+           events are shown, because the stream changes that count. It is off whenever the page
+           loads, and stays disabled until the events of the trace are loaded, as the stream
+           continues behind them. While the page watches, its icon is filled and its label says so */
+        .live-toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 1px 9px;
+            border: 1px solid #C9ADA7;
+            border-radius: 4px;
+            background: transparent;
+            color: #F2E9E4;
+            font-size: 1em;
+            vertical-align: middle;
+            cursor: pointer;
+        }
+
+        .live-toggle:disabled {
+            opacity: 0.5;
+            cursor: default;
+        }
+
+        .live-toggle:not(:disabled):hover {
+            background-color: #F2E9E4;
+            border-color: #F2E9E4;
+            color: #22223B;
+        }
+
+        .live-toggle svg {
+            width: 14px;
+            height: 14px;
+            display: block;
+        }
+
+        .live-toggle .bolt {
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 2;
+            stroke-linejoin: round;
+        }
+
+        .live-toggle.is-live .bolt {
+            fill: currentColor;
+        }
+
         #spans-panel {
             margin: 6px 3px;
             padding: 6px 10px;
@@ -415,7 +461,18 @@
     <label><input type="checkbox" id="field-spanId" checked> spanId</label>
     <label><input type="checkbox" id="field-service" checked> service</label>
     <label><input type="checkbox" id="field-logger" checked> logger</label>
-    <span id="events-status"></span>
+        <span id="events-status"></span>
+        <!-- The switch of the live updates sits right after the line which says how many events are
+             shown. It is off whenever the page loads; the page enables it once the events of the
+             trace are loaded, because its stream continues behind them -->
+        <button type="button" id="live-updates-toggle" class="live-toggle" th:if="${traceId != null}"
+                disabled
+                th:data-live-url="@{/api/traces/{traceId}/live-updates(traceId=${traceId})} + ${focusSpanId != null ? '?span=' + focusSpanId + '&amp;recursive=' + recursive + '&amp;' : '?'} + 'after='"
+                title="Live updates are unavailable until the trace is loaded" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polygon class="bolt"
+                    points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg><span
+                    class="live-label">Live updates off</span>
+        </button>
 </div>
 
 <div id="spans-panel" style="display:none;">
@@ -469,7 +526,7 @@
         let spans = [];
         let events = [];
         const spanById = {};
-        const childrenOf = {};
+        let childrenOf = {};
         let roots = [];
         let selected = new Set();
         const exceptionsBySpan = {};
@@ -727,6 +784,8 @@
         }
 
         function buildTree() {
+            // the tree is built anew, which the live updates need: nothing of the tree before remains
+            childrenOf = {};
             indexSpans();
             spans.forEach(function (span) {
                 const parent = span.parentSpanId || '';
@@ -1149,6 +1208,174 @@
             return ret;
         }
 
+        // Live updates, see LiveUpdatesRestController. They are off whenever the page loads and no
+        // browser remembers them, so the user switches them on per page. The first event of the
+        // stream brings the page up to date: every span of the trace, and the events which were
+        // stored after the ones the page holds. Every later event carries the spans which were
+        // added or changed and the events which were stored since, ready to render: the page only
+        // shows what it receives. When the stream breaks, the browser connects again on its own
+        // and names the last event it received, so that the new stream continues behind it; when
+        // the server refuses the stream, or the session ended, the browser gives up and the switch
+        // says so
+        const LIVE_LABEL_OFF = 'Live updates off';
+        const LIVE_LABEL_ON = 'Live updates on';
+        const LIVE_LABEL_FAILED = 'Live updates failed';
+        const LIVE_TITLE_OFF = 'New events are not shown as they arrive. Click to show them';
+        const LIVE_TITLE_ON = 'New events are shown as they arrive. Click to stop';
+        const LIVE_TITLE_FAILED = 'Live updates are off because the server refused them. Click to try again';
+        const liveToggle = document.getElementById('live-updates-toggle');
+        let liveStream = null;
+
+        function showLiveState(label, title, isLive) {
+            liveToggle.querySelector('.live-label').textContent = label;
+            liveToggle.setAttribute('title', title);
+            liveToggle.setAttribute('aria-pressed', isLive ? 'true' : 'false');
+            liveToggle.classList.toggle('is-live', isLive);
+        }
+
+        // the stream continues behind the events the page holds, so the switch waits for them
+        function enableLiveUpdates() {
+            liveToggle.disabled = false;
+            showLiveState(LIVE_LABEL_OFF, LIVE_TITLE_OFF, false);
+        }
+
+        function isScrolledToBottom() {
+            return window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+        }
+
+        function countShownEvents() {
+            let shown = 0;
+            events.forEach(function (event) {
+                if (selected.has(event.spanId || '(no span)')) {
+                    shown++;
+                }
+            });
+            return shown;
+        }
+
+        // shows the events which arrived behind the ones shown, without rendering the rest again
+        function appendEvents(fromIndex) {
+            let html = '';
+            for (let i = fromIndex; i < events.length; i++) {
+                const event = events[i];
+                if (selected.has(event.spanId || '(no span)')) {
+                    html += eventHtml(event, i);
+                }
+            }
+            eventsEl.insertAdjacentHTML('beforeend', html);
+            eventsStatus.textContent = 'Showing ' + countShownEvents() + ' of ' + events.length + ' events';
+        }
+
+        function applyLiveChanges(event) {
+            const changes = JSON.parse(event.data);
+            const wasAtBottom = isScrolledToBottom();
+            let treeChanged = false;
+            let selectionChanged = false;
+            changes.spans.forEach(function (item) {
+                const span = item.span;
+                const known = spanById[span.id];
+                if (known && !known.synthetic) {
+                    // a span the page knows: its header as it is now, with its finish time
+                    Object.assign(known, span);
+                } else {
+                    // a new span, or the header of a span which the page only knew from its events
+                    spanById[span.id] = span;
+                    if (known) {
+                        spans[spans.indexOf(known)] = span;
+                    } else {
+                        spans.push(span);
+                    }
+                    if (item.selected && !selected.has(span.id)) {
+                        selected.add(span.id);
+                        selectionChanged = true;
+                    }
+                }
+                treeChanged = true;
+            });
+            Object.assign(exceptionsBySpan, changes.exceptionIdsBySpanId);
+            const firstNewEvent = events.length;
+            changes.events.forEach(function (item) {
+                events.push(item.event);
+                if (item.exceptionId) {
+                    exceptionsBySpan[item.event.spanId || '(no span)'] = item.exceptionId;
+                }
+            });
+            // the page keeps to its limit; past it, the raw view takes over, as when the page loads
+            if (events.length > MAX_EVENTS) {
+                showNotice(tooBigNotice({count: events.length, bytes: 0}));
+                stopLiveUpdates();
+                return;
+            }
+            // an event whose span has no header yet still needs its entry in the tree
+            const spansBefore = spans.length;
+            addUnknownSpans();
+            if (spans.length > spansBefore) {
+                treeChanged = true;
+            }
+            if (treeChanged) {
+                buildTree();
+                renderSpanTree();
+            }
+            if (selectionChanged || eventsEl.querySelector('.all-hidden-hint')) {
+                renderEvents();
+            } else {
+                appendEvents(firstNewEvent);
+            }
+            // a reader who reached the end of the events stays at the end
+            if (wasAtBottom) {
+                window.scrollTo(0, document.documentElement.scrollHeight);
+            }
+        }
+
+        function startLiveUpdates() {
+            if (!window.EventSource) {
+                showLiveState(LIVE_LABEL_FAILED, LIVE_TITLE_FAILED, false);
+                return;
+            }
+            // the stream continues behind the events the page holds
+            const source = new EventSource(liveToggle.getAttribute('data-live-url') + events.length);
+            liveStream = source;
+            showLiveState(LIVE_LABEL_ON, LIVE_TITLE_ON, true);
+            source.addEventListener('changes', applyLiveChanges);
+            source.onerror = function () {
+                // a stream which was switched off reports its end as well
+                if (source !== liveStream) {
+                    return;
+                }
+                if (source.readyState === EventSource.CLOSED) {
+                    source.close();
+                    liveStream = null;
+                    showLiveState(LIVE_LABEL_FAILED, LIVE_TITLE_FAILED, false);
+                }
+            };
+        }
+
+        function stopLiveUpdates() {
+            liveStream.close();
+            liveStream = null;
+            showLiveState(LIVE_LABEL_OFF, LIVE_TITLE_OFF, false);
+        }
+
+        // a page which could not identify its trace renders no switch
+        if (liveToggle) {
+            liveToggle.addEventListener('click', function () {
+                if (liveStream) {
+                    stopLiveUpdates();
+                } else {
+                    startLiveUpdates();
+                }
+            });
+        }
+
+        // a page restored from the back-forward cache holds a stream which died with the page:
+        // the updates start again, and the new stream brings the page up to date
+        window.addEventListener('pageshow', function (event) {
+            if (event.persisted && liveStream) {
+                liveStream.close();
+                startLiveUpdates();
+            }
+        });
+
         function init() {
             if (!traceId) {
                 showNotice('<span class="notice-error">Couldn\'t identify Trace ID for this span.</span> '
@@ -1181,6 +1408,7 @@
                     renderSpanTree();
                     renderEvents();
                     wireSelection();
+                    enableLiveUpdates();
                 })
                 .catch(function (error) {
                     if (error instanceof TooBigError) {

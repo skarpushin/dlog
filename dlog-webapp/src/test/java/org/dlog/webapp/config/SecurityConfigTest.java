@@ -23,6 +23,7 @@ import org.dlog.webapp.controllers.TraceController;
 import org.dlog.webapp.controllers.TraceLogsController;
 import org.dlog.webapp.db.rest.TraceExceptionsRestController;
 import org.dlog.webapp.db.rest.TraceSpansRestController;
+import org.dlog.webapp.live_updates.LiveUpdatesRestController;
 import org.dlog.webapp.security.DLogRoles;
 import org.dlog.webapp.traces_index.LogSearchProgressRestController;
 import org.junit.jupiter.api.AfterAll;
@@ -149,6 +150,7 @@ class SecurityConfigTest {
         List.of(
             ExceptionsController.class,
             IndexController.class,
+            LiveUpdatesRestController.class,
             LogSearchProgressRestController.class,
             MetricsController.class,
             TraceController.class,
