@@ -51,7 +51,11 @@ if [ ! -f "$APP_JAR" ]; then
   echo "ERROR: $APP_JAR not found. Run the script without --skip-maven" >&2
   exit 1
 fi
-if ! unzip -l "$APP_JAR" 2>/dev/null | grep -q "postgresql"; then
+# Searched off a captured listing, not through a pipe: under `set -o pipefail` the early exit
+# of `grep -q` kills the still-writing `unzip` with SIGPIPE and the pipeline reports 141
+# although the driver was found.
+APP_JAR_LISTING="$(unzip -l "$APP_JAR" 2>/dev/null || true)"
+if ! grep -q "postgresql" <<<"$APP_JAR_LISTING"; then
   echo "ERROR: $APP_JAR does not contain the PostgreSQL driver." >&2
   echo "       It is probably stale - run the script without --skip-maven" >&2
   exit 1
