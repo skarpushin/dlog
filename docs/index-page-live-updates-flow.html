@@ -1,0 +1,1286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>DLog · How the index page shows new traces as they arrive</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --bg: #f3f5f8;
+  --surface: #ffffff;
+  --surface-2: #f7f9fc;
+  --text: #1b2129;
+  --muted: #5b6675;
+  --border: #d7dde5;
+  --code-bg: #eef2f7;
+  --accent: #d9480f;
+  --accent-soft: #fff0e6;
+  --focus: #1c7ed6;
+  --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .06);
+
+  --c-browser: #2b66c9;  --c-browser-tx: #173f8a;  --z-browser-bg: #e9f1fc; --z-browser-bd: #b9d0f2;
+  --c-net:    #c26f14;  --c-net-tx:    #7d4708;  --z-net-bg: #fdf2df;    --z-net-bd: #eccf9c;
+  --c-server: #267c4d;  --c-server-tx: #155a35;  --z-server-bg: #e7f4ec; --z-server-bd: #b2d9c2;
+  --c-store:  #0b7285;  --c-store-tx:  #08515f;
+  --edge: #96a0af;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1116; --surface: #171b22; --surface-2: #1d222a; --text: #e4e8ee; --muted: #9aa5b4; --border: #2b323d;
+    --code-bg: #1d232c; --accent: #ff8a3d; --accent-soft: #3a2210; --focus: #74c0fc; --shadow: none;
+    --c-browser: #74a9ff; --c-browser-tx: #a9c9ff; --z-browser-bg: #121b2c; --z-browser-bd: #29406b;
+    --c-net: #ffa94d; --c-net-tx: #ffc078; --z-net-bg: #2a2010; --z-net-bd: #6b4a1c;
+    --c-server: #63d391; --c-server-tx: #96e9b4; --z-server-bg: #10241a; --z-server-bd: #255c3c;
+    --c-store: #3bc9db; --c-store-tx: #86e5f0;
+    --edge: #5a6473;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+code, kbd, pre { font-family: var(--mono); }
+code { font-size: .9em; background: var(--code-bg); padding: .08em .35em; border-radius: 4px; }
+pre {
+  margin: 0; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--code-bg); overflow: auto; font-size: 12.5px; line-height: 1.5; tab-size: 2;
+}
+pre code { background: none; padding: 0; font-size: inherit; }
+h1, h2, h3 { line-height: 1.25; margin: 0; }
+h2 { font-size: 22px; }
+h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+p { margin: 0; }
+a { color: inherit; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.skip { position: absolute; left: -999px; top: 8px; background: var(--surface); padding: 6px 12px; border-radius: 6px; z-index: 5; }
+.skip:focus { left: 8px; }
+
+.wrap { max-width: 1600px; margin: 0 auto; padding: 0 24px 56px; }
+.page-head { padding: 28px 0 18px; }
+.page-head h1 { font-size: 28px; letter-spacing: -.01em; }
+.page-head .lead { margin-top: 8px; max-width: 980px; color: var(--muted); font-size: 16px; }
+.toc { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.toc a {
+  text-decoration: none; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); font-size: 13.5px;
+}
+.toc a:hover { border-color: var(--focus); color: var(--focus); }
+
+section.card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: var(--shadow); padding: 20px; margin-top: 20px; scroll-margin-top: 16px;
+}
+section.card > .sec-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin-bottom: 14px; }
+section.card > .sec-head p { color: var(--muted); max-width: 820px; }
+
+/* ---------- explore: diagram + panel ---------- */
+.modebar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.modebar button {
+  border: 1px solid var(--border); background: var(--surface-2); padding: 6px 14px; border-radius: 8px;
+  cursor: pointer; font-weight: 600; font-size: 13.5px;
+}
+.modebar button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.modebar .spacer { flex: 1; }
+.modebar .hint { align-self: center; color: var(--muted); font-size: 13px; }
+.explore-grid { display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 20px; align-items: start; }
+/* Grid items must be allowed to shrink below the min width of what they contain, otherwise the
+   page itself gets a horizontal scrollbar on narrow screens instead of the containers scrolling. */
+.explore-grid > *, .two-col > * { min-width: 0; }
+.diagram-scroll { overflow-x: auto; border-radius: 10px; }
+#flow-svg { display: block; width: 100%; min-width: 780px; height: auto; aspect-ratio: 1100 / 872; font-family: var(--sans); }
+.panel {
+  position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px 18px;
+}
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.p-kicker { font-family: var(--mono); font-size: 12px; color: var(--muted); word-break: break-word; }
+.p-title { font-size: 19px; margin-top: 2px; }
+.p-sum { margin-top: 8px; }
+.panel h3 { margin: 16px 0 6px; }
+.panel ul, .panel ol { margin: 0; padding-left: 20px; }
+.panel li { margin: 5px 0; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 5px 12px; margin: 0; font-size: 14px; }
+.facts dt { font-weight: 600; white-space: nowrap; }
+.facts dd { margin: 0; }
+.p-code { margin-top: 8px; }
+.p-see { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); }
+.p-see > span { font-size: 13px; color: var(--muted); }
+.link-btn, .close-btn {
+  border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 3px 11px;
+  cursor: pointer; font-size: 13px;
+}
+.link-btn:hover { border-color: var(--accent); color: var(--accent); }
+.close-btn { padding: 2px 10px; font-size: 14px; line-height: 1.3; }
+.legend { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 14px; }
+.legend li { display: flex; gap: 10px; align-items: flex-start; }
+.sw { flex: none; width: 18px; height: 12px; border-radius: 3px; margin-top: 4px; border: 1.5px solid var(--c); background: var(--surface); }
+.stages { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.stages button {
+  width: 100%; text-align: left; border: 1px solid var(--border); background: var(--surface); border-radius: 8px;
+  padding: 7px 10px; cursor: pointer; display: flex; gap: 10px; align-items: baseline;
+}
+.stages button:hover { border-color: var(--accent); }
+.stages .n { flex: none; font-weight: 700; color: var(--accent); width: 1.1em; }
+
+/* ---------- walkthrough (inside the panel) ---------- */
+.wt-chapters { display: flex; flex-wrap: wrap; gap: 6px; }
+.wt-chapters button {
+  border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 3px 11px;
+  cursor: pointer; font-size: 12.5px;
+}
+.wt-chapters button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.wt-step { margin-top: 12px; }
+.wt-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.wt-where { font-family: var(--mono); text-align: right; }
+.wt-caption { margin-top: 4px; }
+.wt-state { display: grid; gap: 8px; margin-top: 12px; }
+.st { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.st-h { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.st pre { border: none; background: transparent; padding: 2px 0 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0; font-size: 12.5px; }
+.kv dt { font-family: var(--mono); color: var(--muted); }
+.kv dd { margin: 0; font-family: var(--mono); word-break: break-all; }
+.kv dd.off { color: var(--muted); }
+.kv dd.on { color: var(--c-server); font-weight: 600; }
+.wt-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; }
+.wt-nav button {
+  border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 5px 13px; cursor: pointer;
+}
+.wt-nav button:disabled { opacity: .45; cursor: default; }
+.wt-dots { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+.wt-dots button { width: 11px; height: 11px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-2); cursor: pointer; }
+.wt-dots button[aria-current="true"] { background: var(--accent); border-color: var(--accent); }
+.wt-keys { margin-top: 8px; font-size: 12px; color: var(--muted); }
+
+/* ---------- SVG diagram ---------- */
+.band { stroke-width: 1; }
+.band.browser { fill: var(--z-browser-bg); stroke: var(--z-browser-bd); }
+.band.net { fill: var(--z-net-bg); stroke: var(--z-net-bd); }
+.band.server { fill: var(--z-server-bg); stroke: var(--z-server-bd); }
+.band-label { font-size: 12px; font-weight: 700; letter-spacing: .09em; }
+.band.browser + .band-label { fill: var(--c-browser-tx); }
+.band.server + .band-label { fill: var(--c-server-tx); }
+.caption { font-size: 11.5px; fill: var(--muted); }
+.edge path { fill: none; stroke: var(--edge); stroke-width: 1.6; }
+.edge path.arrows { marker-end: url(#arrow); }
+.node { cursor: pointer; }
+.node .box { fill: var(--surface); stroke: var(--c); stroke-width: 1.5; transition: stroke-width .12s; }
+.node .t { font-size: 15.5px; font-weight: 650; fill: var(--c-tx); }
+.node .s { font-size: 12.2px; fill: var(--muted); }
+.node:hover .box, .node:focus-visible .box { stroke-width: 2.8; }
+.node.n-browser { --c: var(--c-browser); --c-tx: var(--c-browser-tx); }
+.node.n-net { --c: var(--c-net); --c-tx: var(--c-net-tx); }
+.node.n-server { --c: var(--c-server); --c-tx: var(--c-server-tx); }
+.node.n-store { --c: var(--c-store); --c-tx: var(--c-store-tx); }
+.node.chip .box { stroke-width: 1; }
+.node.chip .t { font-size: 11.6px; }
+/* A note is an annotation which opens a panel like a box: its border is dashed to tell it apart. */
+.note .box { fill: transparent; stroke-width: 1; stroke-dasharray: 4 3; }
+.note .t { font-size: 12.5px; font-weight: 650; fill: var(--c-server-tx); }
+.note .s { font-size: 11.6px; fill: var(--muted); }
+.note.n-browser .t { fill: var(--c-browser-tx); }
+#flow-svg.has-sel .node:not(.sel):not(.lit):not(.keep) { opacity: .32; }
+#flow-svg.has-sel .node.sel { opacity: 1; }
+#flow-svg.has-sel .edge:not(.lit) { opacity: .18; }
+#flow-svg.has-sel .caption { opacity: .5; }
+.node.sel .box, .node.lit .box { stroke: var(--accent); stroke-width: 3; }
+.node.sel .t, .node.lit .t { fill: var(--accent); }
+.edge.lit path { stroke: var(--accent); stroke-width: 2.6; }
+.edge.lit path.arrows { marker-end: url(#arrow-lit); }
+.node, .edge, .caption, .note { transition: opacity .18s; }
+.wt-on .edge.lit path.arrows { stroke-dasharray: 7 5; animation: flow .55s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -12; } }
+@media (prefers-reduced-motion: reduce) { .wt-on .edge.lit path.arrows { animation: none; } }
+
+/* ---------- tables ---------- */
+.tbl-wrap { overflow-x: auto; }
+table.tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 760px; }
+.tbl th, .tbl td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.tbl th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; background: var(--surface-2); }
+.tbl td code { white-space: nowrap; }
+.tbl td.code-cell code { white-space: normal; }
+.tbl tr:last-child td { border-bottom: none; }
+.note-p { margin-top: 12px; padding: 9px 12px; border-left: 3px solid var(--c-net); background: var(--surface-2); border-radius: 0 8px 8px 0; font-size: 13.5px; }
+.two-col { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(320px, 1.25fr); gap: 20px; align-items: start; }
+footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
+
+@media (max-width: 1250px) {
+  .explore-grid, .two-col { grid-template-columns: 1fr; }
+  .panel { position: static; max-height: none; }
+}
+@media (max-width: 640px) {
+  .wrap { padding: 0 12px 32px; }
+  .page-head h1 { font-size: 23px; }
+  section.card { padding: 14px; }
+}
+@media print {
+  .modebar, .toc, .skip { display: none; }
+  .panel { position: static; max-height: none; }
+  section.card { break-inside: avoid; box-shadow: none; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#flow">Skip to the diagram</a>
+<div class="wrap">
+
+<header class="page-head">
+  <h1>How the index page shows new traces as they arrive</h1>
+  <p class="lead">
+    This page maps the live updates of the traces index page of the Web UI: what the browser opens when the user
+    switches them on, how the server learns that a trace was stored, how it decides whether that trace fits the
+    filters of the page, and how the table changes without the page being loaded again. Click any box to read what
+    happens there.
+  </p>
+  <nav class="toc" aria-label="Page sections">
+    <a href="#flow">Diagram</a>
+    <a href="#flow" data-mode="walk">Follow a trace to the table</a>
+    <a href="#events">What the stream carries</a>
+    <a href="#rules">Which traces reach the table</a>
+    <a href="#limits">Limits</a>
+    <a href="log-events-flow.html">How a log event travels</a>
+    <a href="trace-page-live-updates-flow.html">Live updates of the trace page</a>
+  </nav>
+</header>
+
+<main>
+<section id="flow" class="card" aria-label="Diagram of the live updates of the index page">
+  <div class="modebar">
+    <button type="button" id="mode-explore" aria-pressed="true">Explore</button>
+    <button type="button" id="mode-walk" aria-pressed="false">Follow a trace to the table</button>
+    <span class="spacer"></span>
+    <span class="hint" id="mode-hint">Click a box, or one of the smaller steps inside it.</span>
+  </div>
+  <div class="explore-grid">
+    <div class="diagram-col">
+      <div class="diagram-scroll">
+        <svg id="flow-svg" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Diagram of the live updates of the traces index page"></svg>
+      </div>
+    </div>
+    <aside class="panel" id="panel" aria-live="polite"></aside>
+  </div>
+</section>
+
+<section id="events" class="card" aria-labelledby="events-title">
+  <div class="sec-head">
+    <h2 id="events-title">What the stream carries</h2>
+    <p>
+      The stream carries two kinds of event. Each one is JSON, written with Gson, and each one holds HTML which the
+      server rendered. An update which finds nothing to change sends no event.
+    </p>
+  </div>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead>
+        <tr><th>Event</th><th>When it goes out</th><th>What it carries</th><th>What the page does</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>sync</code></td>
+          <td>As the first event of every stream.</td>
+          <td><code>rowsHtml</code>, <code>summaryHtml</code> and <code>footerHtml</code>: the page as the server renders it at that moment.</td>
+          <td>It replaces the rows of the table, the lines above the table and the footer.</td>
+        </tr>
+        <tr>
+          <td><code>rows</code></td>
+          <td>After every update which changes the table.</td>
+          <td><code>insertedRowsHtml</code>, <code>removedSpanIds</code>, <code>removedBottomRows</code>, <code>summaryHtml</code> and <code>footerHtml</code>.</td>
+          <td>It removes the rows which <code>removedSpanIds</code> names, puts the rendered rows on top of the table, removes as many rows at the bottom as <code>removedBottomRows</code> says, and replaces the lines above the table and the footer.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note-p">
+    The stream has no timeout. It ends when the page goes away, and when the server ends it because the page fell
+    behind. In both cases the browser connects again, unless the server refused the stream.
+  </p>
+</section>
+
+<section id="rules" class="card" aria-labelledby="rules-title">
+  <div class="sec-head">
+    <h2 id="rules-title">Which traces reach the table</h2>
+    <p>
+      The persister tells the page which span rows it wrote. Whether a written row is shown is decided by the
+      database: the page asks, with the query of the page, which of those rows the filters select. What a reload of
+      the page would show is what the stream shows.
+    </p>
+  </div>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead>
+        <tr><th>Situation</th><th>What the update does</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>A written row fits the filters, and the table does not show it.</td><td>The row goes on top of the table. When the table is full, as many rows leave it at the bottom as arrive.</td></tr>
+        <tr><td>A written row fits the filters, and the table shows it already.</td><td>The row moves to the top with its new values. The table keeps its size.</td></tr>
+        <tr><td>The table shows a written row which the filters select no longer.</td><td>The row leaves the table.</td></tr>
+        <tr><td>More rows fit than a page holds.</td><td>Only as many rows arrive as a page holds.</td></tr>
+        <tr><td>A written row does not fit the filters, and the table does not show it.</td><td>Nothing happens. No event goes out.</td></tr>
+        <tr><td>The page searches the log contents.</td><td>A row which the other filters select is a candidate. It arrives when the events which the persister just stored contain the text, or when the lines which were stored before contain it. Those lines are read once per trace.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note-p">
+    A trace which starts without an exception stays away from a page which lists exceptions only. When the same span
+    logs an exception, its row changes, and the deferred write of that row makes the trace appear.
+  </p>
+</section>
+
+<section id="limits" class="card" aria-labelledby="limits-title">
+  <div class="sec-head">
+    <h2 id="limits-title">Limits</h2>
+    <p>These values are constants of the code and of the templates of the Web UI. None of them is a property.</p>
+  </div>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead>
+        <tr><th>What</th><th>Value</th><th>Where it comes from</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>The switch when the page loads</td><td>Off. No browser remembers its state.</td><td>The script of the page sets no cookie.</td></tr>
+        <tr><td>Where the switch is offered</td><td>On the first page only. While a <code>Log contains</code> search runs, the lines which end the search bring it.</td><td><code>IndexController</code> and <code>traces-index-fragments.html</code></td></tr>
+        <tr><td>The shortest time between two updates of one page</td><td>500 ms</td><td><code>LiveUpdatesRegistryImpl.BATCH_INTERVAL_MILLIS</code></td></tr>
+        <tr><td>The changes a page collects between two updates</td><td>10 000. Above that, the stream ends instead of an update.</td><td><code>LiveUpdatesRegistryImpl.MAX_PENDING_CHANGES</code></td></tr>
+        <tr><td>The threads which send the updates</td><td>4, named <code>dlog-live-N</code></td><td><code>LiveUpdatesConfig.liveUpdatesExecutor</code></td></tr>
+        <tr><td>Several server instances</td><td>Not covered. A page updates from the instance which stores the event.</td><td>The persister reports to the registry of its own instance.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+</main>
+
+<footer>
+  The default values are those of the shipped code and configuration, and the class names refer to
+  <code>dlog-webapp</code>.
+</footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* The engine of this page is the engine of log-events-flow.html: the diagram is built from the
+     tables below, the panel shows the text of INFO, and the walkthrough steps light boxes. */
+
+  /* ================================================================== *
+   * Overview diagram: geometry in SVG user units (1100 x 872)
+   * ================================================================== */
+  const NS = 'http://www.w3.org/2000/svg';
+  const BANDS = [
+    { id: 'browser', x: 12, y: 12, w: 1076, h: 236, label: 'BROWSER  ·  the traces index page', lx: 28, ly: 33 },
+    { id: 'net', x: 12, y: 260, w: 1076, h: 104 },
+    { id: 'server', x: 12, y: 376, w: 1076, h: 484, label: 'DLOG SERVER  ·  dlog-webapp', lx: 28, ly: 397 }
+  ];
+  const CAPTIONS = [
+    { x: 40, y: 53, text: '1 · The page loads with the live updates off. The user switches them on.' },
+    { x: 288, y: 425, text: '2 · The stream opens and brings the table up to date.' },
+    { x: 1056, y: 425, text: '3 · The persister reports what it stored.', anchor: 'end' }
+  ];
+  const NODES = [
+    { id: 'page', cls: 'n-browser', x: 40, y: 64, w: 214, h: 84, title: 'Index page', lines: ['GET / · IndexController', 'the switch: first page only'] },
+    { id: 'switch', cls: 'n-browser', x: 270, y: 64, w: 214, h: 84, title: 'Live updates switch', lines: ['off whenever the page loads,', 'the state is saved nowhere'] },
+    { id: 'script', cls: 'n-browser', x: 500, y: 64, w: 294, h: 84, title: 'Page script · EventSource' },
+    { id: 'table', cls: 'n-browser', x: 810, y: 64, w: 250, h: 84, title: 'Table and lines', lines: ['#trace-rows, #index-summary-content,', '#index-footer · filled by the stream'] },
+    { id: 'stream', cls: 'n-net', x: 40, y: 276, w: 1020, h: 72, title: 'Stream · GET /api/traces-index/live-updates?<filters>' },
+    { id: 'controller', cls: 'n-server', x: 40, y: 440, w: 232, h: 72, title: 'Stream controller', lines: ['LiveUpdatesRestController', 'builds the filters of the page'] },
+    { id: 'registry', cls: 'n-server', x: 288, y: 440, w: 232, h: 72, title: 'Registry', lines: ['LiveUpdatesRegistryImpl', 'one watch per open page'] },
+    { id: 'watch', cls: 'n-server', x: 536, y: 440, w: 250, h: 72, title: 'Page watch', lines: ['IndexPageWatch · holds the table', 'one update per 500 ms at most'] },
+    { id: 'executor', cls: 'n-server', x: 802, y: 440, w: 258, h: 72, title: 'Updates executor', lines: ['four threads named dlog-live-N,', 'one update per page at a time'] },
+    { id: 'persister', cls: 'n-server', x: 40, y: 556, w: 232, h: 84, title: 'Persister' },
+    { id: 'select', cls: 'n-server', x: 288, y: 556, w: 232, h: 72, title: 'Row selection', lines: ['findSpansAmong: the page query', 'selects among the written rows'] },
+    { id: 'logtext', cls: 'n-server', x: 536, y: 556, w: 250, h: 72, title: 'Log contains filter', lines: ['while it is set: the stored events,', 'then the lines read once per trace'] },
+    { id: 'render', cls: 'n-server', x: 802, y: 556, w: 258, h: 72, title: 'Fragments renderer', lines: ['IndexFragmentsRenderer', 'rows, summary and footer'] },
+    { id: 'db', cls: 'n-store', x: 40, y: 672, w: 232, h: 72, title: 'Database', lines: ['table spans · one row per span', 'the row decides, not the report'] },
+    { id: 'disk', cls: 'n-store', x: 536, y: 672, w: 250, h: 72, title: 'Disk', lines: ['file shards with the lines of the traces', 'read only for a Log contains search'] }
+  ];
+  const CHIPS = [
+    { id: 'script-sync', parent: 'script', x: 510, y: 114, w: 86, h: 28, title: 'apply sync' },
+    { id: 'script-rows', parent: 'script', x: 604, y: 114, w: 86, h: 28, title: 'apply rows' },
+    { id: 'script-error', parent: 'script', x: 698, y: 114, w: 86, h: 28, title: 'on failure' },
+    { id: 'stream-sync', parent: 'stream', x: 52, y: 318, w: 496, h: 28, title: 'event: sync · the page as the server renders it now' },
+    { id: 'stream-rows', parent: 'stream', x: 552, y: 318, w: 496, h: 28, title: 'event: rows · what changed since the last update' },
+    { id: 'persister-events', parent: 'persister', x: 50, y: 606, w: 104, h: 28, title: 'events stored' },
+    { id: 'persister-rows', parent: 'persister', x: 162, y: 606, w: 100, h: 28, title: 'rows written' }
+  ];
+  const NOTES = [
+    { id: 'note-render', cls: 'n-browser', x: 40, y: 172, w: 460, h: 56, title: 'The page computes nothing', lines: ['the server renders every row and line, the script only inserts them'] },
+    { id: 'note-new', cls: 'n-server', x: 288, y: 672, w: 232, h: 72, title: 'A new trace appears at once', lines: ['its first event inserts its row,', 'and the persister reports the row'] },
+    { id: 'note-changed', cls: 'n-server', x: 802, y: 672, w: 258, h: 72, title: 'A changed row appears later', lines: ['its deferred write lands 2 to 4 s after', 'the last event, 60 s at the latest'] },
+    { id: 'note-overflow', cls: 'n-server', x: 40, y: 768, w: 500, h: 72, title: 'The stream ends instead of an update when the page falls behind', lines: ['more than 10 000 changes are pending, or an update failed;', 'the browser connects again, and the new stream brings the page up to date'] },
+    { id: 'note-instances', cls: 'n-server', x: 556, y: 768, w: 504, h: 72, title: 'Several server instances are not covered', lines: ['the persister reports only on the instance which stored', 'the event, so the pages of that instance are the ones which update'] }
+  ];
+  const EDGES = [
+    { from: ['page'], to: ['switch'], segs: [[[254, 106], [270, 106]]] },
+    { from: ['switch'], to: ['script'], segs: [[[484, 106], [500, 106]]] },
+    { from: ['script', 'script-sync', 'script-rows'], to: ['table'], segs: [[[794, 106], [810, 106]]] },
+    { from: ['script'], to: ['stream'], segs: [[[620, 148], [620, 276]]] },
+    { from: ['stream', 'stream-sync', 'stream-rows'], to: ['script'], segs: [[[680, 276], [680, 148]]] },
+    { from: ['stream'], to: ['controller'], segs: [[[156, 348], [156, 440]]] },
+    { from: ['controller'], to: ['registry'], segs: [[[272, 476], [288, 476]]] },
+    { from: ['registry'], to: ['watch'], segs: [[[520, 476], [536, 476]]] },
+    { from: ['watch'], to: ['executor'], segs: [[[786, 476], [802, 476]]] },
+    { from: ['watch'], to: ['select'], segs: [[[560, 512], [560, 534], [404, 534], [404, 556]]] },
+    { from: ['persister', 'persister-rows', 'persister-events'], to: ['registry'], segs: [[[156, 556], [156, 534], [330, 534], [330, 512]]] },
+    { from: ['persister', 'persister-rows'], to: ['db'], segs: [[[156, 640], [156, 672]]] },
+    { from: ['select'], to: ['logtext'], segs: [[[520, 592], [536, 592]]] },
+    { from: ['logtext'], to: ['render'], segs: [[[786, 592], [802, 592]]] },
+    { from: ['select'], to: ['db'], segs: [[[330, 628], [330, 650], [230, 650], [230, 672]]] },
+    { from: ['logtext'], to: ['disk'], segs: [[[661, 628], [661, 672]]] },
+    { from: ['render'], to: ['stream'], segs: [[[1060, 592], [1074, 592], [1074, 312], [1060, 312]]] }
+  ];
+
+  const svg = document.getElementById('flow-svg');
+  const panel = document.getElementById('panel');
+  const byId = {};
+  const parentOf = {};
+  CHIPS.forEach(c => { parentOf[c.id] = c.parent; });
+
+  function svgEl(tag, attrs) {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) { e.setAttribute(k, attrs[k]); }
+    return e;
+  }
+  function addText(parent, x, y, cls, str, anchor) {
+    const t = svgEl('text', { x: x, y: y, class: cls });
+    if (anchor) { t.setAttribute('text-anchor', anchor); }
+    t.textContent = str;
+    parent.appendChild(t);
+    return t;
+  }
+  /* Shrinks the font of a text until it fits into maxWidth user units. */
+  function fitText(t, maxWidth) {
+    let size = parseFloat(getComputedStyle(t).fontSize);
+    let len = t.getComputedTextLength();
+    while (len > maxWidth && size > 9) {
+      size -= 0.5;
+      t.style.fontSize = size + 'px';
+      len = t.getComputedTextLength();
+    }
+  }
+  function labelBox(g, n) {
+    const compact = n.h <= 56;
+    addText(g, n.x + 12, n.y + (compact ? 21 : 22), 't', n.title);
+    const step = compact ? 14 : 15;
+    let y = n.y + (compact ? 41 : (n.lines && n.lines.length > 1 ? 42 : 44));
+    (n.lines || []).forEach(line => {
+      addText(g, n.x + 12, y, 's', line);
+      y += step;
+    });
+  }
+  /* Must run while the box is in the document: a detached text has no measured width. */
+  function fitNode(g, n) {
+    fitText(g.querySelector('.t'), n.w - (n.parent ? 10 : 24));
+    g.querySelectorAll('.s').forEach(t => fitText(t, n.w - 22));
+  }
+
+  function buildDiagram() {
+    svg.setAttribute('viewBox', '0 0 1100 872');
+
+    const defs = svgEl('defs');
+    [['arrow', 'var(--edge)'], ['arrow-lit', 'var(--accent)']].forEach(m => {
+      const marker = svgEl('marker', { id: m[0], viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '8', markerHeight: '8', markerUnits: 'userSpaceOnUse', orient: 'auto' });
+      const p = svgEl('path', { d: 'M0 0 L10 5 L0 10 z' });
+      p.style.fill = m[1];
+      marker.appendChild(p);
+      defs.appendChild(marker);
+    });
+    svg.appendChild(defs);
+
+    const gBands = svgEl('g');
+    BANDS.forEach(b => {
+      gBands.appendChild(svgEl('rect', { class: 'band ' + b.id, x: b.x, y: b.y, width: b.w, height: b.h, rx: 12 }));
+      if (b.label) { addText(gBands, b.lx, b.ly, 'band-label', b.label); }
+    });
+    CAPTIONS.forEach(c => addText(gBands, c.x, c.y, 'caption', c.text, c.anchor));
+    svg.appendChild(gBands);
+
+    const gEdges = svgEl('g');
+    EDGES.forEach(e => {
+      const g = svgEl('g', { class: 'edge', 'data-from': e.from.join(' '), 'data-to': e.to.join(' ') });
+      e.segs.forEach((pts, i) => {
+        const last = i === e.segs.length - 1;
+        g.appendChild(svgEl('path', { class: last ? 'arrows' : '', d: 'M' + pts.map(p => p.join(' ')).join(' L') }));
+      });
+      gEdges.appendChild(g);
+    });
+    svg.appendChild(gEdges);
+
+    NOTES.forEach(n => {
+      const g = svgEl('g', {
+        class: 'node note ' + n.cls, 'data-node': n.id, tabindex: '0', role: 'button',
+        'aria-label': n.title, 'aria-pressed': 'false'
+      });
+      g.appendChild(svgEl('rect', { class: 'box', x: n.x, y: n.y, width: n.w, height: n.h, rx: 9 }));
+      labelBox(g, n);
+      svg.appendChild(g);
+      fitNode(g, n);
+      byId[n.id] = g;
+    });
+
+    NODES.concat(CHIPS).forEach(n => {
+      const g = svgEl('g', {
+        class: 'node ' + (n.parent ? NODES.find(p => p.id === n.parent).cls : n.cls) + (n.parent ? ' chip' : ''),
+        'data-node': n.id, tabindex: '0', role: 'button', 'aria-label': n.title, 'aria-pressed': 'false'
+      });
+      g.appendChild(svgEl('rect', { class: 'box', x: n.x, y: n.y, width: n.w, height: n.h, rx: n.parent ? 6 : 9 }));
+      if (n.parent) {
+        addText(g, n.x + n.w / 2, n.y + 18.5, 't', n.title, 'middle');
+      } else {
+        labelBox(g, n);
+      }
+      svg.appendChild(g);
+      fitNode(g, n);
+      byId[n.id] = g;
+    });
+  }
+
+  /* ================================================================== *
+   * What each box does: the text shown in the panel
+   * ================================================================== */
+  const INFO = {
+    'page': {
+      short: 'Index page',
+      kicker: 'GET / · IndexController · templates/index.html',
+      summary: 'The traces index page is rendered by the server with its filters, its table and the lines around it. The live updates add one switch to it and change nothing else about the page.',
+      list: [
+        'The page offers the switch on its first page only. A later page shows a fixed window of traces behind its cursor, and new traces must not be added to that window.',
+        'While a <code>Log contains</code> search still runs, the page shows its progress instead of the lines above the table. The switch is part of those lines, so it appears when the search ends.',
+        'The address of the stream is rendered into the switch as <code>data-live-url</code>: the address of the stream followed by the query of the page.'
+      ],
+      see: ['switch', 'script', 'table']
+    },
+
+    'switch': {
+      short: 'Live updates switch',
+      kicker: '#live-updates-toggle · templates/traces-index-fragments.html',
+      summary: 'The switch is a button next to the lines which say what the page shows. It is off whenever the page loads, and no browser remembers its state.',
+      list: [
+        'Its label names the state which is shown: <em>Live updates off</em>, <em>Live updates on</em>, or <em>Live updates failed</em> after the server refused the stream. Its tooltip says what a click does.',
+        'Its icon is a bolt. The bolt is outlined while the updates are off and filled while they are on.',
+        'The switch sits outside the lines which the stream replaces, so that it survives every update.',
+        'The state is saved nowhere. A page which loads again starts with the updates off.'
+      ],
+      see: ['page', 'script', 'script-error']
+    },
+
+    'script': {
+      short: 'Page script',
+      kicker: 'index.html · EventSource',
+      summary: 'A small script in the page opens the stream when the user switches the live updates on. It puts everything the stream carries into the page, and it computes nothing.',
+      list: [
+        'It creates one <code>EventSource</code> with the address of the switch. The browser keeps that connection open and hands every event of the stream to the script.',
+        'A stream which ends makes the browser connect again by itself. The new stream starts with a <code>sync</code>, which brings the table up to date.',
+        'A click on the switch while the updates are on closes the stream. The page keeps what it showed.',
+        'A page restored from the back-forward cache holds a stream which died with the page. The script closes it and opens a new one.'
+      ],
+      see: ['script-sync', 'script-rows', 'script-error', 'stream', 'table']
+    },
+    'script-sync': {
+      title: 'Apply a sync event',
+      short: 'apply sync',
+      kicker: 'applySync(event)',
+      summary: 'The <code>sync</code> event replaces the whole content of the table with what it carries.',
+      list: [
+        'The rows of <code>rowsHtml</code> become the content of <code>#trace-rows</code>.',
+        '<code>summaryHtml</code> replaces <code>#index-summary-content</code>, and <code>footerHtml</code> replaces <code>#index-footer</code>.',
+        'After that the page shows exactly what a reload would show at that moment.'
+      ],
+      see: ['stream-sync', 'script-rows']
+    },
+    'script-rows': {
+      title: 'Apply a rows event',
+      short: 'apply rows',
+      kicker: 'applyRows(event)',
+      summary: 'The <code>rows</code> event changes the table and the lines around it without loading the page again.',
+      ordered: [
+        'Every row whose span id is in <code>removedSpanIds</code> leaves the table. A row which arrives on top leaves it first as well, wherever it was.',
+        'The rows of <code>insertedRowsHtml</code> go on top of the table.',
+        'As many rows as <code>removedBottomRows</code> says leave the table at the bottom.',
+        '<code>summaryHtml</code> and <code>footerHtml</code> replace the lines above the table and the footer, so that the count and the link to the next page stay right.'
+      ],
+      see: ['stream-rows', 'script-sync']
+    },
+    'script-error': {
+      title: 'When the stream fails',
+      short: 'on failure',
+      kicker: 'EventSource.onerror',
+      summary: 'The script looks at the stream after an error. A stream which is closed for good puts the switch into its failed state.',
+      list: [
+        'A stream which the server ended is not closed for good: the browser connects again by itself, and the switch keeps saying that the updates are on.',
+        'A stream which the browser gave up is closed. That happens when the server refused it, for example because the session ended. The script closes it and the switch says <em>Live updates failed</em>.',
+        'A click on the switch in that state tries again.'
+      ],
+      see: ['switch', 'script', 'note-overflow']
+    },
+
+    'table': {
+      short: 'Table and lines',
+      kicker: '#trace-rows · #index-summary-content · #index-footer',
+      summary: 'These are the three places of the page which the stream fills: the rows of the table, the lines above it which say what is shown, and the footer with the link to the next page.',
+      list: [
+        'Every row carries its span id in <code>data-span-id</code>. The script uses it to tell a row which leaves from a row which arrives.',
+        'The lines above the table say how many traces are shown and how far the log contents were searched.',
+        'The page shows what it receives. No rule about which trace is shown runs in the browser.'
+      ],
+      see: ['script-rows', 'render']
+    },
+
+    'stream': {
+      short: 'Stream',
+      kicker: 'GET /api/traces-index/live-updates · text/event-stream',
+      summary: 'The stream is one HTTP response which stays open for as long as the page is shown. The server writes an event into it whenever the table has to change, and nothing when nothing arrives.',
+      facts: [
+        ['Address', 'The address carries the filters of the page, exactly as the request of the page does.'],
+        ['Cookies', 'The request carries the cookies of the page. The stream reads the timezone, the page size and the scan window from them.'],
+        ['Buffering', 'The response carries <code>X-Accel-Buffering: no</code>, which asks a reverse proxy not to buffer it. A buffered stream would deliver the traces only once the page goes away.'],
+        ['Access', 'The stream needs the role <code>ROLE_DLOG_READ</code> or <code>ROLE_ADMIN</code>, like the page itself.'],
+        ['Timeout', 'The stream has no timeout. It ends when the page goes away, or when the server ends it.']
+      ],
+      see: ['stream-sync', 'stream-rows', 'controller', 'render']
+    },
+    'stream-sync': {
+      title: 'The sync event',
+      short: 'event: sync',
+      kicker: 'IndexLiveSyncDto · the first event of every stream',
+      summary: 'The first event of a stream is a <code>sync</code>. It carries the page as the server renders it at that moment.',
+      list: [
+        'It carries <code>rowsHtml</code>, <code>summaryHtml</code> and <code>footerHtml</code>.',
+        'The watch reads the page with the query of the page, a <code>Log contains</code> search included. So the table is right even when traces arrived between the load of the page and the click on the switch.',
+        'A browser which connects again after its stream ended receives a <code>sync</code> as well, which makes up for every update the page missed.'
+      ],
+      see: ['watch', 'script-sync']
+    },
+    'stream-rows': {
+      title: 'The rows event',
+      short: 'event: rows',
+      kicker: 'IndexLiveRowsDto · one per update which changes the table',
+      summary: 'A <code>rows</code> event carries what the table has to change, and the lines which change with it.',
+      facts: [
+        ['insertedRowsHtml', 'The rows which go on top of the table, rendered as the page renders them, oldest first.'],
+        ['removedSpanIds', 'The span ids of the shown rows which leave the table.'],
+        ['removedBottomRows', 'How many rows leave the table at the bottom, because it was full.'],
+        ['summaryHtml · footerHtml', 'The lines above the table and the footer, rendered from the rows which the table shows now.']
+      ],
+      see: ['watch', 'script-rows']
+    },
+
+    'controller': {
+      short: 'Live updates controller',
+      kicker: 'LiveUpdatesRestController · org.dlog.webapp.live_updates',
+      summary: 'The controller of the stream builds the filters of the page the way the request of the page does, and hands them to the registry with the preferences of the user.',
+      list: [
+        'It resolves the filters from the same request parameters as the page: the time window, user, service, tenant, action, <em>Show non-root spans</em>, <em>Only exceptions</em>, <em>Show no traceId</em> and <em>Log contains</em>.',
+        'It reads the page size and the scan window from the cookies <code>page-size</code> and <code>scan-limit</code>, and the timezone from the cookie <code>timezone</code>.',
+        'The cursor parameters of a later page are not read. The stream brings the newest traces to the first page.',
+        'The result is an <code>IndexLiveRequest</code>: the filters, the page size, the scan window and the query suffix of the page.'
+      ],
+      see: ['registry', 'watch']
+    },
+
+    'registry': {
+      short: 'Registry',
+      kicker: 'LiveUpdatesRegistryImpl · LiveUpdatesConfig',
+      summary: 'The registry is the listener of the persister and the keeper of the pages. It holds one watch per open stream and hands every report of the persister over to all of them.',
+      facts: [
+        ['Registered', 'A watch is registered the moment its stream opens, before its first update is prepared. Nothing the persister stores from then on escapes the page.'],
+        ['Report', 'The persister reports on its own thread, while it holds the lock of its shard. The registry only hands the report over there. A watch collects what it received and sends its updates on a thread of the executor.'],
+        ['Copies', 'The persister goes on changing the row objects which it reports, so the registry hands over copies of them.'],
+        ['Isolated', 'A watch which fails to take a report is logged and skipped. The other watches still get the report.'],
+        ['Forgotten', 'A watch is forgotten when its stream ends: the page went away, or the page missed an update and a new stream brings it up to date.'],
+        ['Idle', 'While no page watches, a report costs nothing more than a look at the list of pages.']
+      ],
+      see: ['persister', 'watch', 'executor']
+    },
+
+    'watch': {
+      short: 'Page watch',
+      kicker: 'IndexPageWatch · PageWatch',
+      summary: 'A watch keeps the table as the page shows it, newest first. It brings the page up to date when its stream opens, and after that it sends one update per batch interval at most, so that a burst of stored logs costs one update.',
+      facts: [
+        ['First event', 'The first event of the stream is a <code>sync</code>: the page as the server renders it at that moment.'],
+        ['Pending', 'What the persister reported is collected until its update goes out: the written span rows and, only while the page searches the log contents, the stored events.'],
+        ['Interval', 'A report schedules an update 500 ms ahead, unless one is on its way already. Everything which is reported until then joins the same update.'],
+        ['Overflow', 'When more than 10 000 changes are pending, the stream ends instead of an update. The browser connects again, and the new stream brings the page up to date.'],
+        ['Failure', 'An update which fails is logged and ends the stream, for the same reason: the page missed it, and a new stream brings the page up to date.'],
+        ['Thread', 'Every update after the first runs on a thread of the executor and opens a span of its own, named <code>stream live updates to a page</code>. The first event is prepared on the thread of the request which opened the stream.']
+      ],
+      list: [
+        'The watch keeps the rows of the table newest first. Fitting rows go on top, shown rows which fit no longer leave, and the table never holds more than a page.',
+        'The lines above the table and the footer are rendered from the rows which the table holds now, so the count and the link to the next page stay right.'
+      ],
+      see: ['select', 'logtext', 'render', 'executor', 'note-overflow']
+    },
+
+    'executor': {
+      short: 'Updates executor',
+      kicker: 'LiveUpdatesConfig.liveUpdatesExecutor',
+      summary: 'The updates of all pages run on four threads of their own. Neither the persister nor the request which opened the stream waits for them.',
+      list: [
+        'The threads are daemon threads named <code>dlog-live-1</code> to <code>dlog-live-4</code>. They exist next to the threads which persist the logs.',
+        'One update of a page runs at a time. A page which searches the log contents of an arriving trace takes longer, which must not hold up the other pages.',
+        'The executor is shut down when the application stops.'
+      ],
+      see: ['watch']
+    },
+
+    'persister': {
+      short: 'Persister',
+      kicker: 'LogsPersistServiceImpl · LogsPersistListener',
+      summary: 'The persister reports what it stored to its listener, which is the registry. It does so on its own thread and without waiting for anything: the persistence of an event must neither wait for what is done with the report nor fail because of it.',
+      list: [
+        '<code>spanRowsWritten</code> reports a row when the first event of its span inserted it, and every time a postponed refresh of the row was written. Several refreshes which are due at the same time are reported together.',
+        '<code>eventsStored</code> reports the events whose lines a batch stored, with the id of the row of the exception of each. The index page collects them only while it searches the log contents.',
+        'The report is the last step of storing a batch. The thread of the shard returns to its queue right after it.'
+      ],
+      see: ['persister-rows', 'persister-events', 'registry', 'db']
+    },
+    'persister-rows': {
+      title: 'Report the written span rows',
+      short: 'rows written',
+      kicker: 'LogsPersistListener.spanRowsWritten',
+      summary: 'The persister reports every span row which it inserted or updated, with the values it was written with.',
+      list: [
+        'A row which the first event of its span inserted is reported as soon as it is written. That is why a new trace appears at once.',
+        'A refreshed row is reported when its deferred write lands: 2 to 4 seconds after the last event of the span, and after one minute at the latest while the span keeps logging.',
+        'The persister goes on using the row objects, so the registry copies them before a watch keeps them.'
+      ],
+      see: ['persister', 'registry', 'note-new', 'note-changed']
+    },
+    'persister-events': {
+      title: 'Report the stored events',
+      short: 'events stored',
+      kicker: 'LogsPersistListener.eventsStored',
+      summary: 'The persister reports the events whose lines a batch stored, in the order in which the batch held them.',
+      list: [
+        'Each report carries the event and the id of the row of its exception hash, when the event carries an exception.',
+        'The index page needs the events only while it searches the log contents. Otherwise a watch drops the report at once.'
+      ],
+      see: ['persister', 'logtext']
+    },
+
+    'select': {
+      short: 'Select among the written rows',
+      kicker: 'TracesIndexService.findSpansAmong',
+      summary: 'The watch shows a written row only when the filters of the page select it. It asks the database, with the query of the page. What a reload of the page would show decides, and not the row as the persister holds it in memory.',
+      list: [
+        'The query of the page is built from the filters, and then cut down to the ids of the written rows: <code>buildQuery(filters)</code> and <code>id IN (…)</code>. It returns the rows newest first, the way the page orders them.',
+        'So every filter works as it works on the page. A trace which starts without an exception is not selected by <em>Only exceptions</em>. When the same span logs an exception and the row is written, the row is selected, and the trace arrives.',
+        'The first <code>sync</code> goes through the same service, with <code>findNewestSpans</code>: the query of the page without the ids.',
+        'The log-contents filter reads the stored lines of the traces, so it is left to the watch.'
+      ],
+      see: ['db', 'logtext', 'watch']
+    },
+
+    'logtext': {
+      short: 'Log contents filter',
+      kicker: 'IndexPageWatch · LogSearchText',
+      summary: 'While the page searches the log contents, a written row which the other filters select is a candidate only. The watch then checks whether the logs of its trace contain the text.',
+      list: [
+        'The events which the persister just stored count. The page checks each of them with <code>LogSearchText</code>.',
+        'The lines which were stored before the page watched count as well. They are read once per trace, through the block directory, and what they hold is remembered for the trace.',
+        'So a trace whose logs contained the text before the page watched arrives when a later event, which does not contain the text, changes its row so that the other filters select it.'
+      ],
+      see: ['disk', 'persister-events', 'select']
+    },
+
+    'render': {
+      short: 'Render',
+      kicker: 'IndexFragmentsRendererImpl · templates/traces-index-fragments.html',
+      summary: 'The server renders every row and every line which the stream carries, with the same Thymeleaf fragments which render the page. The browser receives HTML and inserts it.',
+      list: [
+        'The fragment <code>traceRow</code> renders a row, with the timezone and the <em>Show non-root spans</em> setting of the page. The row carries <code>data-span-id</code>.',
+        'The fragments <code>summaryContent</code> and <code>footer</code> render the lines above and below the table from the rows which the table shows now.',
+        'A fragment is rendered alone, through <code>SpringTemplateEngine.process</code>, against the request of the stream, so that its links carry the context path and the filters of the page.'
+      ],
+      see: ['table', 'stream', 'watch']
+    },
+
+    'db': {
+      short: 'Database',
+      kicker: 'table spans',
+      summary: 'The table <code>spans</code> is the traces index. The persister writes its rows, and the page reads them.',
+      list: [
+        'A row is inserted when the first event of a span is stored. Later events adjust the row: they move <code>finished_at</code>, raise <code>has_exception</code> and fill in fields which were still empty.',
+        'Those adjustments are written 2 to 4 seconds after the last event of the span, and after one minute at the latest while the span keeps logging.',
+        'The watch reads the row from here for every update. The reported row tells it only which row to look at.'
+      ],
+      see: ['persister', 'select', 'note-new', 'note-changed']
+    },
+
+    'disk': {
+      short: 'Disk',
+      kicker: 'LogLinesIoService.pumpJson · file_shard_blocks',
+      summary: 'The lines of the logs live in file shards on disk. The index page reads them only while it searches the log contents, to check the candidates which the other filters selected.',
+      list: [
+        'The lines of a trace are found through the block directory <code>file_shard_blocks</code>. Lines which are still pending are read from memory.',
+        'A trace is read at most once per page. What its lines hold is remembered.'
+      ],
+      see: ['logtext']
+    },
+
+    'note-render': {
+      short: 'The page computes nothing',
+      kicker: 'a rule of the Web UI',
+      summary: 'Every computation happens once, in the backend. The stream carries HTML which is ready to show, and the script of the page only inserts it.',
+      list: [
+        'Which traces the filters select is decided by the database, and the rows are rendered by the server with the fragments of the page.',
+        'The script knows nothing about filters, timezones or exceptions. It replaces, inserts and removes what the stream names.',
+        'So the page which follows the stream and the page which a reload renders come from the same fragments, and they cannot drift apart.'
+      ],
+      see: ['render', 'script', 'table']
+    },
+    'note-new': {
+      short: 'A new trace appears at once',
+      kicker: 'the first event of a span',
+      summary: 'The persister inserts the row of a span when it stores the first event of that span, and it reports the row at once.',
+      list: [
+        'The watch collects the report, and its update goes out with the next batch interval, which is 500 ms at most.',
+        'The line of the event needs no update of its own. The index page lists span rows and never reads the lines, unless it searches the log contents.'
+      ],
+      see: ['persister-rows', 'db', 'watch']
+    },
+    'note-changed': {
+      short: 'A changed row appears later',
+      kicker: 'the postponed refresh of a span row',
+      summary: 'The persister does not write a change of a span row at once. It writes it 2 to 4 seconds after the last event of the span, and after one minute at the latest while the span keeps logging.',
+      list: [
+        'The delay keeps the writes few: a span which logs often costs one UPDATE per period instead of one per line.',
+        'The live updates follow that timing. A trace which turns into one which the filters select, for example by logging its first exception, appears when the deferred write of its row lands.',
+        'A reload of the page follows the same timing, so the stream shows nothing which a reload would not show.'
+      ],
+      see: ['persister-rows', 'db', 'watch']
+    },
+    'note-overflow': {
+      short: 'When the page falls behind',
+      kicker: 'PageWatch.updatePage',
+      summary: 'A page which cannot follow anymore gets a new start instead of a patch: its stream ends, and the stream which the browser opens next brings the page up to date.',
+      list: [
+        'More than 10 000 pending changes mean that the page collects faster than it sends. No update goes out for them: the stream ends, and a warning names the reason.',
+        'An update which fails ends the stream as well. The page missed that update, and only a new <code>sync</code> makes up for it.',
+        'The browser connects again by itself. The user sees the table catch up and nothing else.'
+      ],
+      see: ['watch', 'script-error']
+    },
+    'note-instances': {
+      short: 'Several server instances',
+      kicker: 'a limit of the design',
+      summary: 'The persister reports to the registry of the instance which stored the event. A page which is served by another instance does not hear of it.',
+      list: [
+        'A browser whose stream ends reconnects to whichever instance the load balancer chooses. Its <code>sync</code> then shows everything which every instance stored, so the table is complete at every reconnect.',
+        'An update between two reconnects reaches the page only when the event was stored on the instance of its stream.'
+      ],
+      see: ['registry', 'stream-sync']
+    }
+  };
+  /* Panel titles of the boxes whose short label is not a title. */
+  const TITLES = {
+    'page': 'The traces index page',
+    'switch': 'The switch of the live updates',
+    'script': 'The script of the page',
+    'table': 'The table and the lines around it',
+    'stream': 'The stream of server-sent events',
+    'controller': 'The controller of the stream',
+    'select': 'Selecting among the written rows',
+    'registry': 'The registry of the pages',
+    'watch': 'The watch of one page',
+    'executor': 'The executor of the updates',
+    'persister': 'The persister and its reports',
+    'logtext': 'The log-contents filter',
+    'render': 'Rendering what the stream carries',
+    'db': 'Database: the traces index',
+    'disk': 'Disk: the lines of the traces',
+    'note-render': 'The page computes nothing',
+    'note-new': 'A new trace appears at once',
+    'note-changed': 'A changed row appears later',
+    'note-overflow': 'When the page falls behind',
+    'note-instances': 'Several server instances'
+  };
+
+  /* ================================================================== *
+   * Follow a trace: chapters of steps. Every step lights boxes of the
+   * diagram and shows the state at that moment.
+   * ================================================================== */
+  const st = {
+    kv: (title, rows) => '<div class="st"><div class="st-h">' + title + '</div><dl class="kv">' +
+      rows.map(r => '<dt>' + r[0] + '</dt><dd class="' + (r[2] || '') + '">' + r[1] + '</dd>').join('') + '</dl></div>',
+    code: (title, text) => '<div class="st"><div class="st-h">' + title + '</div><pre>' + text + '</pre></div>'
+  };
+
+  const WALK = [
+    {
+      id: 'new-trace',
+      title: 'A new trace arrives',
+      intro: 'A developer keeps the traces of orders-service open and switches the live updates on. Follow one trace from its first event to the top of the table.',
+      steps: [
+        {
+          where: 'Browser · index page', lit: ['page', 'switch', 'table'],
+          caption: '<strong>The page has loaded, and the live updates are off.</strong> The page shows 40 traces of <code>orders-service</code>. The switch next to the lines above the table says <em>Live updates off</em>.',
+          state: st.kv('Switch', [['label', 'Live updates off'], ['aria-pressed', 'false', 'off'], ['state saved', 'no', 'off']]) +
+            st.kv('Table', [['rows', '40'], ['source', 'GET /?service=orders-service']])
+        },
+        {
+          where: 'Browser · switch', lit: ['switch', 'script'], via: [['switch', 'script']],
+          caption: '<strong>The user clicks the switch.</strong> The script creates an <code>EventSource</code> with the address which the switch carries. The address holds the filters of the page. The switch says <em>Live updates on</em> and fills its icon.',
+          state: st.code('Request of the browser', 'GET /api/traces-index/live-updates?service=orders-service\nAccept: text/event-stream\nCookie: timezone=…; page-size=40; scan-limit=1000')
+        },
+        {
+          where: 'Server · controller and registry', lit: ['script', 'stream', 'controller', 'registry', 'watch'],
+          via: [['script', 'stream'], ['stream', 'controller'], ['controller', 'registry'], ['registry', 'watch']],
+          caption: '<strong>The server opens the stream and registers the page.</strong> The controller builds the filters from the address and the cookies. The registry creates the watch and adds it to its list. Only then is the first update prepared, so that nothing the persister stores from now on escapes the page.',
+          state: st.kv('IndexLiveRequest', [['filters', 'service = orders-service'], ['pageSize', '40'], ['scanLimit', '1000']]) +
+            st.kv('Registry', [['watches', '1'], ['timeout of the stream', 'none']])
+        },
+        {
+          where: 'Server → browser', lit: ['watch', 'select', 'db', 'render', 'stream', 'stream-sync', 'script', 'script-sync', 'table'],
+          via: [['watch', 'select'], ['select', 'db'], ['render', 'stream'], ['stream', 'script'], ['script', 'table']],
+          caption: '<strong>The first event is a <code>sync</code>.</strong> The watch reads the page with the query of the page. The renderer turns the rows, the lines above the table and the footer into HTML, and the page replaces its table with them. The page now shows what a reload would show at this moment.',
+          state: st.code('event: sync', 'data: {"rowsHtml": ["<tr data-span-id=\\"m3Zp_9Qr\\">…", …],\n           "summaryHtml": "<span id=\\"index-summary-content\\">…",\n           "footerHtml": "<div id=\\"index-footer\\">…"}')
+        },
+        {
+          where: 'Server · persister', lit: ['persister', 'persister-rows', 'db'], via: [['persister', 'db']],
+          caption: '<strong>An application logs the first event of a new trace.</strong> The persister inserts the row of the root span into <code>spans</code>. The line of the event goes to the pending lines of the file shard, which the index page does not read.',
+          state: st.code('Database · spans', "INSERT INTO spans (id, parent_span_id, trace_id, started_at, finished_at, service_name, …)\nVALUES ('w8Qe_4Tc', NULL, 'w8Qe_4Tc', 1798106460001, 1798106460001, 'orders-service', …)")
+        },
+        {
+          where: 'Server · persister thread', lit: ['persister', 'persister-rows', 'registry', 'watch'],
+          via: [['persister', 'registry'], ['registry', 'watch']],
+          caption: '<strong>The persister reports the new row.</strong> It calls <code>spanRowsWritten</code> while it still holds the lock of its shard. The registry hands the report to every watch, and the watch only puts it into its queue. The thread of the persister goes on at once.',
+          state: st.kv('Watch of the page', [['pending changes', '1 row: w8Qe_4Tc'], ['update', 'scheduled in 500 ms'], ['thread of the persister', 'back to its queue']])
+        },
+        {
+          where: 'Server · 500 ms later', lit: ['watch', 'executor', 'select', 'db'],
+          via: [['watch', 'executor'], ['watch', 'select'], ['select', 'db']],
+          caption: '<strong>The update runs on a thread of the executor.</strong> The watch asks the database which of the reported rows the filters of the page select. The row of <code>w8Qe_4Tc</code> belongs to <code>orders-service</code>, so it is selected. The row comes from the database, so what a reload would show decides.',
+          state: st.code('The query of the page, cut to the reported rows', "… WHERE service_name = 'orders-service'\n    AND id IN ('w8Qe_4Tc')\nORDER BY finished_at DESC, id") +
+            st.kv('Executor', [['thread', 'dlog-live-1'], ['span', 'stream live updates to a page']])
+        },
+        {
+          where: 'Server → browser', lit: ['render', 'stream', 'stream-rows', 'script', 'script-rows', 'table'],
+          via: [['render', 'stream'], ['stream', 'script'], ['script', 'table']],
+          caption: '<strong>The <code>rows</code> event reaches the page.</strong> The renderer turned the row into the HTML of the page. The script puts the new row on top of the table and removes one row at the bottom, because the table was full. The lines above the table and the footer follow.',
+          state: st.code('event: rows', 'data: {"insertedRowsHtml": ["<tr data-span-id=\\"w8Qe_4Tc\\">…"],\n           "removedSpanIds": [],\n           "removedBottomRows": 1,\n           "summaryHtml": "…", "footerHtml": "…"}') +
+            st.kv('Table', [['rows', '40, as before'], ['newest', 'w8Qe_4Tc']])
+        }
+      ]
+    },
+    {
+      id: 'trace-changes',
+      title: 'A trace changes',
+      intro: 'The same page now lists the traces with exceptions only. A trace which starts without an exception is not shown. Follow what happens when its span logs one.',
+      steps: [
+        {
+          where: 'Server · update', lit: ['persister', 'persister-rows', 'db', 'select'],
+          via: [['persister', 'db'], ['persister', 'registry'], ['registry', 'watch'], ['watch', 'select'], ['select', 'db']],
+          caption: '<strong>A new trace starts without an exception.</strong> The persister inserts its row with <code>has_exception = false</code> and reports it. The query of the page asks for <code>has_exception = true</code>, so the row is not selected. Nothing goes out.',
+          state: st.code('Database · spans', "INSERT INTO spans (id, trace_id, has_exception, …)\nVALUES ('p4Vx_7Bn', 'p4Vx_7Bn', false, …)") +
+            st.kv('Watch of the page', [['reported', 'row p4Vx_7Bn'], ['selected by the filters', 'no', 'off'], ['rows event', 'none', 'off']])
+        },
+        {
+          where: 'Server · persister', lit: ['persister', 'db'],
+          caption: '<strong>The same span logs an exception.</strong> The persister raises <code>has_exception</code> on the row, but it does not write the change at once. The refresh of the row is postponed, so that a span which logs often costs one UPDATE per period instead of one per line.',
+          state: st.kv('Row p4Vx_7Bn, as the persister holds it', [['has_exception', 'true, not written yet'], ['write', '2 s after the last change', 'on'], ['at the latest', '60 s after the first change']])
+        },
+        {
+          where: 'Server · deferred write', lit: ['persister', 'persister-rows', 'registry', 'watch', 'executor', 'select', 'db'],
+          via: [['persister', 'db'], ['persister', 'registry'], ['registry', 'watch'], ['watch', 'select'], ['select', 'db']],
+          caption: '<strong>The deferred write lands, and the persister reports the row.</strong> The update asks the database again. The row now has <code>has_exception = true</code>, so the filters select it, and the table does not show it yet.',
+          state: st.code('Database · spans', "UPDATE spans\nSET finished_at = 1798106460700, has_exception = true\nWHERE id = 'p4Vx_7Bn'") +
+            st.kv('Watch of the page', [['selected by the filters', 'yes', 'on'], ['insertedRowsHtml', '1 row'], ['removedBottomRows', '1']])
+        },
+        {
+          where: 'Server → browser', lit: ['render', 'stream', 'stream-rows', 'script', 'script-rows', 'table'],
+          via: [['render', 'stream'], ['stream', 'script'], ['script', 'table']],
+          caption: '<strong>The trace appears on top of the table.</strong> Its row arrives rendered with the exception marker, although nothing else about the trace changed for the page.',
+          state: st.kv('Table', [['newest', 'p4Vx_7Bn, with an exception'], ['rows', '40']])
+        },
+        {
+          where: 'Server · the other way round', lit: ['persister', 'registry', 'watch', 'select', 'db', 'stream', 'script', 'table'],
+          via: [['persister', 'registry'], ['registry', 'watch'], ['watch', 'select'], ['select', 'db'], ['stream', 'script'], ['script', 'table']],
+          caption: '<strong>A shown trace leaves the table the same way.</strong> When a later event turns its row into one which the filters select no longer, the update names the row in <code>removedSpanIds</code>, and the script takes the row out of the table.',
+          state: st.code('event: rows', 'data: {"insertedRowsHtml": [],\n           "removedSpanIds": ["p4Vx_7Bn"],\n           "removedBottomRows": 0, …}') +
+            st.kv('Table', [['rows', '39']])
+        }
+      ]
+    },
+    {
+      id: 'log-contains',
+      title: 'With a Log contains search',
+      intro: 'The page lists the traces whose logs contain “timed out”. The text is not in the database, so a written row is a candidate only.',
+      steps: [
+        {
+          where: 'Server · persister thread', lit: ['persister', 'persister-events', 'persister-rows', 'registry', 'watch'],
+          via: [['persister', 'registry'], ['registry', 'watch']],
+          caption: '<strong>The page collects events as well as rows.</strong> While the page searches the log contents, the watch keeps the stored events of the reports next to the written rows.',
+          state: st.kv('Watch of the page', [['pending rows', '1: p4Vx_7Bn'], ['pending events', '1: “Stock check timed out”']])
+        },
+        {
+          where: 'Server · update', lit: ['watch', 'select', 'logtext'],
+          via: [['watch', 'select'], ['select', 'logtext']],
+          caption: '<strong>The other filters select the row. Then the log contents are checked.</strong> First the stored events of the report: one of them contains the text. The trace arrives, and nothing is read from disk.',
+          state: st.kv('Log contents of p4Vx_7Bn', [['stored events of the report', 'contain the text', 'on'], ['lines stored before', 'not read']])
+        },
+        {
+          where: 'Server · update', lit: ['select', 'logtext', 'disk'],
+          via: [['select', 'logtext'], ['logtext', 'disk']],
+          caption: '<strong>When no stored event contains the text, the lines stored before are read.</strong> The watch reads the lines of the trace from its file shards once, and it remembers what they hold. The next time the trace is a candidate, nothing is read again.',
+          state: st.kv('Log contents of w8Qe_4Tc', [['stored events of the report', 'do not contain the text'], ['lines stored before', 'contain the text', 'on'], ['read again next time', 'no', 'on']])
+        }
+      ]
+    },
+    {
+      id: 'stream-ends',
+      title: 'When the stream ends',
+      intro: 'A stream does not last forever. The page has an answer for every way in which it can end.',
+      steps: [
+        {
+          where: 'Server · page watch', lit: ['persister', 'registry', 'watch', 'note-overflow'],
+          via: [['persister', 'registry'], ['registry', 'watch']],
+          caption: '<strong>More changes arrive than a page collects.</strong> Above 10 000 pending changes the watch sends no update. It ends the stream instead, and a warning names the reason.',
+          state: st.kv('Watch of the page', [['pending changes', '10 001'], ['what goes out', 'nothing: the stream ends'], ['warning', 'More than 10000 stored changes were pending for a page, its stream starts anew']])
+        },
+        {
+          where: 'Browser · EventSource', lit: ['script', 'stream', 'controller', 'registry', 'watch', 'stream-sync', 'table'],
+          via: [['stream', 'script'], ['script', 'stream'], ['stream', 'controller'], ['controller', 'registry'], ['registry', 'watch']],
+          caption: '<strong>The browser connects again by itself.</strong> The same address, a new stream. Its first event is a <code>sync</code>, which brings the table up to date with everything the page missed.',
+          state: st.kv('Stream', [['ended by the server', 'yes'], ['browser', 'connects again after a short while'], ['first event', 'sync']])
+        },
+        {
+          where: 'Browser · back-forward cache', lit: ['script', 'stream'],
+          via: [['script', 'stream'], ['stream', 'script']],
+          caption: '<strong>The user comes back to the page from another one.</strong> A page restored from the back-forward cache holds a stream which died with the page. The script closes it and opens a new one, which starts with a <code>sync</code>.',
+          state: st.kv('Stream', [['old stream', 'closed by the script'], ['new stream', 'sync first']])
+        },
+        {
+          where: 'Browser · session ended', lit: ['script', 'switch'],
+          caption: '<strong>The server refuses the stream.</strong> When the session ended, the server answers with a redirect to the login instead of a stream. The browser gives up, and the switch says <em>Live updates failed</em>. A click on the switch tries again.',
+          state: st.kv('Switch', [['label', 'Live updates failed'], ['aria-pressed', 'false', 'off'], ['tooltip', '… the server refused them. Click to try again']])
+        },
+        {
+          where: 'Browser · switch', lit: ['switch', 'script', 'stream', 'registry'],
+          via: [['switch', 'script'], ['script', 'stream']],
+          caption: '<strong>The user switches the live updates off.</strong> The script closes the stream. The servlet container reports the departure to the emitter, and the registry forgets the watch. No update is scheduled for the page anymore.',
+          state: st.kv('Switch', [['label', 'Live updates off'], ['aria-pressed', 'false', 'off']]) +
+            st.kv('Registry', [['watches', '0']])
+        }
+      ]
+    }
+  ];
+
+  /* ================================================================== *
+   * Selection, panel and modes
+   * ================================================================== */
+  let mode = 'explore';
+  let selected = null;
+  const walk = { chapter: 0, step: 0 };
+  const isNarrow = () => window.matchMedia('(max-width: 1250px)').matches;
+  const eff = id => parentOf[id] || id;
+
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  }
+  function revealPanel() {
+    if (isNarrow()) { panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+  }
+
+  /* single: one selected box (Explore). Otherwise: every id in ids is lit (walkthrough). */
+  function applyHighlight(ids, via, single) {
+    const set = new Set(ids);
+    const effSet = new Set(ids.map(eff));
+    svg.classList.add('has-sel');
+    NODES.concat(CHIPS, NOTES).forEach(n => {
+      const g = byId[n.id];
+      const on = set.has(n.id);
+      const childOn = CHIPS.some(c => c.parent === n.id && set.has(c.id));
+      const parentOn = n.parent !== undefined && set.has(n.parent);
+      g.classList.remove('sel', 'lit', 'keep');
+      if (on) {
+        g.classList.add(single ? 'sel' : 'lit');
+      } else if (childOn || parentOn) {
+        g.classList.add('keep');
+      }
+      g.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    svg.querySelectorAll('.edge').forEach(g => {
+      const from = g.getAttribute('data-from').split(' ');
+      const to = g.getAttribute('data-to').split(' ');
+      const lit = via
+        ? via.some(v => from.indexOf(eff(v[0])) >= 0 && to.indexOf(eff(v[1])) >= 0)
+        : from.some(f => effSet.has(f)) || to.some(t => effSet.has(t));
+      g.classList.toggle('lit', lit);
+    });
+  }
+  function clearHighlight() {
+    svg.classList.remove('has-sel');
+    svg.querySelectorAll('.sel, .lit, .keep').forEach(g => {
+      g.classList.remove('sel', 'lit', 'keep');
+      if (g.hasAttribute('aria-pressed')) { g.setAttribute('aria-pressed', 'false'); }
+    });
+  }
+
+  function panelNode(id) {
+    const d = INFO[id];
+    const title = d.title || TITLES[id] || d.short;
+    panel.innerHTML =
+      '<div class="panel-head"><div class="p-kicker">' + d.kicker + '</div>' +
+      '<button type="button" class="close-btn" data-close aria-label="Close the explanation">×</button></div>' +
+      '<h2 class="p-title">' + title + '</h2>' +
+      '<p class="p-sum">' + d.summary + '</p>' +
+      (d.facts ? '<h3>' + (d.factsTitle || 'Key facts') + '</h3><dl class="facts">' +
+        d.facts.map(f => '<dt>' + f[0] + '</dt><dd>' + f[1] + '</dd>').join('') + '</dl>' : '') +
+      (d.ordered ? '<h3>' + (d.list ? 'The steps, in order' : 'What happens') + '</h3><ol class="p-list">' +
+        d.ordered.map(li => '<li>' + li + '</li>').join('') + '</ol>' : '') +
+      (d.list ? '<h3>' + (d.ordered ? 'Details' : 'What happens') + '</h3><ul class="p-list">' +
+        d.list.map(li => '<li>' + li + '</li>').join('') + '</ul>' : '') +
+      (d.code ? '<h3>In the application</h3><pre class="p-code"><code>' + d.code + '</code></pre>' : '') +
+      (d.see ? '<nav class="p-see" aria-label="Related boxes"><span>Related</span>' +
+        d.see.map(s => '<button type="button" class="link-btn" data-goto="' + s + '">' + esc(INFO[s].short) + '</button>').join('') + '</nav>' : '');
+  }
+  function panelDefault() {
+    const stages = [
+      ['1', 'switch', 'The user switches the updates on'],
+      ['2', 'stream', 'The stream opens'],
+      ['3', 'watch', 'The page is brought up to date'],
+      ['4', 'persister', 'The persister reports what it stored'],
+      ['5', 'select', 'The database decides what is shown'],
+      ['6', 'table', 'The page changes']
+    ];
+    const legend = [
+      ['', 'The browser: the page and its script', 'var(--c-browser)'],
+      ['', 'The stream: one HTTP response which stays open', 'var(--c-net)'],
+      ['', 'The DLog server', 'var(--c-server)'],
+      ['', 'Storage: the database and the file shards', 'var(--c-store)']
+    ];
+    panel.innerHTML =
+      '<div class="p-kicker">How to read this diagram</div>' +
+      '<h2 class="p-title">From a stored trace to the top of the table</h2>' +
+      '<p class="p-sum">The upper band is the browser with the page. The lower band is the DLog server. One stream joins them: the browser opens it, and the server writes the page into it whenever the table has to change.</p>' +
+      '<h3>Start with a stage</h3><ul class="stages">' +
+      stages.map(s => '<li><button type="button" data-goto="' + s[1] + '"><span class="n">' + s[0] + '</span><span>' + s[2] + '</span></button></li>').join('') +
+      '</ul><h3>Legend</h3><ul class="legend">' +
+      legend.map(l => '<li><i class="sw ' + l[0] + '" style="--c:' + l[2] + '"></i><span>' + l[1] + '</span></li>').join('') +
+      '</ul>';
+  }
+  function select(id) {
+    selected = id;
+    applyHighlight([id], null, true);
+    panelNode(id);
+    revealPanel();
+  }
+  function clearSelection() {
+    selected = null;
+    clearHighlight();
+    panelDefault();
+  }
+
+  function renderWalk() {
+    const ch = WALK[walk.chapter];
+    const step = ch.steps[walk.step];
+    applyHighlight(step.lit, step.via, false);
+    panel.innerHTML =
+      '<div class="panel-head"><div class="p-kicker">Follow a trace to the table</div>' +
+      '<button type="button" class="close-btn" data-close aria-label="Leave the walkthrough">×</button></div>' +
+      '<div class="wt-chapters" role="group" aria-label="Chapters">' +
+      WALK.map((c, i) => '<button type="button" data-chapter="' + i + '" aria-pressed="' + (i === walk.chapter) + '">' + c.title + '</button>').join('') +
+      '</div>' +
+      '<p class="p-sum" style="margin-top:10px">' + ch.intro + '</p>' +
+      '<div class="wt-step"><div class="wt-meta"><span>Step ' + (walk.step + 1) + ' of ' + ch.steps.length + '</span>' +
+      '<span class="wt-where">' + esc(step.where) + '</span></div>' +
+      '<p class="wt-caption">' + step.caption + '</p>' +
+      '<div class="wt-state">' + step.state + '</div>' +
+      '<div class="wt-nav"><button type="button" data-step="-1"' + (walk.step === 0 ? ' disabled' : '') + '>← Previous</button>' +
+      '<div class="wt-dots">' + ch.steps.map((s, i) => '<button type="button" data-dot="' + i + '" aria-label="Step ' + (i + 1) + '"' +
+        (i === walk.step ? ' aria-current="true"' : '') + '></button>').join('') + '</div>' +
+      '<button type="button" data-step="1"' + (walk.step === ch.steps.length - 1 ? ' disabled' : '') + '>Next →</button></div>' +
+      '<p class="wt-keys">Tip: the left and right arrow keys move between steps.</p></div>';
+  }
+  function setMode(m) {
+    mode = m;
+    document.getElementById('mode-explore').setAttribute('aria-pressed', m === 'explore');
+    document.getElementById('mode-walk').setAttribute('aria-pressed', m === 'walk');
+    document.getElementById('mode-hint').textContent = m === 'walk'
+      ? 'Each step lights the boxes it concerns. The panel shows the state at that moment.'
+      : 'Click a box, or one of the smaller steps inside it.';
+    svg.classList.toggle('wt-on', m === 'walk');
+    if (m === 'walk') {
+      selected = null;
+      renderWalk();
+    } else if (selected) {
+      select(selected);
+    } else {
+      clearHighlight();
+      panelDefault();
+    }
+  }
+
+  /* ================================================================== *
+   * Wiring
+   * ================================================================== */
+  function onNodeActivate(e) {
+    const g = e.target.closest('[data-node]');
+    if (!g) { return; }
+    e.preventDefault();
+    if (mode !== 'explore') { setMode('explore'); }
+    select(g.getAttribute('data-node'));
+  }
+  svg.addEventListener('click', onNodeActivate);
+  svg.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') { onNodeActivate(e); }
+  });
+
+  panel.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) { return; }
+    if (b.hasAttribute('data-close')) { clearSelection(); return; }
+    if (b.hasAttribute('data-goto')) { select(b.getAttribute('data-goto')); return; }
+    if (b.hasAttribute('data-chapter')) {
+      walk.chapter = Number(b.getAttribute('data-chapter'));
+      walk.step = 0;
+      renderWalk();
+      return;
+    }
+    if (b.hasAttribute('data-dot')) {
+      walk.step = Number(b.getAttribute('data-dot'));
+      renderWalk();
+      return;
+    }
+    if (b.hasAttribute('data-step')) {
+      const max = WALK[walk.chapter].steps.length - 1;
+      walk.step = Math.min(max, Math.max(0, walk.step + Number(b.getAttribute('data-step'))));
+      renderWalk();
+      panel.scrollTop = 0;
+    }
+  });
+
+  document.getElementById('mode-explore').addEventListener('click', () => setMode('explore'));
+  document.getElementById('mode-walk').addEventListener('click', () => setMode('walk'));
+  document.querySelector('.toc a[data-mode="walk"]').addEventListener('click', () => setMode('walk'));
+
+  document.addEventListener('keydown', e => {
+    if (mode !== 'walk' || e.altKey || e.ctrlKey || e.metaKey) { return; }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const max = WALK[walk.chapter].steps.length - 1;
+      walk.step = e.key === 'ArrowRight' ? Math.min(max, walk.step + 1) : Math.max(0, walk.step - 1);
+      renderWalk();
+      panel.scrollTop = 0;
+    }
+  });
+
+  buildDiagram();
+  setMode('explore');
+})();
+</script>
+</body>
+</html>
