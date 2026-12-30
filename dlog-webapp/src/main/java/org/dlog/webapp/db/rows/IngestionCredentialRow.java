@@ -11,7 +11,12 @@ public class IngestionCredentialRow implements HasAutoincrementId {
   private Long id;
   private String username;
 
-  /** Holds the bcrypt hash of the password, never the password itself. */
+  /**
+   * Holds the stored password in the format of Spring Security's {@link
+   * org.springframework.security.crypto.password.DelegatingPasswordEncoder}. It starts with the
+   * {@code {id}} of the algorithm it is stored with. The Web UI always stores {@code {bcrypt}}
+   * followed by a bcrypt hash.
+   */
   private String passwordHash;
 
   @Override

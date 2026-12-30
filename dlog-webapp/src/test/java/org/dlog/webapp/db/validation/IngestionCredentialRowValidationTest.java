@@ -40,7 +40,7 @@ class IngestionCredentialRowValidationTest {
   private static final AnnotationConfigApplicationContext context =
       new AnnotationConfigApplicationContext(ValidationContextConfig.class);
 
-  /** Holds a string of the length of a bcrypt hash. */
+  /** Holds a stored password which fills the database column. */
   private static final String PASSWORD_HASH =
       "h".repeat(IngestionCredentialRowValidation.MAX_PASSWORD_HASH_LENGTH);
 

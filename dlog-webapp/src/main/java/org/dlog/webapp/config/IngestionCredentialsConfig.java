@@ -8,7 +8,7 @@ import org.dlog.webapp.security.PasswordHasher;
 import org.dlog.webapp.security.impl.PasswordHasherImpl;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 
 /**
  * Provides the credentials which allow a client to submit logs to the server, together with the
@@ -19,7 +19,7 @@ public class IngestionCredentialsConfig {
 
   @Bean
   PasswordHasher passwordHasher() {
-    return new PasswordHasherImpl(new BCryptPasswordEncoder());
+    return new PasswordHasherImpl(PasswordEncoderFactories.createDelegatingPasswordEncoder());
   }
 
   @Bean

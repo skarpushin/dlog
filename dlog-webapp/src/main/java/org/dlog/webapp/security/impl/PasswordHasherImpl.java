@@ -1,17 +1,17 @@
 package org.dlog.webapp.security.impl;
 
 import org.dlog.webapp.security.PasswordHasher;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
 /**
- * Default {@link PasswordHasher}: hashes with bcrypt, which uses {@value #MAX_PASSWORD_BYTES} of
- * the UTF-8 bytes of a password and always produces a hash of 60 characters.
+ * Default {@link PasswordHasher}: a Spring Security {@link PasswordEncoder} hashes the passwords
+ * and checks them.
  */
 public class PasswordHasherImpl implements PasswordHasher {
 
-  private final BCryptPasswordEncoder encoder;
+  private final PasswordEncoder encoder;
 
-  public PasswordHasherImpl(BCryptPasswordEncoder encoder) {
+  public PasswordHasherImpl(PasswordEncoder encoder) {
     this.encoder = encoder;
   }
 

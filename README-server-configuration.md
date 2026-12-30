@@ -218,7 +218,11 @@ change applies at once.
 The **Credentials** page (`/ingestion-credentials`) lists the credentials which allow an
 application to submit logs. The page adds a credential, changes its password and deletes it.
 
-* The passwords are stored as bcrypt hashes.
+* The page stores a password as `{bcrypt}` followed by a bcrypt hash of it.
+* A credential which is inserted into the table directly follows the format of Spring Security's
+  delegating password encoder, which the `users` table uses too. The prefix of a stored password
+  names the algorithm which verifies it, and every algorithm which the encoder supports is
+  accepted. `{noop}` stores the password as plain text.
 * A client application submits its logs with the username and the password of a stored credential.
   The client holds them in its properties `dlog.server.user` and `dlog.server.password`; see
   [README-client.md](README-client.md).

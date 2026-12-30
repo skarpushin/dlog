@@ -25,8 +25,11 @@ public class IngestionCredentialRowValidation
   /** Holds the length limit of the database column. */
   public static final int MAX_USERNAME_LENGTH = 50;
 
-  /** Holds the length of a bcrypt hash, which is the length limit of the database column. */
-  static final int MAX_PASSWORD_HASH_LENGTH = 60;
+  /**
+   * Holds the length limit of the database column, which is as wide as the <code>password</code>
+   * column of the <code>users</code> table.
+   */
+  static final int MAX_PASSWORD_HASH_LENGTH = 500;
 
   private static final Pattern SINGLE_WORD = Pattern.compile("\\S+");
 

@@ -432,7 +432,7 @@ databaseChangeLog:
                     nullable: false
               - column:
                   name: password_hash
-                  type: varchar(60)
+                  type: varchar(500)
                   constraints:
                     nullable: false
         - createIndex:

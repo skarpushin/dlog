@@ -1061,8 +1061,8 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
       summary: 'A connection must prove who it is with its first frame. Until then every check can close it.',
       ordered: [
         'The first packet must be the auth packet. After more than ten other packets the server rejects the connection.',
-        'The server looks the username up in the table <code>ingestion_credentials</code> and verifies the password against the stored bcrypt hash. The check reads the database and runs on a few threads of its own, so the event loop of the connection stays free.',
-        'A check which fails because the database cannot be read is not answered at all: a rejection would make the client give its credentials up for good.'
+        'The server looks the username up in the table <code>ingestion_credentials</code> and verifies the password against the stored password, which the Web UI stores as <code>{bcrypt}</code> followed by a bcrypt hash. The check reads the database and runs on a few threads of its own, so the event loop of the connection stays free.',
+        'A check which fails because the database cannot be read, or because a stored password names an algorithm which the server does not know, is not answered at all: a rejection would make the client give its credentials up for good.'
       ],
       list: [
         'On success the server answers <code>__dlog_auth_ok</code> and answers every later <code>__dlog_ping</code> with <code>__dlog_pong</code>.',
@@ -1215,7 +1215,7 @@ footer { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
         ['exception_hashes', 'Each distinct exception has one row, with the hash, the examples and <code>last_seen_at</code>.'],
         ['exception_instances', 'Each logged exception has one row, with <code>exception_id</code>, <code>seen_at</code>, trace, span, user, service, version and action.'],
         ['own_code_packages', 'The base packages of the own code of the services.'],
-        ['ingestion_credentials', 'The credentials which allow a client to submit logs: a username and the bcrypt hash of its password.'],
+        ['ingestion_credentials', 'The credentials which allow a client to submit logs: a username and the bcrypt hash of its password behind the prefix <code>{bcrypt}</code>.'],
         ['users · authorities', 'These tables hold the logins of the Web UI when the <code>login-database</code> profile is active.']
       ],
       list: [

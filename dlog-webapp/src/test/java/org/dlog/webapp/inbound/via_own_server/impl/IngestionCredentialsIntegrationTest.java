@@ -53,8 +53,12 @@ class IngestionCredentialsIntegrationTest {
 
   private static final LogsIndexTestContext logsIndex = new LogsIndexTestContext();
 
-  /** Matches a bcrypt hash, which is all a stored password is. */
-  private static final String BCRYPT_HASH = "\\$2a\\$\\d{2}\\$[./0-9A-Za-z]{53}";
+  /** Matches a password which the Web UI stores: {@code {bcrypt}} and a bcrypt hash. */
+  private static final String BCRYPT_HASH = "\\{bcrypt\\}\\$2a\\$\\d{2}\\$[./0-9A-Za-z]{53}";
+
+  /** Holds a bcrypt hash which verifies the password {@code 123}. */
+  private static final String BCRYPT_HASH_OF_123 =
+      "$2a$10$7iCKfULA3Pk5LH//ScwMp.cKpFQczmOjI5.l/Rx8RuBTpdLVcOQF.";
 
   @BeforeAll
   static void startDatabases() {
@@ -167,11 +171,7 @@ class IngestionCredentialsIntegrationTest {
       assertTrue(userAuthCheck(ctx).isCredentialsOk(client("z-multibyte", "é".repeat(36))));
 
       // WHEN: the password of a stored credential is changed to a blank one or to a too long one
-      IngestionCredentialRow clientCredential =
-          credentials.findAll().stream()
-              .filter(credential -> "client".equals(credential.getUsername()))
-              .findFirst()
-              .orElseThrow();
+      IngestionCredentialRow clientCredential = credentialOf(credentials, "client");
 
       // THEN: every change is rejected on the password field and the old password still works
       assertPasswordChangeRejected(ctx, clientCredential.getId(), "", MustHaveText.class);
@@ -181,6 +181,52 @@ class IngestionCredentialsIntegrationTest {
           "p".repeat(PasswordHasher.MAX_PASSWORD_BYTES + 1),
           MustBeLessOrEqual.class);
       assertTrue(userAuthCheck(ctx).isCredentialsOk(client("client", "123")));
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("databases")
+  void storedPasswordIsVerifiedByTheAlgorithmItsPrefixNames(String db, String profile) {
+    try (AnnotationConfigApplicationContext ctx = emptyCredentials(profile)) {
+      JdbcTemplate jdbc = LogsIndexTestContext.jdbcTemplate(ctx);
+      UserAuthCheck userAuthCheck = userAuthCheck(ctx);
+      // 306 characters together with the prefix: longer than anything the Web UI stores
+      String longSecret = "s".repeat(300);
+
+      // GIVEN: credentials which were inserted into the table directly, one per algorithm
+      insertCredential(jdbc, "plain", "{noop}" + longSecret);
+      insertCredential(jdbc, "hashed", "{bcrypt}" + BCRYPT_HASH_OF_123);
+      insertCredential(jdbc, "digested", "{MD5}052d0db5abd11d0f2e59d49e1c2037a1");
+      insertCredential(jdbc, "without-prefix", BCRYPT_HASH_OF_123);
+      insertCredential(jdbc, "unknown-algorithm", "{xor}secret");
+
+      // WHEN: a client submits the password of each of them
+      // THEN: every algorithm which the delegating password encoder knows is verified, and a wrong
+      // password is refused
+      assertTrue(userAuthCheck.isCredentialsOk(client("plain", longSecret)));
+      assertFalse(userAuthCheck.isCredentialsOk(client("plain", "other-secret")));
+      assertTrue(userAuthCheck.isCredentialsOk(client("hashed", "123")));
+      assertTrue(userAuthCheck.isCredentialsOk(client("digested", "digest-secret")));
+
+      // AND: a stored password which names no known algorithm makes the check throw
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> userAuthCheck.isCredentialsOk(client("without-prefix", "123")));
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> userAuthCheck.isCredentialsOk(client("unknown-algorithm", "secret")));
+
+      // WHEN: the password of the credential which was stored as plain text is changed in the Web
+      // UI
+      IngestionCredentials credentials = credentials(ctx);
+      credentials.changePassword(credentialOf(credentials, "plain").getId(), "new-secret");
+
+      // THEN: the new password is stored with bcrypt, the old one is refused and the new one is
+      // accepted
+      String changedHash = passwordHash(ctx, "plain");
+      assertTrue(changedHash.matches(BCRYPT_HASH), changedHash);
+      assertFalse(userAuthCheck.isCredentialsOk(client("plain", longSecret)));
+      assertTrue(userAuthCheck.isCredentialsOk(client("plain", "new-secret")));
     }
   }
 
@@ -251,6 +297,26 @@ class IngestionCredentialsIntegrationTest {
 
   private static List<String> usernames(IngestionCredentials credentials) {
     return credentials.findAll().stream().map(IngestionCredentialRow::getUsername).toList();
+  }
+
+  /** Finds a stored credential by its username. */
+  private static IngestionCredentialRow credentialOf(
+      IngestionCredentials credentials, String username) {
+    return credentials.findAll().stream()
+        .filter(credential -> username.equals(credential.getUsername()))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  /** Inserts a credential the way an administrator does who bypasses the Web UI. */
+  private static void insertCredential(JdbcTemplate jdbc, String username, String passwordHash) {
+    jdbc.update(
+        """
+        INSERT INTO ingestion_credentials (username, password_hash)
+        VALUES (?, ?)
+        """,
+        username,
+        passwordHash);
   }
 
   private static String passwordHash(ApplicationContext ctx, String username) {

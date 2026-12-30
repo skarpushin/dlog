@@ -99,7 +99,8 @@ echo "==> DLog web app is healthy"
 # --- 6. Idempotently ensure the local admin user and the demo ingestion credential exist ------
 # The schema (users/authorities, ingestion_credentials) is created by Liquibase on app startup,
 # which is why this runs only after the health check succeeded. The password of the ingestion
-# credential is stored as its bcrypt hash, as the Credentials page of the Web UI stores it.
+# credential is stored in the format of Spring Security's delegating password encoder, a bcrypt
+# hash behind the {bcrypt} prefix, as the Credentials page of the Web UI stores it.
 INGEST_PORT="${HOST_INGEST_PORT:-4224}"
 docker compose -f "$SCRIPT_DIR/docker-compose.yml" exec -T db psql -v ON_ERROR_STOP=1 -U dlog -d dlog <<'SQL'
 INSERT INTO users (username, password, enabled)
@@ -111,7 +112,7 @@ VALUES ('admin', 'ROLE_ADMIN')
 ON CONFLICT (username, authority) DO NOTHING;
 
 INSERT INTO ingestion_credentials (username, password_hash)
-VALUES ('client', '$2a$10$7iCKfULA3Pk5LH//ScwMp.cKpFQczmOjI5.l/Rx8RuBTpdLVcOQF.')
+VALUES ('client', '{bcrypt}$2a$10$7iCKfULA3Pk5LH//ScwMp.cKpFQczmOjI5.l/Rx8RuBTpdLVcOQF.')
 ON CONFLICT (username) DO NOTHING;
 SQL
 echo "==> Admin user ready (admin / pwd1), demo ingestion credential ready (client / 123)"
